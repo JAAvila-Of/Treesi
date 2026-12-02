@@ -27,16 +27,52 @@ public sealed partial class GitInspector
     public Task ApplyResolutionAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token) =>
         WithWriteScopeAsync(target, IndexHooks, token, async root =>
         {
+            ArgumentNullException.ThrowIfNull(result);
             var path = ValidateWritePath(root, model.Path);
             var state = await ReadConflictEntriesAsync(root, path, token);
             if (state is null || state.Fingerprint != model.Fingerprint) throw ConflictChanged();
+            // One read of the working bytes, checked against the fingerprint, decides the encoding and line breaks.
             var full = Path.Combine(root, path);
-            var bytes = EncodeResult(result, await ReadWorkingBytesAsync(full, token));
+            var working = await ReadWorkingBytesAsync(full, token);
+            if (!string.Equals(BlobId(working, state.Fingerprint.Working.Length), state.Fingerprint.Working, StringComparison.OrdinalIgnoreCase))
+                throw ConflictChanged();
+
+            // Marker lines are checked against the verified versions, not the caller's model: a markers-only model can carry
+            // a broken block's markers as ordinary text.
+            var versions = new List<string>();
+            foreach (var version in new[] { state.Base, state.Current, state.Incoming })
+                if (version is not null && IsRegularFile(version.Mode) && await ReadBlobTextAsync(root, version.Blob, token) is { } text)
+                    versions.Add(text);
+            if (result.Contains('\0') || ConflictMarkers.HasUnknownMarker(result, versions))
+                throw new InspectionException("invalid_resolution", "The result still contains conflict markers. Resolve every block before applying it.");
+
+            var bytes = EncodeResult(result, working);
             await ReplaceFileAsync(full, bytes, token);
-            await WriteAsync(root, ["update-index", "--add", "--", path],
+            // Hash the written bytes through the path's filters, then stage that blob with the merge's mode: update-index on
+            // the path would take the mode from the file system, which loses the executable bit where core.filemode is off.
+            var hashed = await _git.RunAsync(root, ["--no-replace-objects", "hash-object", "-w", "--path=" + path, "--stdin"], token,
+                StrictUtf8.GetString(bytes));
+            var blob = hashed.Output.Trim();
+            if (hashed.ExitCode != 0 || !RevisionEndpoints.IsCommitId(blob))
+                throw new InspectionException("git_write_failed", "The result was written, but Git could not store it. Review the file before trying again.");
+            var mode = state.Base?.Mode == state.Current.Mode ? state.Incoming.Mode : state.Current.Mode;
+            await WriteAsync(root, ["update-index", "--add", "--cacheinfo", $"{mode},{blob},{path}"],
                 "The result was written, but Git could not mark it resolved. Review the file before trying again.", token);
             return true;
         }, allowMerge: true);
+
+    // The blob id `git hash-object --no-filters` gives these bytes, in the object format of an id that long.
+    internal static string? BlobId(byte[] bytes, int idLength)
+    {
+        var header = Encoding.ASCII.GetBytes("blob " + bytes.Length.ToString(CultureInfo.InvariantCulture) + "\0");
+        byte[] content = [.. header, .. bytes];
+        return idLength switch
+        {
+            40 => Convert.ToHexStringLower(SHA1.HashData(content)),
+            64 => Convert.ToHexStringLower(SHA256.HashData(content)),
+            _ => null
+        };
+    }
 
     private async Task<ConflictModel?> ReadConflictModelCoreAsync(string root, string path, CancellationToken token)
     {
@@ -50,8 +86,11 @@ public sealed partial class GitInspector
         if (working is null || current is null || incoming is null || baseText is null) return null;
 
         var workingMarkerSize = await ReadMarkerSizeAsync(root, path, token);
-        var model = await ReadExactModelAsync(root, state, baseText, current, incoming, working, workingMarkerSize, token) ??
-            MergeModelBuilder.FromMarkers(working, workingMarkerSize);
+        MergeModel? exact;
+        // Any Git failure while rebuilding the merge (an older Git, a timeout, an output limit) leaves the markers to read.
+        try { exact = await ReadExactModelAsync(root, state, baseText, current, incoming, working, workingMarkerSize, token); }
+        catch (InspectionException) { exact = null; }
+        var model = exact ?? MergeModelBuilder.FromMarkers(working, workingMarkerSize);
         var head = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
         var branch = head.ExitCode == 0 ? head.Output.TrimEnd('\r', '\n') : null;
         var currentSide = await ReadSideAsync(root, "HEAD", branch, branch?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? branch["refs/heads/".Length..] : null, token);
@@ -109,16 +148,10 @@ public sealed partial class GitInspector
         if (style != "merge") args.Add("--" + style);
         args.AddRange(["--diff-algorithm=histogram", "--marker-size=" + markers.Size.ToString(CultureInfo.InvariantCulture),
             "-L", markers.Current, "-L", markers.Base, "-L", markers.Incoming, "--object-id", current, @base, incoming]);
-        try
-        {
-            // The exit code is the number of conflicts, capped at 127; 128 and above, or no process at all, is a failure.
-            var result = await _git.RunAsync(root, args, token);
-            return result.ExitCode is >= 0 and <= 127 ? result.Output : null;
-        }
-        catch (InspectionException error) when (error.Code is "git_unavailable" or "unsupported_encoding" or "output_limit" or "timeout")
-        {
-            return null;
-        }
+        // The exit code is the number of conflicts, capped at 127; 128 and above is a failure. Errors from running Git at all
+        // are caught by the caller, which falls back to the working file's markers.
+        var result = await _git.RunAsync(root, args, token);
+        return result.ExitCode is >= 0 and <= 127 ? result.Output : null;
     }
 
     private async Task<IReadOnlyList<DiffHunk>?> BlobHunksAsync(string root, string from, string to, CancellationToken token)

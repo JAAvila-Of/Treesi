@@ -245,6 +245,113 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task ApplyRefusesMarkersOfABrokenBlockInAMarkersOnlyModel()
+    {
+        using var fixture = Playground();
+        var path = Path.Combine(fixture.Root, "Orders.cs");
+        var working = File.ReadAllText(path);
+        var separator = working.IndexOf("\n=======\n", StringComparison.Ordinal) + 1;
+        var broken = working.Remove(separator, "=======\n".Length);
+        fixture.Write("Orders.cs", broken);
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var conflict = await merge.ReadConflictModelAsync(target, "Orders.cs");
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+        var result = TakeEveryConflict(conflict.Model, MergeSide.Current);
+        result.Contains("<<<<<<< HEAD\n", StringComparison.Ordinal).Test().BeTrue();
+
+        await Reject(() => merge.ApplyAsync(target, conflict, result), "invalid_resolution");
+
+        Equal(File.ReadAllText(path), broken).Test().BeTrue();
+        fixture.Git("ls-files", "-u", "--", "Orders.cs").Test().NotBe("");
+    }
+
+    [Test]
+    public async Task ApplyThroughThePortRefusesMarkers()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var target = await Target(git, fixture);
+        var conflict = await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None);
+        var before = File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs"));
+
+        await Reject(() => git.ApplyResolutionAsync(target, conflict!, "keep\n<<<<<<< HEAD\nmine\n", CancellationToken.None), "invalid_resolution");
+        await Reject(() => git.ApplyResolutionAsync(target, conflict!, "keep\n>>>>>>>>>>\n", CancellationToken.None), "invalid_resolution");
+
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), before).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ApplyKeepsMarkerLikeLinesThatAVersionHas()
+    {
+        const string banner = ">>>>>>> generated banner\n";
+        using var fixture = Merge(
+            f => f.Write("banner.txt", banner + "one\ntwo\n"),
+            f => f.Write("banner.txt", banner + "one\nincoming\n"),
+            f => f.Write("banner.txt", banner + "one\ncurrent\n"));
+        var git = new GitInspector();
+        var target = await Target(git, fixture);
+        var conflict = await git.ReadConflictModelAsync(target, "banner.txt", CancellationToken.None);
+
+        await git.ApplyResolutionAsync(target, conflict!, banner + "one\nboth\n", CancellationToken.None);
+
+        Equal(fixture.Git("cat-file", "-p", ":0:banner.txt"), banner + "one\nboth\n").Test().BeTrue();
+    }
+
+    [TestCase(true, true, true, "100755")]
+    [TestCase(false, false, true, "100755")]
+    [TestCase(true, true, false, "100644")]
+    [TestCase(false, true, false, "100755")]
+    public async Task ApplyStagesTheMergedFileMode(bool baseExecutable, bool currentExecutable, bool incomingExecutable, string expected)
+    {
+        using var fixture = Merge(
+            f => WriteTool(f, "a\nb\nc\n", baseExecutable),
+            f => WriteTool(f, "a\nincoming\nc\n", incomingExecutable),
+            f => WriteTool(f, "a\ncurrent\nc\n", currentExecutable));
+        fixture.Git("ls-files", "-s", "--", "tool.sh").Contains(" 3\t", StringComparison.Ordinal).Test().BeTrue();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var conflict = await merge.ReadConflictModelAsync(target, "tool.sh");
+
+        await merge.ApplyAsync(target, conflict!, "a\nresolved\nc\n");
+
+        var staged = fixture.Git("ls-files", "-s", "--", "tool.sh").Trim();
+        staged.StartsWith(expected + " ", StringComparison.Ordinal).Test().BeTrue();
+        staged.EndsWith(" 0\ttool.sh", StringComparison.Ordinal).Test().BeTrue();
+        Equal(fixture.Git("cat-file", "-p", ":0:tool.sh"), "a\nresolved\nc\n").Test().BeTrue();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void WorkingBlobIdsMatchGit(bool sha256)
+    {
+        using var fixture = new GitFixture(sha256);
+        byte[] bytes = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("one\r\ntwo\n")];
+        WriteBytes(fixture, "id.txt", bytes);
+        var expected = fixture.Git("hash-object", "--no-filters", "--", "id.txt").Trim();
+
+        GitInspector.BlobId(bytes, expected.Length).Test().Be(expected);
+    }
+
+    [Test]
+    public async Task GitFailuresWhileRebuildingTheMergeFallBackToMarkersOnly()
+    {
+        using var fixture = Playground();
+        var diffTimesOut = new GitInspector(arguments => arguments.Contains("-U0") ? throw new InspectionException("timeout", "Simulated timeout.") : null);
+        var styleTooLarge = new GitInspector(arguments => arguments.Contains("merge.conflictStyle") && arguments.Contains("--get")
+            ? throw new InspectionException("output_limit", "Simulated limit.") : null);
+
+        foreach (var git in new[] { diffTimesOut, styleTooLarge })
+        {
+            var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+            conflict!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+            conflict.Model.ConflictCount.Test().Be(2);
+        }
+    }
+
+    [Test]
     public async Task EditedWorkingFileReadsAsMarkersOnly()
     {
         using var fixture = Playground();
@@ -371,6 +478,16 @@ public sealed class MergeEditorGitTests
     {
         fixture.Git("add", "-A");
         fixture.Git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "commit", "-q", "--allow-empty", "-m", message);
+    }
+
+    // Records the executable bit in the index whatever core.filemode is, and on the file system where it exists.
+    private static void WriteTool(GitFixture fixture, string text, bool executable)
+    {
+        fixture.Write("tool.sh", text);
+        var path = Path.Combine(fixture.Root, "tool.sh");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, executable ? File.GetUnixFileMode(path) | UnixFileMode.UserExecute : File.GetUnixFileMode(path) & ~UnixFileMode.UserExecute);
+        fixture.Git("add", executable ? "--chmod=+x" : "--chmod=-x", "--", "tool.sh");
     }
 
     private static void WriteBytes(GitFixture fixture, string name, byte[] bytes) => File.WriteAllBytes(Path.Combine(fixture.Root, name), bytes);

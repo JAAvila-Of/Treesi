@@ -75,36 +75,16 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
     {
         Validate(target);
         ArgumentNullException.ThrowIfNull(model);
-        if (result is null || result.Contains('\0') || HasUnknownMarker(model.Model, result))
-            throw new InspectionException("invalid_resolution", "The result still contains conflict markers. Resolve every block before applying it.");
+        // A cheap pre-check against the model's own texts. The provider repeats it against the versions it verifies, because a
+        // markers-only model can carry a broken block's marker lines as ordinary text.
+        if (result is null || result.Contains('\0') ||
+            ConflictMarkers.HasUnknownMarker(result, model.Model.Regions.SelectMany(region => new[] { region.Base, region.Current, region.Incoming })))
+            throw InvalidResolution();
         return repository.ApplyResolutionAsync(target, model, result, token);
     }
 
-    // A line opening or closing a conflict block (seven or more '<' or '>' followed by a space or the line end), unless the
-    // merged texts already contain that exact line: files may hold such lines legitimately.
-    private static bool HasUnknownMarker(MergeModel model, string result)
-    {
-        HashSet<string>? known = null;
-        foreach (var line in Lines(result))
-        {
-            if (!IsMarker(line)) continue;
-            known ??= model.Regions.SelectMany(region => Lines(region.Base).Concat(Lines(region.Current)).Concat(Lines(region.Incoming)))
-                .ToHashSet(StringComparer.Ordinal);
-            if (!known.Contains(line)) return true;
-        }
-        return false;
-    }
-
-    private static bool IsMarker(string line)
-    {
-        if (line.Length < 7 || line[0] is not ('<' or '>')) return false;
-        var run = 1;
-        while (run < line.Length && line[run] == line[0]) run++;
-        return run >= 7 && (run == line.Length || line[run] == ' ');
-    }
-
-    private static IEnumerable<string> Lines(string text) =>
-        text.Split('\n').Select(line => line.EndsWith('\r') ? line[..^1] : line);
+    private static InspectionException InvalidResolution() =>
+        new("invalid_resolution", "The result still contains conflict markers. Resolve every block before applying it.");
 
     public Task CommitAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token = default)
     {
