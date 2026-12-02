@@ -48,7 +48,6 @@ public sealed record MergeMarkers(string Current, string Base, string Incoming, 
 public static class MergeModelBuilder
 {
     private const int WorkingMarkerSize = 7;
-    private const string WorkingSeparator = "=======";
 
     /// <summary>
     /// Splits a diff3-style merge output into regions and attributes each non-conflict change to its side using the
@@ -142,17 +141,16 @@ public static class MergeModelBuilder
     }
 
     /// <summary>
-    /// True when the working file is exactly the merge that produced <paramref name="diff3Output"/>, comparing with
-    /// LF line breaks, without marker labels and without base sections.
+    /// True when the working file is exactly <paramref name="styledOutput"/>: a merge output produced in the working
+    /// file's conflict style with <paramref name="styledMarkers"/>. Compares with LF line breaks, without the label text
+    /// after marker runs, and with the styled markers' width mapped to the working file's 7-wide markers.
     /// </summary>
-    public static bool MatchesWorkingFile(MergeModel model, string diff3Output, MergeMarkers markers, string workingText)
+    public static bool MatchesWorkingFile(string styledOutput, MergeMarkers styledMarkers, string workingText)
     {
-        ArgumentNullException.ThrowIfNull(model);
-        ArgumentNullException.ThrowIfNull(diff3Output);
-        ArgumentNullException.ThrowIfNull(markers);
+        ArgumentNullException.ThrowIfNull(styledOutput);
+        ArgumentNullException.ThrowIfNull(styledMarkers);
         ArgumentNullException.ThrowIfNull(workingText);
-        if (model.Mode != MergeSourceMode.Exact) return false;
-        return CanonicalWorkingText(ToWorkingMarkers(diff3Output, markers)) == CanonicalWorkingText(workingText);
+        return CanonicalWorkingText(ToWorkingMarkers(styledOutput, styledMarkers)) == CanonicalWorkingText(workingText);
     }
 
     private static MergeRegion? ReadConflict(List<string> output, ref int o, MarkerLines markers, List<string> baseLines, int b,
@@ -297,39 +295,32 @@ public static class MergeModelBuilder
         plain.Clear();
     }
 
-    // Rewrites the exact merge markers as Git's default unlabeled 7-wide markers and drops the base sections.
-    private static string ToWorkingMarkers(string diff3Output, MergeMarkers markers)
+    // Rewrites the exact merge markers, at their own width, as Git's default unlabeled 7-wide markers.
+    private static string ToWorkingMarkers(string styledOutput, MergeMarkers markers)
     {
         var marks = new MarkerLines(markers);
         var text = new StringBuilder();
-        var inBase = false;
-        foreach (var line in SplitLines(diff3Output))
+        foreach (var line in SplitLines(styledOutput))
         {
-            if (IsLine(line, marks.Open)) text.Append(new string('<', WorkingMarkerSize)).Append('\n');
-            else if (IsLine(line, marks.Base)) inBase = true;
-            else if (IsLine(line, marks.Separator)) { inBase = false; text.Append(WorkingSeparator).Append('\n'); }
-            else if (IsLine(line, marks.Close)) text.Append(new string('>', WorkingMarkerSize)).Append('\n');
-            else if (!inBase) text.Append(line);
+            if (IsLine(line, marks.Open)) text.Append('<', WorkingMarkerSize).Append('\n');
+            else if (IsLine(line, marks.Base)) text.Append('|', WorkingMarkerSize).Append('\n');
+            else if (IsLine(line, marks.Separator)) text.Append('=', WorkingMarkerSize).Append('\n');
+            else if (IsLine(line, marks.Close)) text.Append('>', WorkingMarkerSize).Append('\n');
+            else text.Append(line);
         }
         return text.ToString();
     }
 
-    // LF line breaks, marker labels removed and base sections dropped inside conflict blocks.
+    // LF line breaks and 7-wide marker lines without their labels. Both compared texts go through it, so marker-like
+    // content lines are treated alike on each side.
     private static string CanonicalWorkingText(string text)
     {
         var result = new StringBuilder();
-        var stage = '\0';
         foreach (var line in SplitLines(NormalizeLineBreaks(text)))
         {
             var marker = WorkingMarker(line);
-            switch (stage, marker)
-            {
-                case ('\0', '<'): stage = '<'; result.Append(new string('<', WorkingMarkerSize)).Append('\n'); continue;
-                case ('<', '|'): stage = '|'; continue;
-                case ('<' or '|', '='): stage = '='; result.Append(WorkingSeparator).Append('\n'); continue;
-                case ('=', '>'): stage = '\0'; result.Append(new string('>', WorkingMarkerSize)).Append('\n'); continue;
-            }
-            if (stage != '|') result.Append(line);
+            if (marker == '\0') result.Append(line);
+            else result.Append(marker, WorkingMarkerSize).Append('\n');
         }
         return result.ToString();
     }

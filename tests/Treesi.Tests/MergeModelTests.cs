@@ -70,6 +70,36 @@ public sealed class MergeModelTests
         + Close
         + Text("    }", "}");
 
+    // `git merge-file -p --diff-algorithm=histogram --marker-size=32` (default `merge` style): Git joins the last two
+    // conflicts, which are only two lines apart.
+    private static readonly string OrdersMergeStyle =
+        Text("namespace Playground.Orders", "{", "    public sealed class OrderService", "    {")
+        + Open + Text("        private readonly decimal _taxRate = 0.19m;")
+        + Separator + Text("        private readonly decimal _taxRate = 0.21m;", "        private readonly decimal _discount = 0.10m;")
+        + Close
+        + Text(
+            "",
+            "        public decimal Total(IReadOnlyList<decimal> lines)",
+            "        {",
+            "            var sum = 0m;",
+            "            foreach (var line in lines)",
+            "            {",
+            "                if (line >= 0)",
+            "                {",
+            "                    sum += line * (1 - _discount);",
+            "                }",
+            "            }")
+        + Open + Text("            return decimal.Round(sum * (1 + _taxRate), 2);", "        }", "", DescribeCurrent)
+        + Separator + Text("            return Math.Round(sum * (1 + _taxRate), 2, MidpointRounding.AwayFromZero);", "        }", "", DescribeIncoming)
+        + Close
+        + Text("    }", "}");
+
+    // The playground's working file after `git merge feature/discounts` (merge.conflictStyle=merge).
+    private static readonly string OrdersWorkingFile = OrdersMergeStyle
+        .Replace(Open, "<<<<<<< HEAD\n", StringComparison.Ordinal)
+        .Replace(Separator, "=======\n", StringComparison.Ordinal)
+        .Replace(Close, ">>>>>>> feature/discounts\n", StringComparison.Ordinal);
+
     // `git diff -U0 --histogram` base -> current.
     private static readonly DiffHunk[] OrdersCurrentHunks =
     [
@@ -191,10 +221,9 @@ public sealed class MergeModelTests
     [Test]
     public void EditedWorkingFileFallsBackToMarkers()
     {
-        var (model, diff3) = TwoConflicts();
         const string working = "top\n<<<<<<< HEAD\nmine1\n=======\ntheirs1\n>>>>>>> feature\nkeep one\nkeep two\nkeep three\nkeep four\nmine2 and theirs2\nbottom\n";
 
-        MergeModelBuilder.MatchesWorkingFile(model, diff3, Markers, working).Test().BeFalse();
+        MergeModelBuilder.MatchesWorkingFile(TwoConflictsMergeStyle, Markers, working).Test().BeFalse();
         var fallback = MergeModelBuilder.FromMarkers(working);
 
         fallback.Mode.Test().Be(MergeSourceMode.MarkersOnly);
@@ -226,22 +255,45 @@ public sealed class MergeModelTests
     [Test]
     public void CrlfWorkingFileStillMatches()
     {
-        var (model, diff3) = TwoConflicts();
         const string working = "top\r\n<<<<<<< HEAD\r\nmine1\r\n=======\r\ntheirs1\r\n>>>>>>> feature\r\nkeep one\r\nkeep two\r\nkeep three\r\nkeep four\r\n"
             + "<<<<<<< HEAD\r\nmine2\r\n=======\r\ntheirs2\r\n>>>>>>> feature\r\nbottom\r\n";
 
-        MergeModelBuilder.MatchesWorkingFile(model, diff3, Markers, working).Test().BeTrue();
-        MergeModelBuilder.MatchesWorkingFile(model, diff3, Markers, working.Replace("keep two", "kept two")).Test().BeFalse();
+        MergeModelBuilder.MatchesWorkingFile(TwoConflictsMergeStyle, Markers, working).Test().BeTrue();
+        MergeModelBuilder.MatchesWorkingFile(TwoConflictsMergeStyle, Markers, working.Replace("keep two", "kept two")).Test().BeFalse();
     }
 
     [Test]
     public void Diff3StyleWorkingFileMatches()
     {
-        var (model, diff3) = TwoConflicts();
         const string working = "top\n<<<<<<< HEAD\nmine1\n||||||| base\nold1\n=======\ntheirs1\n>>>>>>> feature\nkeep one\nkeep two\nkeep three\nkeep four\n"
             + "<<<<<<< HEAD\nmine2\n||||||| base\nold2\n=======\ntheirs2\n>>>>>>> feature\nbottom\n";
 
-        MergeModelBuilder.MatchesWorkingFile(model, diff3, Markers, working).Test().BeTrue();
+        MergeModelBuilder.MatchesWorkingFile(TwoConflictsDiff3, Markers, working).Test().BeTrue();
+        MergeModelBuilder.MatchesWorkingFile(TwoConflictsDiff3, Markers, working.Replace("old2", "older2")).Test().BeFalse();
+        MergeModelBuilder.MatchesWorkingFile(TwoConflictsMergeStyle, Markers, working).Test().BeFalse();
+    }
+
+    [Test]
+    public void DefaultMergeStyleOutputMatchesTheWorkingFile()
+    {
+        var model = MergeModelBuilder.FromGit(OrdersDiff3, Markers, OrdersCurrentHunks, OrdersIncomingHunks, OrdersBase);
+
+        MergeModelBuilder.MatchesWorkingFile(OrdersMergeStyle, Markers, OrdersWorkingFile).Test().BeTrue();
+        MergeModelBuilder.MatchesWorkingFile(OrdersDiff3, Markers, OrdersWorkingFile).Test().BeFalse();
+        model!.ConflictCount.Test().Be(3);
+    }
+
+    [Test]
+    public void MergeStyleMismatchIsDetected()
+    {
+        var handResolved = OrdersWorkingFile.Replace(
+            "<<<<<<< HEAD\n        private readonly decimal _taxRate = 0.19m;\n=======\n        private readonly decimal _taxRate = 0.21m;\n"
+            + "        private readonly decimal _discount = 0.10m;\n>>>>>>> feature/discounts\n",
+            "        private readonly decimal _taxRate = 0.19m;\n        private readonly decimal _discount = 0.10m;\n", StringComparison.Ordinal);
+
+        handResolved.Test().NotBe(OrdersWorkingFile);
+        MergeModelBuilder.MatchesWorkingFile(OrdersMergeStyle, Markers, handResolved).Test().BeFalse();
+        MergeModelBuilder.FromMarkers(handResolved).ConflictCount.Test().Be(1);
     }
 
     [Test]
@@ -272,18 +324,12 @@ public sealed class MergeModelTests
 
     private static string Crlf(string line) => line.Replace("\n", "\r\n", StringComparison.Ordinal);
 
-    private static (MergeModel Model, string Diff3) TwoConflicts()
-    {
-        const string baseText = "top\nold1\nkeep one\nkeep two\nkeep three\nkeep four\nold2\nbottom\n";
-        var diff3 = "top\n" + Open + "mine1\n" + BaseMark + "old1\n" + Separator + "theirs1\n" + Close
-            + "keep one\nkeep two\nkeep three\nkeep four\n"
-            + Open + "mine2\n" + BaseMark + "old2\n" + Separator + "theirs2\n" + Close + "bottom\n";
-        var model = MergeModelBuilder.FromGit(diff3, Markers,
-            [Hunk(2, 1, 2, ["old1"], ["mine1"]), Hunk(7, 1, 7, ["old2"], ["mine2"])],
-            [Hunk(2, 1, 2, ["old1"], ["theirs1"]), Hunk(7, 1, 7, ["old2"], ["theirs2"])], baseText);
-        model.Test().NotBeNull();
-        return (model!, diff3);
-    }
+    // Two conflicts four lines apart, as `git merge-file -p` writes them in the default `merge` style and with --diff3.
+    private static readonly string TwoConflictsMergeStyle = "top\n" + Open + "mine1\n" + Separator + "theirs1\n" + Close
+        + "keep one\nkeep two\nkeep three\nkeep four\n" + Open + "mine2\n" + Separator + "theirs2\n" + Close + "bottom\n";
+
+    private static readonly string TwoConflictsDiff3 = "top\n" + Open + "mine1\n" + BaseMark + "old1\n" + Separator + "theirs1\n" + Close
+        + "keep one\nkeep two\nkeep three\nkeep four\n" + Open + "mine2\n" + BaseMark + "old2\n" + Separator + "theirs2\n" + Close + "bottom\n";
 
     // Builds a hunk the way PatchParser reads a `-U0` patch: texts without line breaks, numbered lines, Git's header.
     private static DiffHunk Hunk(int oldStart, int oldCount, int newStart, string[] removed, string[] added, bool withoutFinalNewline = false)
