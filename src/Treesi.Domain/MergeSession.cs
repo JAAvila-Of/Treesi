@@ -1,0 +1,253 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+
+namespace Treesi.Domain;
+
+/// <summary>A side of a three-way merge.</summary>
+public enum MergeSide { Current, Incoming }
+
+/// <summary>
+/// Where a region of a <see cref="MergeSession"/> stands. Non-conflict changes are <see cref="Applied"/> or
+/// <see cref="Reverted"/>; conflicts are <see cref="Pending"/> until a side is taken, both are discarded
+/// (<see cref="Resolved"/>) or a word merge settles them (<see cref="AutoResolved"/>). Hand-edited regions are
+/// <see cref="Edited"/> and count as resolved.
+/// </summary>
+public enum MergeRegionStatus { Unchanged, Applied, Reverted, Pending, Resolved, AutoResolved, Edited }
+
+/// <summary>
+/// One region of a merge session. <see cref="Taken"/> lists the conflict sides taken, in the order they were taken,
+/// and <see cref="Discarded"/> the sides discarded; both stay empty outside conflicts. <see cref="Text"/> is what the
+/// region contributes to the result.
+/// </summary>
+public sealed record MergeRegionState(MergeRegion Region, MergeRegionStatus Status, IReadOnlyList<MergeSide> Taken,
+    IReadOnlyList<MergeSide> Discarded, string Text);
+
+/// <summary>
+/// The decisions taken on a merge, region by region, and the result text they produce. Immutable: every operation
+/// returns a new session, so earlier sessions can serve as undo snapshots. Operations that do not apply to a region
+/// return a session with the same result and states.
+/// </summary>
+public sealed class MergeSession
+{
+    // Word merges depend only on the region's texts, so sessions derived from one another share them.
+    private static readonly ConditionalWeakTable<MergeRegion, SimpleMerge> SimpleMerges = new();
+
+    private readonly MergeModel _model;
+
+    private MergeSession(MergeModel model, IReadOnlyList<MergeRegionState> regions)
+    {
+        _model = model;
+        Regions = regions;
+        var spans = new (int Start, int Length)[regions.Count];
+        var result = new StringBuilder();
+        for (var index = 0; index < regions.Count; index++)
+        {
+            spans[index] = (result.Length, regions[index].Text.Length);
+            result.Append(regions[index].Text);
+        }
+        Spans = spans;
+        Result = result.ToString();
+    }
+
+    public IReadOnlyList<MergeRegionState> Regions { get; }
+
+    /// <summary>The merged text: every region's <see cref="MergeRegionState.Text"/> in order.</summary>
+    public string Result { get; }
+
+    /// <summary>The character span of each region in <see cref="Result"/>, contiguous and in region order.</summary>
+    public IReadOnlyList<(int Start, int Length)> Spans { get; }
+
+    /// <summary>The regions holding a non-conflict change, applied or reverted.</summary>
+    public int ChangeCount => Regions.Count(state => IsChange(state.Region.Kind));
+
+    public int UnresolvedConflicts => Regions.Count(state => state.Status == MergeRegionStatus.Pending);
+
+    public bool IsComplete => UnresolvedConflicts == 0;
+
+    /// <summary>The pending conflicts whose sides <see cref="WordMerge"/> can merge without overlapping edits.</summary>
+    public int SimpleConflictCount => Regions.Count(state => state.Status == MergeRegionStatus.Pending && SimpleText(state.Region) is not null);
+
+    /// <summary>
+    /// Starts from the merge's own result: non-conflict changes <see cref="MergeRegionStatus.Applied"/>, conflicts
+    /// <see cref="MergeRegionStatus.Pending"/> showing their base, everything else <see cref="MergeRegionStatus.Unchanged"/>.
+    /// </summary>
+    public static MergeSession Start(MergeModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        return new MergeSession(model, model.Regions.Select(Initial).ToArray());
+    }
+
+    /// <summary>
+    /// For a conflict, appends <paramref name="side"/> to the sides taken (dropping it from the discarded ones) and
+    /// shows the taken sides in the order taken; taking a side already taken changes nothing, and taking a side of an
+    /// auto-resolved conflict replaces the word merge. For a reverted change of that side, re-applies it.
+    /// </summary>
+    public MergeSession Take(int region, MergeSide side)
+    {
+        var state = At(region);
+        if (state.Region.Kind == MergeRegionKind.Conflict && state.Status != MergeRegionStatus.Edited)
+        {
+            if (state.Taken.Contains(side)) return this;
+            var taken = (state.Status == MergeRegionStatus.AutoResolved ? [] : state.Taken).Append(side).ToArray();
+            return Replace(region, Decided(state.Region, taken, state.Discarded.Where(other => other != side).ToArray()));
+        }
+        return state.Status == MergeRegionStatus.Reverted && Touches(state.Region.Kind, side) ? Replace(region, Applied(state.Region)) : this;
+    }
+
+    /// <summary>
+    /// For a conflict, adds <paramref name="side"/> to the sides discarded (dropping it from the taken ones). With no
+    /// side taken the conflict shows its base and stays pending until both sides are discarded, which resolves it. For
+    /// an applied change of that side, reverts it to the base.
+    /// </summary>
+    public MergeSession Discard(int region, MergeSide side)
+    {
+        var state = At(region);
+        if (state.Region.Kind == MergeRegionKind.Conflict && state.Status != MergeRegionStatus.Edited)
+        {
+            if (state.Status != MergeRegionStatus.AutoResolved && state.Discarded.Contains(side)) return this;
+            var discarded = (state.Status == MergeRegionStatus.AutoResolved ? [] : state.Discarded).Append(side).ToArray();
+            var taken = state.Status == MergeRegionStatus.AutoResolved ? [] : state.Taken.Where(other => other != side).ToArray();
+            return Replace(region, Decided(state.Region, taken, discarded));
+        }
+        return state.Status == MergeRegionStatus.Applied && Touches(state.Region.Kind, side) ? Replace(region, Reverted(state.Region)) : this;
+    }
+
+    /// <summary>The ✓ click: an applied change reverts, a reverted one re-applies and an auto-resolved conflict goes back to pending.</summary>
+    public MergeSession Toggle(int region)
+    {
+        var state = At(region);
+        return state.Status switch
+        {
+            MergeRegionStatus.Applied => Replace(region, Reverted(state.Region)),
+            MergeRegionStatus.Reverted => Replace(region, Applied(state.Region)),
+            MergeRegionStatus.AutoResolved => Replace(region, Pending(state.Region)),
+            _ => this
+        };
+    }
+
+    /// <summary>True when a non-conflict change of <paramref name="side"/> (either side when null) is reverted.</summary>
+    public bool CanReapply(MergeSide? side) => Regions.Any(state => IsReapplicable(state, side));
+
+    /// <summary>Re-applies the reverted non-conflict changes of <paramref name="side"/>, or of both sides when null.</summary>
+    public MergeSession Reapply(MergeSide? side)
+    {
+        if (!CanReapply(side)) return this;
+        return new MergeSession(_model, Regions.Select(state => IsReapplicable(state, side) ? Applied(state.Region) : state).ToArray());
+    }
+
+    /// <summary>Resolves every pending conflict that <see cref="WordMerge"/> can merge, as <see cref="MergeRegionStatus.AutoResolved"/>.</summary>
+    public MergeSession ResolveSimple()
+    {
+        var changed = false;
+        var regions = Regions.Select(state =>
+        {
+            if (state.Status != MergeRegionStatus.Pending || SimpleText(state.Region) is not { } merged) return state;
+            changed = true;
+            return new MergeRegionState(state.Region, MergeRegionStatus.AutoResolved, [], [], merged);
+        }).ToArray();
+        return changed ? new MergeSession(_model, regions) : this;
+    }
+
+    /// <summary>
+    /// Replaces regions <paramref name="firstRegion"/> to <paramref name="lastRegion"/> with one
+    /// <see cref="MergeRegionStatus.Edited"/> region showing <paramref name="text"/>, which counts as resolved. The
+    /// collapsed region joins the base, current and incoming texts of the regions it replaces. Its kind is
+    /// <see cref="MergeRegionKind.Conflict"/> when any of them was a conflict, so conflict counters keep counting it,
+    /// and otherwise the first region's kind; only the status says it was edited by hand.
+    /// </summary>
+    public MergeSession Edit(int firstRegion, int lastRegion, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentOutOfRangeException.ThrowIfNegative(firstRegion);
+        ArgumentOutOfRangeException.ThrowIfLessThan(lastRegion, firstRegion);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lastRegion, Regions.Count);
+        var collapsed = Regions.Skip(firstRegion).Take(lastRegion - firstRegion + 1).Select(state => state.Region).ToArray();
+        var kind = collapsed.Any(region => region.Kind == MergeRegionKind.Conflict) ? MergeRegionKind.Conflict : collapsed[0].Kind;
+        var region = collapsed.Length == 1 ? collapsed[0] : new MergeRegion(kind,
+            string.Concat(collapsed.Select(part => part.Base)),
+            string.Concat(collapsed.Select(part => part.Current)),
+            string.Concat(collapsed.Select(part => part.Incoming)));
+
+        var regions = new List<MergeRegionState>(Regions.Count - collapsed.Length + 1);
+        regions.AddRange(Regions.Take(firstRegion));
+        regions.Add(new MergeRegionState(region, MergeRegionStatus.Edited, [], [], text));
+        regions.AddRange(Regions.Skip(lastRegion + 1));
+        return new MergeSession(_model, regions);
+    }
+
+    /// <summary>Drops every decision: the session <see cref="Start"/> gives for the same model.</summary>
+    public MergeSession Restore() => Start(_model);
+
+    private MergeRegionState At(int region)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(region);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(region, Regions.Count);
+        return Regions[region];
+    }
+
+    private MergeSession Replace(int region, MergeRegionState state)
+    {
+        var regions = Regions.ToArray();
+        regions[region] = state;
+        return new MergeSession(_model, regions);
+    }
+
+    private static MergeRegionState Initial(MergeRegion region) => region.Kind switch
+    {
+        MergeRegionKind.Conflict => Pending(region),
+        MergeRegionKind.Unchanged => new MergeRegionState(region, MergeRegionStatus.Unchanged, [], [], region.Base),
+        _ => Applied(region)
+    };
+
+    private static MergeRegionState Applied(MergeRegion region) => new(region, MergeRegionStatus.Applied, [], [], MergeModel.MergedText(region));
+
+    private static MergeRegionState Reverted(MergeRegion region) => new(region, MergeRegionStatus.Reverted, [], [], region.Base);
+
+    private static MergeRegionState Pending(MergeRegion region) => new(region, MergeRegionStatus.Pending, [], [], region.Base);
+
+    // A conflict after a take or discard: the taken sides in order, or the base when none is taken. It stays pending
+    // until a side is taken or both are discarded.
+    private static MergeRegionState Decided(MergeRegion region, MergeSide[] taken, MergeSide[] discarded)
+    {
+        if (taken.Length > 0) return new MergeRegionState(region, MergeRegionStatus.Resolved, taken, discarded, JoinSides(region, taken));
+        var status = discarded.Length == 2 ? MergeRegionStatus.Resolved : MergeRegionStatus.Pending;
+        return new MergeRegionState(region, status, [], discarded, region.Base);
+    }
+
+    // The taken sides' texts in order. A side whose last line has no line break (the end of the file) gets one before
+    // the next side, so taking both never joins two lines.
+    private static string JoinSides(MergeRegion region, MergeSide[] taken)
+    {
+        var text = new StringBuilder();
+        foreach (var side in taken)
+        {
+            if (text.Length > 0 && text[^1] != '\n') text.Append(LineBreak(region));
+            text.Append(side == MergeSide.Current ? region.Current : region.Incoming);
+        }
+        return text.ToString();
+    }
+
+    private static string LineBreak(MergeRegion region) =>
+        region.Current.Contains("\r\n", StringComparison.Ordinal) || region.Incoming.Contains("\r\n", StringComparison.Ordinal)
+            || region.Base.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
+    private static bool IsChange(MergeRegionKind kind) => kind is MergeRegionKind.Current or MergeRegionKind.Incoming or MergeRegionKind.Both;
+
+    // Whether a non-conflict change of this kind belongs to the side; changes on both sides belong to either.
+    private static bool Touches(MergeRegionKind kind, MergeSide side) => kind switch
+    {
+        MergeRegionKind.Both => true,
+        MergeRegionKind.Current => side == MergeSide.Current,
+        MergeRegionKind.Incoming => side == MergeSide.Incoming,
+        _ => false
+    };
+
+    private static bool IsReapplicable(MergeRegionState state, MergeSide? side) =>
+        state.Status == MergeRegionStatus.Reverted && (side is { } chosen ? Touches(state.Region.Kind, chosen) : IsChange(state.Region.Kind));
+
+    private static string? SimpleText(MergeRegion region) =>
+        SimpleMerges.GetValue(region, static key => new SimpleMerge(
+            WordMerge.TryMerge(key.Base, key.Current, key.Incoming, out var merged) ? merged : null)).Text;
+
+    private sealed record SimpleMerge(string? Text);
+}
