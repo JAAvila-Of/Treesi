@@ -219,6 +219,53 @@ public sealed class MergeModelTests
     }
 
     [Test]
+    public void OverlappingHunksOutsideAConflictReturnNull()
+    {
+        var model = MergeModelBuilder.FromGit("1\nx\ny\n", Markers, [Hunk(2, 2, 2, ["2", "3"], ["x"])], [Hunk(3, 1, 3, ["3"], ["y"])], "1\n2\n3\n");
+
+        model.Test().BeNull();
+    }
+
+    [Test]
+    public void HunksOutsideTheBaseReturnNull()
+    {
+        MergeModelBuilder.FromGit("1\n", Markers, [Hunk(int.MaxValue, 1, 1, ["9"], ["x"])], [], "1\n").Test().BeNull();
+        MergeModelBuilder.FromGit("1\nx\n", Markers, [Hunk(int.MaxValue - 1, 0, 2, [], ["x"])], [], "1\n").Test().BeNull();
+        // The incoming hunk on line 2 overlaps the current change on lines 1-2 but Git wrote no conflict there.
+        MergeModelBuilder.FromGit("z\n" + Open + "x\n" + BaseMark + "3\n" + Separator + "y\n" + Close, Markers,
+            [Hunk(1, 2, 1, ["1", "2"], ["z"]), Hunk(3, 1, 2, ["3"], ["x"])],
+            [Hunk(2, 1, 2, ["2"], ["w"]), Hunk(3, 1, 3, ["3"], ["y"])], "1\n2\n3\n").Test().BeNull();
+    }
+
+    [Test]
+    public void FromMarkersHonoursAWiderMarkerSize()
+    {
+        const string working = "a\n<<<<<<<<<< ours\nx\n<<<<<<< inner\n=======\n>>>>>>> inner\n==========\ny\n>>>>>>>>>> theirs\nc\n";
+
+        var wide = MergeModelBuilder.FromMarkers(working, workingMarkerSize: 10);
+        var standard = MergeModelBuilder.FromMarkers(working);
+
+        string.Join(",", wide.Regions.Select(region => region.Kind)).Test().Be("Unchanged,Conflict,Unchanged");
+        wide.Regions[1].Test().Be(new MergeRegion(MergeRegionKind.Conflict, "", "x\n<<<<<<< inner\n=======\n>>>>>>> inner\n", "y\n"));
+        wide.GitResult.Test().Be("a\nc\n");
+        standard.ConflictCount.Test().Be(1);
+        standard.Regions[1].Test().Be(new MergeRegion(MergeRegionKind.Conflict, "", "", ""));
+        new Action(() => MergeModelBuilder.FromMarkers(working, workingMarkerSize: 0)).Test().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public void WorkingFileMatchesWithItsOwnMarkerSize()
+    {
+        const string working = "top\n<<<<<<<<<< HEAD\nmine1\n==========\ntheirs1\n>>>>>>>>>> feature\nkeep one\nkeep two\nkeep three\nkeep four\n"
+            + "<<<<<<<<<< HEAD\nmine2\n==========\ntheirs2\n>>>>>>>>>> feature\nbottom\n";
+
+        MergeModelBuilder.MatchesWorkingFile(TwoConflictsMergeStyle, Markers, working, workingMarkerSize: 10).Test().BeTrue();
+        MergeModelBuilder.MatchesWorkingFile(TwoConflictsMergeStyle, Markers, working).Test().BeFalse();
+        new Action(() => MergeModelBuilder.MatchesWorkingFile(TwoConflictsMergeStyle, Markers, working, workingMarkerSize: 0))
+            .Test().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
     public void EditedWorkingFileFallsBackToMarkers()
     {
         const string working = "top\n<<<<<<< HEAD\nmine1\n=======\ntheirs1\n>>>>>>> feature\nkeep one\nkeep two\nkeep three\nkeep four\nmine2 and theirs2\nbottom\n";

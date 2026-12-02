@@ -47,7 +47,8 @@ public sealed record MergeMarkers(string Current, string Base, string Incoming, 
 /// <summary>Builds merge models from a diff3-style merge output and the base-to-side hunks, or from a working file's markers.</summary>
 public static class MergeModelBuilder
 {
-    private const int WorkingMarkerSize = 7;
+    /// <summary>Git's default conflict marker width, used unless the file's <c>conflict-marker-size</c> says otherwise.</summary>
+    public const int DefaultWorkingMarkerSize = 7;
 
     /// <summary>
     /// Splits a diff3-style merge output into regions and attributes each non-conflict change to its side using the
@@ -95,6 +96,7 @@ public static class MergeModelBuilder
 
             var fromCurrent = c < current.Count && current[c].Start == b;
             var fromIncoming = i < incoming.Count && incoming[i].Start == b;
+            if (!fromCurrent && !fromIncoming) return null;
             var change = fromCurrent ? current[c] : incoming[i];
             if (fromCurrent && fromIncoming && !change.SameAs(incoming[i])) return null;
             if (!RemovesBaseLines(change, baseLines)) return null;
@@ -117,18 +119,20 @@ public static class MergeModelBuilder
     }
 
     /// <summary>
-    /// Reads the conflict blocks Git wrote into a working file with its default 7-wide markers. Text outside complete
-    /// blocks is unchanged, and conflicts without a base section have an empty base.
+    /// Reads the conflict blocks Git wrote into a working file with markers <paramref name="workingMarkerSize"/> wide
+    /// (Git's default is 7). Text outside complete blocks is unchanged, and conflicts without a base section have an
+    /// empty base.
     /// </summary>
-    public static MergeModel FromMarkers(string workingText)
+    public static MergeModel FromMarkers(string workingText, int workingMarkerSize = DefaultWorkingMarkerSize)
     {
         ArgumentNullException.ThrowIfNull(workingText);
+        ArgumentOutOfRangeException.ThrowIfLessThan(workingMarkerSize, 1);
         var lines = SplitLines(workingText);
         var regions = new List<MergeRegion>();
         var plain = new StringBuilder();
         for (var index = 0; index < lines.Count;)
         {
-            if (WorkingMarker(lines[index]) == '<' && ReadMarkerBlock(lines, index + 1) is { } found)
+            if (WorkingMarker(lines[index], workingMarkerSize) == '<' && ReadMarkerBlock(lines, index + 1, workingMarkerSize) is { } found)
             {
                 FlushUnchanged(regions, plain);
                 regions.Add(found.Block);
@@ -143,14 +147,18 @@ public static class MergeModelBuilder
     /// <summary>
     /// True when the working file is exactly <paramref name="styledOutput"/>: a merge output produced in the working
     /// file's conflict style with <paramref name="styledMarkers"/>. Compares with LF line breaks, without the label text
-    /// after marker runs, and with the styled markers' width mapped to the working file's 7-wide markers.
+    /// after marker runs, and with the styled markers' width mapped to the working file's
+    /// <paramref name="workingMarkerSize"/> (Git's default is 7).
     /// </summary>
-    public static bool MatchesWorkingFile(string styledOutput, MergeMarkers styledMarkers, string workingText)
+    public static bool MatchesWorkingFile(string styledOutput, MergeMarkers styledMarkers, string workingText,
+        int workingMarkerSize = DefaultWorkingMarkerSize)
     {
         ArgumentNullException.ThrowIfNull(styledOutput);
         ArgumentNullException.ThrowIfNull(styledMarkers);
         ArgumentNullException.ThrowIfNull(workingText);
-        return CanonicalWorkingText(ToWorkingMarkers(styledOutput, styledMarkers)) == CanonicalWorkingText(workingText);
+        ArgumentOutOfRangeException.ThrowIfLessThan(workingMarkerSize, 1);
+        return CanonicalWorkingText(ToWorkingMarkers(styledOutput, styledMarkers, workingMarkerSize), workingMarkerSize)
+            == CanonicalWorkingText(workingText, workingMarkerSize);
     }
 
     private static MergeRegion? ReadConflict(List<string> output, ref int o, MarkerLines markers, List<string> baseLines, int b,
@@ -195,7 +203,7 @@ public static class MergeModelBuilder
         for (; next < changes.Count && changes[next].Start <= end; next++)
         {
             var change = changes[next];
-            if (change.Start + change.Removed.Count > end || !RemovesBaseLines(change, baseLines)) return null;
+            if (change.Start < cursor || change.Removed.Count > end - change.Start || !RemovesBaseLines(change, baseLines)) return null;
             for (; cursor < change.Start; cursor++) expected.Add(BaseEntry(baseLines, cursor));
             expected.AddRange(change.Added.Select((text, index) => (text, index < change.Added.Count - 1 || change.AddedHasLineBreak)));
             cursor = change.Start + change.Removed.Count;
@@ -213,7 +221,7 @@ public static class MergeModelBuilder
 
     private static bool RemovesBaseLines(Change change, List<string> baseLines)
     {
-        if (change.Start + change.Removed.Count > baseLines.Count) return false;
+        if (change.Start > baseLines.Count || change.Removed.Count > baseLines.Count - change.Start) return false;
         for (var k = 0; k < change.Removed.Count; k++)
             if (!Content(baseLines[change.Start + k]).SequenceEqual(change.Removed[k])) return false;
         return true;
@@ -252,7 +260,7 @@ public static class MergeModelBuilder
         if (section.Length > 0 && !section.EndsWith('\n')) text.Append('\n');
     }
 
-    private static (MergeRegion Block, int Next)? ReadMarkerBlock(List<string> lines, int index)
+    private static (MergeRegion Block, int Next)? ReadMarkerBlock(List<string> lines, int index, int size)
     {
         var current = new StringBuilder();
         var baseText = new StringBuilder();
@@ -261,7 +269,7 @@ public static class MergeModelBuilder
         var stage = '<';
         for (; index < lines.Count; index++)
         {
-            var marker = WorkingMarker(lines[index]);
+            var marker = WorkingMarker(lines[index], size);
             switch (stage, marker)
             {
                 case ('<', '|'): stage = '|'; section = baseText; continue;
@@ -274,17 +282,17 @@ public static class MergeModelBuilder
         return null;
     }
 
-    // The marker symbol when the line is a 7-wide working-file marker, otherwise '\0'.
-    private static char WorkingMarker(string line)
+    // The marker symbol when the line is a working-file marker exactly `size` wide, otherwise '\0'.
+    private static char WorkingMarker(string line, int size)
     {
         var content = Content(line);
-        if (content.Length < WorkingMarkerSize) return '\0';
+        if (content.Length < size) return '\0';
         var symbol = content[0];
         if (symbol is not ('<' or '|' or '=' or '>')) return '\0';
-        for (var k = 1; k < WorkingMarkerSize; k++)
+        for (var k = 1; k < size; k++)
             if (content[k] != symbol) return '\0';
-        if (symbol == '=') return content.Length == WorkingMarkerSize ? symbol : '\0';
-        return content.Length == WorkingMarkerSize || content[WorkingMarkerSize] == ' ' ? symbol : '\0';
+        if (symbol == '=') return content.Length == size ? symbol : '\0';
+        return content.Length == size || content[size] == ' ' ? symbol : '\0';
     }
 
     private static void FlushUnchanged(List<MergeRegion> regions, StringBuilder plain)
@@ -295,32 +303,32 @@ public static class MergeModelBuilder
         plain.Clear();
     }
 
-    // Rewrites the exact merge markers, at their own width, as Git's default unlabeled 7-wide markers.
-    private static string ToWorkingMarkers(string styledOutput, MergeMarkers markers)
+    // Rewrites the exact merge markers, at their own width, as unlabeled working-file markers `size` wide.
+    private static string ToWorkingMarkers(string styledOutput, MergeMarkers markers, int size)
     {
         var marks = new MarkerLines(markers);
         var text = new StringBuilder();
         foreach (var line in SplitLines(styledOutput))
         {
-            if (IsLine(line, marks.Open)) text.Append('<', WorkingMarkerSize).Append('\n');
-            else if (IsLine(line, marks.Base)) text.Append('|', WorkingMarkerSize).Append('\n');
-            else if (IsLine(line, marks.Separator)) text.Append('=', WorkingMarkerSize).Append('\n');
-            else if (IsLine(line, marks.Close)) text.Append('>', WorkingMarkerSize).Append('\n');
+            if (IsLine(line, marks.Open)) text.Append('<', size).Append('\n');
+            else if (IsLine(line, marks.Base)) text.Append('|', size).Append('\n');
+            else if (IsLine(line, marks.Separator)) text.Append('=', size).Append('\n');
+            else if (IsLine(line, marks.Close)) text.Append('>', size).Append('\n');
             else text.Append(line);
         }
         return text.ToString();
     }
 
-    // LF line breaks and 7-wide marker lines without their labels. Both compared texts go through it, so marker-like
-    // content lines are treated alike on each side.
-    private static string CanonicalWorkingText(string text)
+    // LF line breaks and `size`-wide marker lines without their labels. Both compared texts go through it, so
+    // marker-like content lines are treated alike on each side.
+    private static string CanonicalWorkingText(string text, int size)
     {
         var result = new StringBuilder();
         foreach (var line in SplitLines(NormalizeLineBreaks(text)))
         {
-            var marker = WorkingMarker(line);
+            var marker = WorkingMarker(line, size);
             if (marker == '\0') result.Append(line);
-            else result.Append(marker, WorkingMarkerSize).Append('\n');
+            else result.Append(marker, size).Append('\n');
         }
         return result.ToString();
     }
@@ -364,7 +372,7 @@ public static class MergeModelBuilder
             else if (added.Count == 0 || OldStart(hunk.Header) is not { } insertionPoint) return null;
             else start = insertionPoint;
 
-            if (changes.Count > 0 && start < changes[^1].Start + changes[^1].Removed.Count) return null;
+            if (changes.Count > 0 && (long)start < (long)changes[^1].Start + changes[^1].Removed.Count) return null;
             changes.Add(new Change(start, removed, added, addedHasLineBreak));
         }
         return changes;
