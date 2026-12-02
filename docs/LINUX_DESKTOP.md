@@ -22,7 +22,7 @@ Registration is optional. The helper does not copy binaries, edit `PATH` or shel
 
 `treesi`, `treesi .` and `treesi <path>` always return to the prompt immediately. The first launch opens a window; later launches pass the path to that window. Relative paths resolve against the terminal's directory.
 
-Most distributions add `~/.local/bin` to `PATH` at login once the directory exists, so a new login session may be needed after the first registration. Unregistering removes the script only if it is unchanged; any other `treesi` file is left in place, and the `bin` directory is never removed. Removing the menu entry by hand leaves the script in place; run `unregister` to remove both.
+Most distributions add `~/.local/bin` to `PATH` at login once the directory exists, so a new login session may be needed after the first registration. Unregistering removes the script only if it is unchanged; any other `treesi` file is left in place, and the `bin` directory is never removed. Use `unregister` to remove both the menu entry and the script. If the menu entry was already removed by hand, `unregister` no longer removes the script; delete `~/.local/bin/treesi` yourself.
 
 ## Ownership and failure behavior
 
