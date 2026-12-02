@@ -58,14 +58,14 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
 
     public Task ResolveAsync(RepositoryWriteTarget target, ConflictReview review, ConflictSide side, CancellationToken token = default)
     {
-        Validate(target);
+        ValidateResolution(target);
         if (!Enum.IsDefined(side)) throw new InspectionException("invalid_conflict_side", "Choose a side to resolve this file.");
         return repository.ResolveConflictAsync(target, review.Diff.Path, review.Fingerprint, side, token);
     }
 
     public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token = default)
     {
-        Validate(target);
+        ValidateResolution(target);
         if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
             throw new InspectionException("invalid_path", "Choose a conflicted repository file.");
         return repository.ReadConflictModelAsync(target, path, token);
@@ -73,7 +73,7 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
 
     public Task ApplyAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token = default)
     {
-        Validate(target);
+        ValidateResolution(target);
         ArgumentNullException.ThrowIfNull(model);
         // A cheap pre-check against the model's own texts. The provider repeats it against the versions it verifies, because a
         // markers-only model can carry a broken block's marker lines as ordinary text.
@@ -103,5 +103,13 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
         if (string.IsNullOrWhiteSpace(target.Root) || !Path.IsPathFullyQualified(target.Root) || target.Root.Contains('\0') ||
             string.IsNullOrWhiteSpace(target.Branch) || !RevisionEndpoints.IsCommitId(target.Revision))
             throw new InspectionException("merge_unavailable", "Check out a local branch with a commit.");
+    }
+
+    // A rebase, and a cherry-pick or revert on a detached HEAD, resolve conflicts without a branch checked out.
+    private static void ValidateResolution(RepositoryWriteTarget target)
+    {
+        if (string.IsNullOrWhiteSpace(target.Root) || !Path.IsPathFullyQualified(target.Root) || target.Root.Contains('\0') ||
+            (target.Branch is not null && string.IsNullOrWhiteSpace(target.Branch)) || !RevisionEndpoints.IsCommitId(target.Revision))
+            throw new InspectionException("merge_unavailable", "Check out a commit before resolving conflicts.");
     }
 }

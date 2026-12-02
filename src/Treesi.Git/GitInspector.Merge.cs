@@ -9,10 +9,11 @@ public sealed partial class GitInspector : IRepositoryMerge
 {
     private static readonly string[] MergeHooks = ["post-merge", "post-index-change", "reference-transaction"];
     private sealed record ConflictVersion(string Mode, string Blob);
-    private sealed record ConflictState(ConflictFingerprint Fingerprint, ConflictVersion? Base, ConflictVersion Current, ConflictVersion Incoming);
+    private sealed record ConflictState(ConflictFingerprint Fingerprint, RepositoryOperationKind Operation, ConflictVersion? Base,
+        ConflictVersion Current, ConflictVersion Incoming);
 
     public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) =>
-        WithWriteScopeAsync(target, [], token, root => ReadMergeDraftAsync(root, token), allowMerge: true);
+        WithWriteScopeAsync(target, [], token, root => ReadMergeDraftAsync(root, token), WriteOperationScope.Merge);
 
     public Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token) =>
         WithWriteScopeAsync(target, MergeHooks, token, async root =>
@@ -46,7 +47,7 @@ public sealed partial class GitInspector : IRepositoryMerge
             var binary = patch.Contains("\nBinary files ", StringComparison.Ordinal);
             var diff = new FileDiff(path, Comparison.WorkingTree, patch, binary, PatchParser.Parse(patch), Options: options);
             return new ConflictReview(diff, state.Fingerprint);
-        }, allowMerge: true);
+        }, WriteOperationScope.Merge);
 
     public Task ResolveConflictAsync(RepositoryWriteTarget target, string path, ConflictFingerprint fingerprint, ConflictSide side, CancellationToken token) =>
         WithWriteScopeAsync(target, IndexHooks, token, async root =>
@@ -60,7 +61,7 @@ public sealed partial class GitInspector : IRepositoryMerge
             await WriteAsync(root, ["update-index", "--add", "--cacheinfo", $"{chosen.Mode},{chosen.Blob},{path}"],
                 "The version was written, but Git could not mark it resolved. Review the file before trying again.", token);
             return true;
-        }, allowMerge: true);
+        }, WriteOperationScope.Resolution);
 
     public Task CommitMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) =>
         WithWriteScopeAsync(target, CommitHooks, token, async root =>
@@ -73,7 +74,7 @@ public sealed partial class GitInspector : IRepositoryMerge
             await WriteAsync(root, ["-c", "user.useConfigOnly=true", "commit", "--no-edit", "--no-gpg-sign"],
                 "Git could not create the merge commit. Verify the Git identity and review the staged changes.", token);
             return true;
-        }, allowMerge: true);
+        }, WriteOperationScope.Merge);
 
     public Task AbortMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) =>
         WithWriteScopeAsync(target, MergeHooks, token, async root =>
@@ -89,7 +90,7 @@ public sealed partial class GitInspector : IRepositoryMerge
             await WriteAsync(root, ["-c", "rerere.enabled=false", "merge", "--abort"],
                 "Git could not abort the merge. Review the current files before retrying.", token);
             return true;
-        }, allowMerge: true);
+        }, WriteOperationScope.Merge);
 
     private async Task<MergeDraft> VerifyMergeDraftAsync(string root, MergeDraft draft, CancellationToken token)
     {
@@ -115,9 +116,13 @@ public sealed partial class GitInspector : IRepositoryMerge
         return new(incoming, index, paths.Count, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(conflicts.Output))));
     }
 
-    private async Task<string?> ReadMergeHeadAsync(string root, CancellationToken token)
+    private Task<string?> ReadMergeHeadAsync(string root, CancellationToken token) => ReadOperationHeadAsync(root, "MERGE_HEAD", token);
+
+    // The commit an operation's state file names (MERGE_HEAD, REBASE_HEAD, CHERRY_PICK_HEAD or REVERT_HEAD), or null when the
+    // file is absent. A file naming several commits or anything else is unsupported.
+    private async Task<string?> ReadOperationHeadAsync(string root, string name, CancellationToken token)
     {
-        var result = await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"], token);
+        var result = await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", name], token);
         var path = result.Output.TrimEnd('\r', '\n');
         if (!File.Exists(path)) return null;
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
@@ -137,13 +142,30 @@ public sealed partial class GitInspector : IRepositoryMerge
         await ReadConflictEntriesAsync(root, path, token) ??
             throw new InspectionException("unsupported_conflict", "This conflict has a missing side or special file type. Resolve it in your configured Git client.");
 
-    // The file's unmerged entries and working bytes, or null when a side is missing or not a regular file. The base keeps
-    // whatever mode it has; it is absent when both sides added the file.
+    // The file's unmerged entries and working bytes, or null when a side is missing or not a regular file, or when the
+    // operation does not name its incoming commit. The base keeps whatever mode it has; it is absent when both sides added
+    // the file.
     private async Task<ConflictState?> ReadConflictEntriesAsync(string root, string path, CancellationToken token)
     {
-        // A merge for now; other operations name their incoming commit in their own state file.
-        var head = await ReadMergeHeadAsync(root, token) ??
-            throw new InspectionException("merge_changed", "There is no active merge to resolve.");
+        var gitDirectory = (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
+        var operation = ReadOperationKind(gitDirectory);
+        var headName = operation switch
+        {
+            RepositoryOperationKind.Merge => "MERGE_HEAD",
+            RepositoryOperationKind.Rebase => "REBASE_HEAD",
+            RepositoryOperationKind.CherryPick => "CHERRY_PICK_HEAD",
+            RepositoryOperationKind.Revert => "REVERT_HEAD",
+            _ => throw new InspectionException("merge_changed", "There is no active merge, rebase, cherry-pick or revert to resolve.")
+        };
+        string? head;
+        try { head = await ReadOperationHeadAsync(root, headName, token); }
+        catch (InspectionException error) when (error.Code == "unsupported_merge" && operation != RepositoryOperationKind.Merge) { head = null; }
+        if (head is null)
+        {
+            if (operation == RepositoryOperationKind.Merge) throw new InspectionException("merge_changed", "There is no active merge to resolve.");
+            // An am-based rebase can stop without REBASE_HEAD; without an incoming commit there is nothing to fingerprint.
+            return null;
+        }
         var entries = await RunAsync(root, ["ls-files", "-u", "-z", "--", path], token);
         ConflictVersion? @base = null, current = null, incoming = null;
         foreach (var entry in entries.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
@@ -159,7 +181,7 @@ public sealed partial class GitInspector : IRepositoryMerge
         }
         if (current is null || incoming is null || !File.Exists(Path.Combine(root, path))) return null;
         var working = (await RunAsync(root, ["hash-object", "--no-filters", "--", path], token)).Output.Trim();
-        return new(new ConflictFingerprint(head, entries.Output, working), @base, current, incoming);
+        return new(new ConflictFingerprint(head, entries.Output, working), operation, @base, current, incoming);
     }
 
     private static bool IsRegularFile(string mode) => mode is "100644" or "100755";

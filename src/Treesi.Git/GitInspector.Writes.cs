@@ -88,7 +88,12 @@ public sealed partial class GitInspector : IRepositoryWriter
             return true;
         });
 
-    private async Task<T> WithWriteScopeAsync<T>(RepositoryWriteTarget target, string[] relevantHooks, CancellationToken token, Func<string, Task<T>> action, bool allowMerge = false)
+    // Which Git operation may be in progress during a write: none, a merge (Treesi's merge flow) or any merge, rebase,
+    // cherry-pick or revert (resolving one of their conflicted files).
+    private enum WriteOperationScope { None, Merge, Resolution }
+
+    private async Task<T> WithWriteScopeAsync<T>(RepositoryWriteTarget target, string[] relevantHooks, CancellationToken token, Func<string, Task<T>> action,
+        WriteOperationScope scope = WriteOperationScope.None)
     {
         await _writeGate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -99,9 +104,10 @@ public sealed partial class GitInspector : IRepositoryWriter
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InspectionException("repository_changed", "The selected working folder changed. Reopen it before writing.");
             var gitDirectory = (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
-            if ((!allowMerge && Path.Exists(Path.Combine(gitDirectory, "MERGE_HEAD"))) ||
+            if (scope != WriteOperationScope.Resolution &&
+                ((scope != WriteOperationScope.Merge && Path.Exists(Path.Combine(gitDirectory, "MERGE_HEAD"))) ||
                 new[] { "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer" }
-                    .Any(name => Path.Exists(Path.Combine(gitDirectory, name))))
+                    .Any(name => Path.Exists(Path.Combine(gitDirectory, name)))))
                 throw new InspectionException("operation_in_progress", "Finish or abort the Git operation before making changes here.");
 
             var hooks = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"], token)).Output.TrimEnd('\r', '\n');

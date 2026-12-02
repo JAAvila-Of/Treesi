@@ -448,6 +448,136 @@ public sealed class MergeEditorGitTests
         Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), OrdersIncoming).Test().BeTrue();
     }
 
+    [TestCase("rebase", RepositoryOperationKind.Rebase, "REBASE_HEAD", "rebase-merge")]
+    [TestCase("cherry-pick", RepositoryOperationKind.CherryPick, "CHERRY_PICK_HEAD", "CHERRY_PICK_HEAD")]
+    [TestCase("revert", RepositoryOperationKind.Revert, "REVERT_HEAD", "REVERT_HEAD")]
+    public async Task ReadsAndAppliesDuringOperation(string operation, RepositoryOperationKind kind, string head, string marker)
+    {
+        using var fixture = Operation(operation);
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var incoming = fixture.Git("rev-parse", head).Trim();
+
+        var conflict = await merge.ReadConflictModelAsync(target, "Orders.cs");
+
+        conflict.Test().NotBeNull();
+        conflict!.Operation.Test().Be(kind);
+        conflict.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        conflict.Fingerprint.OperationHead.Test().Be(incoming);
+        conflict.Incoming.CommitId.Test().Be(incoming);
+        switch (operation)
+        {
+            case "cherry-pick":
+                conflict.Current.Label.Test().Be("main");
+                conflict.Current.CommitId.Test().Be(fixture.Git("rev-parse", "HEAD").Trim());
+                conflict.Incoming.Subject.Test().Be(IncomingSubject);
+                break;
+            case "revert":
+                conflict.Current.Label.Test().Be("main");
+                conflict.Incoming.Label.Test().Be("Revert of " + incoming[..7]);
+                conflict.Incoming.Reference.Test().BeNull();
+                break;
+        }
+
+        await merge.ApplyAsync(target, conflict, TakeEveryConflict(conflict.Model, MergeSide.Current));
+
+        fixture.Git("ls-files", "-u").Test().Be("");
+        Path.Exists(Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), marker)).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task RebaseLabelsAndResolutionOnlyWrites()
+    {
+        using var fixture = Operation("rebase");
+        var git = new GitInspector();
+        var target = await Target(git, fixture);
+        target.Branch.Test().BeNull();
+        var merge = new RepositoryMergeService(git);
+
+        var conflict = await merge.ReadConflictModelAsync(target, "Orders.cs");
+
+        conflict!.Current.CommitId.Test().Be(fixture.Git("rev-parse", "main").Trim());
+        conflict.Current.Label.Test().Be("main");
+        conflict.Incoming.CommitId.Test().Be(fixture.Git("rev-parse", "REBASE_HEAD").Trim());
+        conflict.Incoming.CommitId.Test().Be(fixture.Git("rev-parse", "topic").Trim());
+        conflict.Incoming.Label.Test().Be("topic");
+        conflict.Incoming.Reference.Test().Be("topic");
+        conflict.Incoming.Subject.Test().Be(IncomingSubject);
+
+        // Writes other than resolving a conflict still wait for the operation to end.
+        fixture.Write("notes.txt", "unrelated\n");
+        await Reject(() => new RepositoryWriteService(git, git).SaveStashAsync(target, "work in progress"), "operation_in_progress");
+
+        var result = TakeEveryConflict(conflict.Model, MergeSide.Incoming);
+        await merge.ApplyAsync(target, conflict, result);
+
+        fixture.Git("ls-files", "-u").Test().Be("");
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), result).Test().BeTrue();
+        Equal(fixture.Git("cat-file", "-p", ":0:Orders.cs"), result).Test().BeTrue();
+        Directory.Exists(Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), "rebase-merge")).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task RebaseWithoutAnOperationHeadIsUnsupported()
+    {
+        // An am-based rebase may stop without REBASE_HEAD; with nothing to fingerprint the file is left to other clients.
+        using var fixture = Operation("rebase");
+        File.Delete(Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), "REBASE_HEAD"));
+        var git = new GitInspector();
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        conflict.Test().BeNull();
+    }
+
+    [Test]
+    public async Task AcceptCurrentWorksDuringCherryPick()
+    {
+        using var fixture = Operation("cherry-pick");
+        var git = new GitInspector();
+        var target = await Target(git, fixture);
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(target, "Orders.cs");
+
+        await git.ResolveConflictAsync(target, "Orders.cs", conflict!.Fingerprint, ConflictSide.Current, CancellationToken.None);
+
+        fixture.Git("ls-files", "-u").Test().Be("");
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), OrdersCurrent).Test().BeTrue();
+        Path.Exists(Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), "CHERRY_PICK_HEAD")).Test().BeTrue();
+    }
+
+    // The playground's commits, stopped in a conflict by a terminal rebase of topic onto main, a cherry-pick of topic onto
+    // main, or a revert of the incoming change after a later commit edited the same lines.
+    private static GitFixture Operation(string operation)
+    {
+        if (operation != "revert")
+        {
+            var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f => f.Write("Orders.cs", OrdersIncoming),
+                f => f.Write("Orders.cs", OrdersCurrent), f => { }, mergeStyle: null, start: false);
+            if (operation == "rebase")
+            {
+                fixture.Git("switch", "-q", "topic");
+                fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "core.editor=true", "rebase", "main");
+            }
+            else fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "core.editor=true", "cherry-pick", "topic");
+            fixture.Git("ls-files", "-u", "--", "Orders.cs").Test().NotBeNullOrEmpty();
+            return fixture;
+        }
+
+        var reverting = new GitFixture();
+        reverting.Write("Orders.cs", OrdersBase);
+        Commit(reverting, "chore: create the base");
+        reverting.Write("Orders.cs", OrdersIncoming);
+        Commit(reverting, IncomingSubject);
+        reverting.Write("Orders.cs", OrdersIncoming
+            .Replace("_discount = 0.10m", "_discount = 0.15m", StringComparison.Ordinal)
+            .Replace("sum += line * (1 - _discount);", "sum += line * (1 - _discount) - 0.01m;", StringComparison.Ordinal));
+        Commit(reverting, "fix: raise the discount");
+        reverting.GitAllowingFailure("-c", "core.hooksPath=", "-c", "core.editor=true", "revert", "--no-edit", "HEAD~1");
+        reverting.Git("ls-files", "-u", "--", "Orders.cs").Test().NotBeNullOrEmpty();
+        return reverting;
+    }
+
     private static GitFixture Playground(bool crlf = false)
     {
         string Text(string text) => crlf ? text.Replace("\n", "\r\n", StringComparison.Ordinal) : text;
@@ -457,7 +587,7 @@ public sealed class MergeEditorGitTests
 
     // A base commit on main, the incoming commit on topic and the current commit on main, then a terminal `git merge topic`.
     private static GitFixture Merge(Action<GitFixture> baseFiles, Action<GitFixture> incoming, Action<GitFixture> current,
-        Action<GitFixture>? configure = null, string? mergeStyle = null)
+        Action<GitFixture>? configure = null, string? mergeStyle = null, bool start = true)
     {
         var fixture = new GitFixture();
         configure?.Invoke(fixture);
@@ -469,6 +599,7 @@ public sealed class MergeEditorGitTests
         fixture.Git("switch", "-q", "main");
         current(fixture);
         Commit(fixture, "fix: use the regional tax rate");
+        if (!start) return fixture;
         if (mergeStyle is null) fixture.GitAllowingFailure("-c", "core.hooksPath=", "merge", "topic");
         else fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "merge.conflictStyle=" + mergeStyle, "merge", "topic");
         return fixture;

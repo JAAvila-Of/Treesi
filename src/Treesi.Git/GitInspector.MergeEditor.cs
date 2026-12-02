@@ -15,7 +15,7 @@ public sealed partial class GitInspector
     internal GitInspector(Func<IReadOnlyList<string>, GitResult?> substitute) : this() => _git.Substitute = substitute;
 
     public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
-        WithWriteScopeAsync(target, [], token, root => ReadConflictModelCoreAsync(root, path, token), allowMerge: true);
+        WithWriteScopeAsync(target, [], token, root => ReadConflictModelCoreAsync(root, path, token), WriteOperationScope.Resolution);
 
     public async Task<ConflictModel?> ReadConflictModelAsync(string root, string path, CancellationToken cancellationToken = default)
     {
@@ -59,7 +59,7 @@ public sealed partial class GitInspector
             await WriteAsync(root, ["update-index", "--add", "--cacheinfo", $"{mode},{blob},{path}"],
                 "The result was written, but Git could not mark it resolved. Review the file before trying again.", token);
             return true;
-        }, allowMerge: true);
+        }, WriteOperationScope.Resolution);
 
     // The blob id `git hash-object --no-filters` gives these bytes, in the object format of an id that long.
     internal static string? BlobId(byte[] bytes, int idLength)
@@ -91,12 +91,55 @@ public sealed partial class GitInspector
         try { exact = await ReadExactModelAsync(root, state, baseText, current, incoming, working, workingMarkerSize, token); }
         catch (InspectionException) { exact = null; }
         var model = exact ?? MergeModelBuilder.FromMarkers(working, workingMarkerSize);
+        var (currentSide, incomingSide) = await ReadSidesAsync(root, state, token);
+        return new ConflictModel(path, state.Operation, model, currentSide, incomingSide, state.Fingerprint);
+    }
+
+    // The two sides as the operation names them. A merge, cherry-pick or revert lands on the checked-out branch; a rebase
+    // replays the branch it names in head-name onto its onto commit.
+    private async Task<(MergeSideInfo Current, MergeSideInfo Incoming)> ReadSidesAsync(string root, ConflictState state, CancellationToken token)
+    {
+        var incoming = state.Fingerprint.OperationHead;
+        if (state.Operation == RepositoryOperationKind.Rebase)
+        {
+            var gitDirectory = (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
+            var rebase = Path.Combine(gitDirectory, Directory.Exists(Path.Combine(gitDirectory, "rebase-merge")) ? "rebase-merge" : "rebase-apply");
+            var onto = await ReadStateLineAsync(Path.Combine(rebase, "onto"), token);
+            var currentSide = onto is not null && RevisionEndpoints.IsCommitId(onto)
+                ? await ReadSideAsync(root, onto, null, await NameCommitAsync(root, onto, token), token)
+                : await ReadHeadSideAsync(root, token);
+            var headName = await ReadStateLineAsync(Path.Combine(rebase, "head-name"), token);
+            var branch = headName is not null && headName.StartsWith("refs/heads/", StringComparison.Ordinal) && headName.Length > "refs/heads/".Length &&
+                !headName.Any(char.IsControl) ? headName["refs/heads/".Length..] : null;
+            return (currentSide, await ReadSideAsync(root, incoming, branch, branch, token));
+        }
+
+        var current = await ReadHeadSideAsync(root, token);
+        var (label, reference) = state.Operation switch
+        {
+            RepositoryOperationKind.Merge => await ReadMergeSourceAsync(root, incoming, token),
+            RepositoryOperationKind.Revert => ("Revert of " + incoming[..7], null),
+            _ => ((string?)null, (string?)null)
+        };
+        return (current, await ReadSideAsync(root, incoming, reference, label, token));
+    }
+
+    // The checked-out commit, labelled with its local branch or, when detached, its short id.
+    private async Task<MergeSideInfo> ReadHeadSideAsync(string root, CancellationToken token)
+    {
         var head = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
         var branch = head.ExitCode == 0 ? head.Output.TrimEnd('\r', '\n') : null;
-        var currentSide = await ReadSideAsync(root, "HEAD", branch, branch?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? branch["refs/heads/".Length..] : null, token);
-        var (label, reference) = await ReadMergeSourceAsync(root, state.Fingerprint.OperationHead, token);
-        var incomingSide = await ReadSideAsync(root, state.Fingerprint.OperationHead, reference, label, token);
-        return new ConflictModel(path, RepositoryOperationKind.Merge, model, currentSide, incomingSide, state.Fingerprint);
+        return await ReadSideAsync(root, "HEAD", branch, branch?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? branch["refs/heads/".Length..] : null, token);
+    }
+
+    // A readable name for a commit (`main`, `main~2`, `tags/v1.0`), or null when Git finds none and the short id is shown.
+    private async Task<string?> NameCommitAsync(string root, string commit, CancellationToken token)
+    {
+        GitResult result;
+        try { result = await _git.RunAsync(root, ["name-rev", "--name-only", "--no-undefined", commit], token); }
+        catch (InspectionException) { return null; }
+        var name = result.Output.Trim();
+        return result.ExitCode == 0 && name.Length is > 0 and <= 255 && !name.Any(char.IsControl) ? name : null;
     }
 
     // Git's own merge of the three blobs, attributed side by side. It counts as exact only when the working file is still
@@ -239,16 +282,7 @@ public sealed partial class GitInspector
     private async Task<(string? Label, string? Reference)> ReadMergeSourceAsync(string root, string commit, CancellationToken token)
     {
         var path = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_MSG"], token)).Output.TrimEnd('\r', '\n');
-        string line;
-        try
-        {
-            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return (null, null);
-            await using var stream = File.OpenRead(path);
-            var buffer = new byte[1024];
-            var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, token);
-            line = Encoding.UTF8.GetString(buffer, 0, size).Split('\n')[0].TrimEnd('\r');
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return (null, null); }
+        if (await ReadStateLineAsync(path, token) is not { } line) return (null, null);
 
         foreach (var (prefix, namespaceRoot) in new[] { ("Merge branch '", "refs/heads/"), ("Merge remote-tracking branch '", "refs/remotes/") })
         {
@@ -262,6 +296,20 @@ public sealed partial class GitInspector
             return (name, resolved.ExitCode == 0 && resolved.Output.Trim() == commit ? reference : null);
         }
         return (null, null);
+    }
+
+    // The first line of a small operation state file, or null when it is absent, a link or unreadable.
+    private static async Task<string?> ReadStateLineAsync(string path, CancellationToken token)
+    {
+        try
+        {
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return null;
+            await using var stream = File.OpenRead(path);
+            var buffer = new byte[1024];
+            var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, token);
+            return Encoding.UTF8.GetString(buffer, 0, size).Split('\n')[0].TrimEnd('\r');
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static MergeMarkers NewMarkers()
