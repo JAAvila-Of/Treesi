@@ -64,8 +64,11 @@ public sealed class MergeSession
 
     public bool IsComplete => UnresolvedConflicts == 0;
 
-    /// <summary>The pending conflicts whose sides <see cref="WordMerge"/> can merge without overlapping edits.</summary>
-    public int SimpleConflictCount => Regions.Count(state => state.Status == MergeRegionStatus.Pending && SimpleText(state.Region) is not null);
+    /// <summary>
+    /// The undecided conflicts (pending, no side taken or discarded) whose sides <see cref="WordMerge"/> can merge
+    /// without overlapping edits.
+    /// </summary>
+    public int SimpleConflictCount => Regions.Count(state => IsUndecided(state) && SimpleText(state.Region) is not null);
 
     /// <summary>
     /// Starts from the merge's own result: non-conflict changes <see cref="MergeRegionStatus.Applied"/>, conflicts
@@ -135,13 +138,16 @@ public sealed class MergeSession
         return new MergeSession(_model, Regions.Select(state => IsReapplicable(state, side) ? Applied(state.Region) : state).ToArray());
     }
 
-    /// <summary>Resolves every pending conflict that <see cref="WordMerge"/> can merge, as <see cref="MergeRegionStatus.AutoResolved"/>.</summary>
+    /// <summary>
+    /// Resolves every undecided conflict that <see cref="WordMerge"/> can merge, as <see cref="MergeRegionStatus.AutoResolved"/>.
+    /// Conflicts with a side already discarded keep that decision.
+    /// </summary>
     public MergeSession ResolveSimple()
     {
         var changed = false;
         var regions = Regions.Select(state =>
         {
-            if (state.Status != MergeRegionStatus.Pending || SimpleText(state.Region) is not { } merged) return state;
+            if (!IsUndecided(state) || SimpleText(state.Region) is not { } merged) return state;
             changed = true;
             return new MergeRegionState(state.Region, MergeRegionStatus.AutoResolved, [], [], merged);
         }).ToArray();
@@ -244,6 +250,10 @@ public sealed class MergeSession
 
     private static bool IsReapplicable(MergeRegionState state, MergeSide? side) =>
         state.Status == MergeRegionStatus.Reverted && (side is { } chosen ? Touches(state.Region.Kind, chosen) : IsChange(state.Region.Kind));
+
+    // A pending conflict nobody has decided on yet: the only kind the word merge may resolve.
+    private static bool IsUndecided(MergeRegionState state) =>
+        state.Status == MergeRegionStatus.Pending && state.Taken.Count == 0 && state.Discarded.Count == 0;
 
     private static string? SimpleText(MergeRegion region) =>
         SimpleMerges.GetValue(region, static key => new SimpleMerge(

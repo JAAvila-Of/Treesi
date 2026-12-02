@@ -197,6 +197,21 @@ public sealed class MergeSessionTests
     }
 
     [Test]
+    public void ResolveSimpleLeavesDecidedConflictsAlone()
+    {
+        var decided = MergeSession.Start(Orders).Discard(TaxRate, MergeSide.Incoming);
+
+        var resolved = decided.ResolveSimple();
+
+        decided.Regions[TaxRate].Status.Test().Be(MergeRegionStatus.Pending);
+        decided.SimpleConflictCount.Test().Be(0);
+        resolved.Regions[TaxRate].Status.Test().Be(MergeRegionStatus.Pending);
+        string.Join(",", resolved.Regions[TaxRate].Discarded).Test().Be("Incoming");
+        resolved.Regions[TaxRate].Text.Test().Be(TaxRateBase);
+        resolved.UnresolvedConflicts.Test().Be(3);
+    }
+
+    [Test]
     public void EditAcrossRegionsCollapsesThem()
     {
         var session = MergeSession.Start(Orders).Edit(Return, Describe, "            return 0m;\n");
