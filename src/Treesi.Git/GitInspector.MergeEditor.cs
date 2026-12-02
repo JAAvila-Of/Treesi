@@ -61,14 +61,14 @@ public sealed partial class GitInspector
     }
 
     // Git's own merge of the three blobs, attributed side by side. It counts as exact only when the working file is still
-    // that merge's output in the repository's conflict style; any failure (an older Git, an edited file) returns null.
+    // that merge's output in one of Git's conflict styles; any failure (an older Git, an edited file) returns null.
     private async Task<MergeModel?> ReadExactModelAsync(string root, ConflictState state, string baseText, string current, string incoming,
         string working, int workingMarkerSize, CancellationToken token)
     {
         var markers = NewMarkers();
         var baseObject = state.Base?.Blob ?? await EmptyBlobAsync(root, token);
         if (baseObject is null) return null;
-        var diff3 = await MergeFileAsync(root, "--diff3", markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
+        var diff3 = await MergeFileAsync(root, "diff3", markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
         if (diff3 is null) return null;
         var currentHunks = state.Base is null ? AddedHunks(current) : await BlobHunksAsync(root, state.Base.Blob, state.Current.Blob, token);
         var incomingHunks = state.Base is null ? AddedHunks(incoming) : await BlobHunksAsync(root, state.Base.Blob, state.Incoming.Blob, token);
@@ -76,28 +76,37 @@ public sealed partial class GitInspector
         var model = MergeModelBuilder.FromGit(diff3, markers, currentHunks, incomingHunks, baseText);
         if (model is null) return null;
 
-        var style = await _git.RunAsync(root, ["config", "--get", "merge.conflictStyle"], token);
-        string? flag = null;
-        if (style.ExitCode == 0)
+        // The merge may have run with a style Treesi cannot see (user-level config, `git -c`), so after the repository's own
+        // style every other one is tried; the first output the working file still matches makes the model exact.
+        foreach (var style in await ConflictStylesAsync(root, token))
         {
-            switch (style.Output.TrimEnd('\r', '\n'))
-            {
-                case "merge": break;
-                case "diff3": flag = "--diff3"; break;
-                case "zdiff3": flag = "--zdiff3"; break;
-                default: return null;
-            }
+            var styled = style == "diff3" ? diff3 : await MergeFileAsync(root, style, markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
+            if (styled is not null && MergeModelBuilder.MatchesWorkingFile(styled, markers, working, workingMarkerSize)) return model;
         }
-        else if (style.ExitCode != 1) return null;
-        var styled = flag == "--diff3" ? diff3 : await MergeFileAsync(root, flag, markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
-        return styled is not null && MergeModelBuilder.MatchesWorkingFile(styled, markers, working, workingMarkerSize) ? model : null;
+        return null;
     }
 
-    private async Task<string?> MergeFileAsync(string root, string? style, MergeMarkers markers, string current, string @base, string incoming,
+    private static readonly string[] ConflictStyles = ["merge", "diff3", "zdiff3"];
+
+    // Git's conflict styles, the repository's configured one first (absent means "merge").
+    private async Task<IEnumerable<string>> ConflictStylesAsync(string root, CancellationToken token)
+    {
+        var config = await _git.RunAsync(root, ["config", "--get", "merge.conflictStyle"], token);
+        var configured = config.ExitCode switch
+        {
+            0 => config.Output.TrimEnd('\r', '\n'),
+            1 => "merge",
+            _ => null
+        };
+        return ConflictStyles.Contains(configured) ? ConflictStyles.OrderBy(style => style != configured) : ConflictStyles;
+    }
+
+    private async Task<string?> MergeFileAsync(string root, string style, MergeMarkers markers, string current, string @base, string incoming,
         CancellationToken token)
     {
-        var args = new List<string> { "--no-replace-objects", "merge-file", "-p" };
-        if (style is not null) args.Add(style);
+        // The style is set explicitly, so the repository's merge.conflictStyle never decides it.
+        var args = new List<string> { "--no-replace-objects", "-c", "merge.conflictStyle=" + style, "merge-file", "-p" };
+        if (style != "merge") args.Add("--" + style);
         args.AddRange(["--diff-algorithm=histogram", "--marker-size=" + markers.Size.ToString(CultureInfo.InvariantCulture),
             "-L", markers.Current, "-L", markers.Base, "-L", markers.Incoming, "--object-id", current, @base, incoming]);
         try

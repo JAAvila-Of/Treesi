@@ -86,6 +86,23 @@ public sealed class MergeEditorGitTests
         conflict.Model.ConflictCount.Test().Be(3);
     }
 
+    // The style came from outside the repository config (user-level config or `git -c`), which Treesi cannot see.
+    [TestCase("zdiff3")]
+    [TestCase("diff3")]
+    public async Task GlobalZdiff3MergeStillReadsExact(string style)
+    {
+        using var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f => f.Write("Orders.cs", OrdersIncoming),
+            f => f.Write("Orders.cs", OrdersCurrent), mergeStyle: style);
+        fixture.GitAllowingFailure("config", "--get", "merge.conflictStyle").Test().Be("");
+        File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")).Contains("\n||||||| ", StringComparison.Ordinal).Test().BeTrue();
+        var git = new GitInspector();
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        conflict.Model.ConflictCount.Test().Be(3);
+    }
+
     [Test]
     public async Task ReaderDefaultsReportAnUnsupportedConflictModel()
     {
@@ -333,7 +350,7 @@ public sealed class MergeEditorGitTests
 
     // A base commit on main, the incoming commit on topic and the current commit on main, then a terminal `git merge topic`.
     private static GitFixture Merge(Action<GitFixture> baseFiles, Action<GitFixture> incoming, Action<GitFixture> current,
-        Action<GitFixture>? configure = null)
+        Action<GitFixture>? configure = null, string? mergeStyle = null)
     {
         var fixture = new GitFixture();
         configure?.Invoke(fixture);
@@ -345,7 +362,8 @@ public sealed class MergeEditorGitTests
         fixture.Git("switch", "-q", "main");
         current(fixture);
         Commit(fixture, "fix: use the regional tax rate");
-        fixture.GitAllowingFailure("-c", "core.hooksPath=", "merge", "topic");
+        if (mergeStyle is null) fixture.GitAllowingFailure("-c", "core.hooksPath=", "merge", "topic");
+        else fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "merge.conflictStyle=" + mergeStyle, "merge", "topic");
         return fixture;
     }
 
