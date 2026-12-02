@@ -519,6 +519,59 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task RebaseCurrentDescribesHeadWhenALaterCommitConflicts()
+    {
+        // topic's first commit replays cleanly, so the second one conflicts on top of it rather than on the onto commit.
+        using var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f =>
+            {
+                f.Write("notes.txt", "replayed first\n");
+                Commit(f, "docs: add notes");
+                f.Write("Orders.cs", OrdersIncoming);
+            },
+            f => f.Write("Orders.cs", OrdersCurrent), start: false);
+        fixture.Git("switch", "-q", "topic");
+        fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "core.editor=true", "rebase", "main");
+        var head = fixture.Git("rev-parse", "HEAD").Trim();
+        var onto = fixture.Git("rev-parse", "main").Trim();
+        head.Test().NotBe(onto);
+        fixture.Git("rev-parse", "HEAD~1").Trim().Test().Be(onto);
+        var git = new GitInspector();
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        conflict!.Operation.Test().Be(RepositoryOperationKind.Rebase);
+        conflict.Current.CommitId.Test().Be(head);
+        conflict.Current.Subject.Test().Be("docs: add notes");
+        conflict.Current.Label.Test().Be("main");
+        conflict.Current.Reference.Test().BeNull();
+        conflict.Incoming.CommitId.Test().Be(fixture.Git("rev-parse", "REBASE_HEAD").Trim());
+        conflict.Incoming.Subject.Test().Be(IncomingSubject);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ServiceTakesASideDuringACherryPick(bool detached)
+    {
+        using var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f => f.Write("Orders.cs", OrdersIncoming),
+            f => f.Write("Orders.cs", OrdersCurrent), start: false);
+        if (detached) fixture.Git("switch", "-q", "--detach", "main");
+        fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "core.editor=true", "cherry-pick", "topic");
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        target.Branch.Test().Be(detached ? null : "refs/heads/main");
+        var conflict = await merge.ReadConflictModelAsync(target, "Orders.cs");
+        conflict!.Operation.Test().Be(RepositoryOperationKind.CherryPick);
+
+        await Reject(() => merge.ResolveAsync(target, "Orders.cs", conflict.Fingerprint with { Working = "stale" }, ConflictSide.Incoming), "conflict_changed");
+        await merge.ResolveAsync(target, "Orders.cs", conflict.Fingerprint, ConflictSide.Incoming);
+
+        fixture.Git("ls-files", "-u").Test().Be("");
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), OrdersIncoming).Test().BeTrue();
+        Path.Exists(Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), "CHERRY_PICK_HEAD")).Test().BeTrue();
+    }
+
+    [Test]
     public async Task RebaseWithoutAnOperationHeadIsUnsupported()
     {
         // An am-based rebase may stop without REBASE_HEAD; with nothing to fingerprint the file is left to other clients.

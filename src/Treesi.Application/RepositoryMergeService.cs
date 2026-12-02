@@ -58,9 +58,19 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
 
     public Task ResolveAsync(RepositoryWriteTarget target, ConflictReview review, ConflictSide side, CancellationToken token = default)
     {
+        ArgumentNullException.ThrowIfNull(review);
+        return ResolveAsync(target, review.Diff.Path, review.Fingerprint, side, token);
+    }
+
+    /// <summary>Takes one side of a conflicted file read with <paramref name="fingerprint"/>, during any operation that stops in a conflict.</summary>
+    public Task ResolveAsync(RepositoryWriteTarget target, string path, ConflictFingerprint fingerprint, ConflictSide side, CancellationToken token = default)
+    {
         ValidateResolution(target);
+        ArgumentNullException.ThrowIfNull(fingerprint);
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
+            throw new InspectionException("invalid_path", "Choose a conflicted repository file.");
         if (!Enum.IsDefined(side)) throw new InspectionException("invalid_conflict_side", "Choose a side to resolve this file.");
-        return repository.ResolveConflictAsync(target, review.Diff.Path, review.Fingerprint, side, token);
+        return repository.ResolveConflictAsync(target, path, fingerprint, side, token);
     }
 
     public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token = default)

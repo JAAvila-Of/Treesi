@@ -96,7 +96,8 @@ public sealed partial class GitInspector
     }
 
     // The two sides as the operation names them. A merge, cherry-pick or revert lands on the checked-out branch; a rebase
-    // replays the branch it names in head-name onto its onto commit.
+    // replays the branch it names in head-name onto its onto commit. During a rebase the current side's content is HEAD (the
+    // onto commit plus whatever was already replayed), so HEAD describes it and the onto commit only names it.
     private async Task<(MergeSideInfo Current, MergeSideInfo Incoming)> ReadSidesAsync(string root, ConflictState state, CancellationToken token)
     {
         var incoming = state.Fingerprint.OperationHead;
@@ -106,7 +107,7 @@ public sealed partial class GitInspector
             var rebase = Path.Combine(gitDirectory, Directory.Exists(Path.Combine(gitDirectory, "rebase-merge")) ? "rebase-merge" : "rebase-apply");
             var onto = await ReadStateLineAsync(Path.Combine(rebase, "onto"), token);
             var currentSide = onto is not null && RevisionEndpoints.IsCommitId(onto)
-                ? await ReadSideAsync(root, onto, null, await NameCommitAsync(root, onto, token), token)
+                ? await ReadSideAsync(root, "HEAD", null, await NameCommitAsync(root, onto, token) ?? await ShortIdAsync(root, onto, token), token)
                 : await ReadHeadSideAsync(root, token);
             var headName = await ReadStateLineAsync(Path.Combine(rebase, "head-name"), token);
             var branch = headName is not null && headName.StartsWith("refs/heads/", StringComparison.Ordinal) && headName.Length > "refs/heads/".Length &&
@@ -130,6 +131,14 @@ public sealed partial class GitInspector
         var head = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
         var branch = head.ExitCode == 0 ? head.Output.TrimEnd('\r', '\n') : null;
         return await ReadSideAsync(root, "HEAD", branch, branch?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? branch["refs/heads/".Length..] : null, token);
+    }
+
+    // Git's abbreviated id for a commit, or its first seven characters when Git cannot abbreviate it.
+    private async Task<string> ShortIdAsync(string root, string commit, CancellationToken token)
+    {
+        var result = await _git.RunAsync(root, ["rev-parse", "--short", commit], token);
+        var id = result.Output.Trim();
+        return result.ExitCode == 0 && id.Length is >= 4 and <= 64 && commit.StartsWith(id, StringComparison.OrdinalIgnoreCase) ? id : commit[..7];
     }
 
     // A readable name for a commit (`main`, `main~2`, `tags/v1.0`), or null when Git finds none and the short id is shown.
