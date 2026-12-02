@@ -1,0 +1,293 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Treesi.Application;
+using Treesi.Domain;
+
+namespace Treesi.Git;
+
+public sealed partial class GitInspector
+{
+    // Wide enough that no file line can pass for one of the model's markers; the labels are per-read random nonces.
+    private const int ModelMarkerSize = 32;
+    private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
+
+    internal GitInspector(Func<IReadOnlyList<string>, GitResult?> substitute) : this() => _git.Substitute = substitute;
+
+    public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
+        WithWriteScopeAsync(target, [], token, root => ReadConflictModelCoreAsync(root, path, token), allowMerge: true);
+
+    public async Task<ConflictModel?> ReadConflictModelAsync(string root, string path, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(root) || root.Contains('\0')) throw new InspectionException("invalid_path", "A non-empty path without NUL characters is required.");
+        var snapshot = await OpenForHistoryAsync(root, cancellationToken);
+        return await ReadConflictModelCoreAsync(Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapshot.Root)), path, cancellationToken);
+    }
+
+    public Task ApplyResolutionAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token) =>
+        WithWriteScopeAsync(target, IndexHooks, token, async root =>
+        {
+            var path = ValidateWritePath(root, model.Path);
+            var state = await ReadConflictEntriesAsync(root, path, token);
+            if (state is null || state.Fingerprint != model.Fingerprint) throw ConflictChanged();
+            var full = Path.Combine(root, path);
+            var bytes = EncodeResult(result, await ReadWorkingBytesAsync(full, token));
+            await ReplaceFileAsync(full, bytes, token);
+            await WriteAsync(root, ["update-index", "--add", "--", path],
+                "The result was written, but Git could not mark it resolved. Review the file before trying again.", token);
+            return true;
+        }, allowMerge: true);
+
+    private async Task<ConflictModel?> ReadConflictModelCoreAsync(string root, string path, CancellationToken token)
+    {
+        path = ValidateWritePath(root, path);
+        var state = await ReadConflictEntriesAsync(root, path, token);
+        if (state is null || state.Base is { Mode: var mode } && !IsRegularFile(mode)) return null;
+        var working = DecodeText(await ReadWorkingBytesAsync(Path.Combine(root, path), token));
+        var current = await ReadBlobTextAsync(root, state.Current.Blob, token);
+        var incoming = await ReadBlobTextAsync(root, state.Incoming.Blob, token);
+        var baseText = state.Base is null ? "" : await ReadBlobTextAsync(root, state.Base.Blob, token);
+        if (working is null || current is null || incoming is null || baseText is null) return null;
+
+        var workingMarkerSize = await ReadMarkerSizeAsync(root, path, token);
+        var model = await ReadExactModelAsync(root, state, baseText, current, incoming, working, workingMarkerSize, token) ??
+            MergeModelBuilder.FromMarkers(working, workingMarkerSize);
+        var head = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
+        var branch = head.ExitCode == 0 ? head.Output.TrimEnd('\r', '\n') : null;
+        var currentSide = await ReadSideAsync(root, "HEAD", branch, branch?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? branch["refs/heads/".Length..] : null, token);
+        var (label, reference) = await ReadMergeSourceAsync(root, state.Fingerprint.OperationHead, token);
+        var incomingSide = await ReadSideAsync(root, state.Fingerprint.OperationHead, reference, label, token);
+        return new ConflictModel(path, RepositoryOperationKind.Merge, model, currentSide, incomingSide, state.Fingerprint);
+    }
+
+    // Git's own merge of the three blobs, attributed side by side. It counts as exact only when the working file is still
+    // that merge's output in the repository's conflict style; any failure (an older Git, an edited file) returns null.
+    private async Task<MergeModel?> ReadExactModelAsync(string root, ConflictState state, string baseText, string current, string incoming,
+        string working, int workingMarkerSize, CancellationToken token)
+    {
+        var markers = NewMarkers();
+        var baseObject = state.Base?.Blob ?? await EmptyBlobAsync(root, token);
+        if (baseObject is null) return null;
+        var diff3 = await MergeFileAsync(root, "--diff3", markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
+        if (diff3 is null) return null;
+        var currentHunks = state.Base is null ? AddedHunks(current) : await BlobHunksAsync(root, state.Base.Blob, state.Current.Blob, token);
+        var incomingHunks = state.Base is null ? AddedHunks(incoming) : await BlobHunksAsync(root, state.Base.Blob, state.Incoming.Blob, token);
+        if (currentHunks is null || incomingHunks is null) return null;
+        var model = MergeModelBuilder.FromGit(diff3, markers, currentHunks, incomingHunks, baseText);
+        if (model is null) return null;
+
+        var style = await _git.RunAsync(root, ["config", "--get", "merge.conflictStyle"], token);
+        string? flag = null;
+        if (style.ExitCode == 0)
+        {
+            switch (style.Output.TrimEnd('\r', '\n'))
+            {
+                case "merge": break;
+                case "diff3": flag = "--diff3"; break;
+                case "zdiff3": flag = "--zdiff3"; break;
+                default: return null;
+            }
+        }
+        else if (style.ExitCode != 1) return null;
+        var styled = flag == "--diff3" ? diff3 : await MergeFileAsync(root, flag, markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
+        return styled is not null && MergeModelBuilder.MatchesWorkingFile(styled, markers, working, workingMarkerSize) ? model : null;
+    }
+
+    private async Task<string?> MergeFileAsync(string root, string? style, MergeMarkers markers, string current, string @base, string incoming,
+        CancellationToken token)
+    {
+        var args = new List<string> { "--no-replace-objects", "merge-file", "-p" };
+        if (style is not null) args.Add(style);
+        args.AddRange(["--diff-algorithm=histogram", "--marker-size=" + markers.Size.ToString(CultureInfo.InvariantCulture),
+            "-L", markers.Current, "-L", markers.Base, "-L", markers.Incoming, "--object-id", current, @base, incoming]);
+        try
+        {
+            // The exit code is the number of conflicts, capped at 127; 128 and above, or no process at all, is a failure.
+            var result = await _git.RunAsync(root, args, token);
+            return result.ExitCode is >= 0 and <= 127 ? result.Output : null;
+        }
+        catch (InspectionException error) when (error.Code is "git_unavailable" or "unsupported_encoding" or "output_limit" or "timeout")
+        {
+            return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<DiffHunk>?> BlobHunksAsync(string root, string from, string to, CancellationToken token)
+    {
+        if (from == to) return [];
+        // Without the indent heuristic, as merge-file diffs; with it the hunks occasionally slide away from the merge's.
+        var result = await _git.RunAsync(root, ["--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+            "--histogram", "--no-indent-heuristic", "-U0", "--src-prefix=a/", "--dst-prefix=b/",
+            "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= ", from, to], token);
+        if (result.ExitCode != 0 || result.Output.Contains("\nBinary files ", StringComparison.Ordinal)) return null;
+        return PatchParser.Parse(result.Output);
+    }
+
+    // Both sides added the file: each side's change is one insertion of all its lines into the empty base.
+    private static IReadOnlyList<DiffHunk> AddedHunks(string text)
+    {
+        if (text.Length == 0) return [];
+        var lines = text.Split('\n');
+        var count = lines.Length - (text.EndsWith('\n') ? 1 : 0);
+        var patch = new StringBuilder("--- /dev/null\n+++ b/added\n").Append("@@ -0,0 +1,").Append(count.ToString(CultureInfo.InvariantCulture)).Append(" @@\n");
+        for (var index = 0; index < count; index++) patch.Append('+').Append(lines[index]).Append('\n');
+        if (!text.EndsWith('\n')) patch.Append("\\ No newline at end of file\n");
+        return PatchParser.Parse(patch.ToString());
+    }
+
+    private async Task<string?> EmptyBlobAsync(string root, CancellationToken token)
+    {
+        var result = await _git.RunAsync(root, ["hash-object", "-t", "blob", "--stdin"], token, input: "");
+        var id = result.Output.Trim();
+        return result.ExitCode == 0 && RevisionEndpoints.IsCommitId(id) ? id : null;
+    }
+
+    // Blob text when it is strict UTF-8 without NUL characters; otherwise null.
+    private async Task<string?> ReadBlobTextAsync(string root, string blob, CancellationToken token)
+    {
+        GitResult result;
+        try { result = await _git.RunAsync(root, ["--no-replace-objects", "cat-file", "blob", blob], token); }
+        catch (InspectionException error) when (error.Code == "unsupported_encoding") { return null; }
+        if (result.ExitCode != 0) throw new InspectionException("git_failed", "Git could not read a version of this conflict.");
+        return result.Output.Contains('\0') ? null : result.Output;
+    }
+
+    private static async Task<byte[]> ReadWorkingBytesAsync(string path, CancellationToken token)
+    {
+        try
+        {
+            if (new FileInfo(path).Length > GitProcess.OutputLimit)
+                throw new InspectionException("output_limit", "This file exceeds the size the merge editor can open.");
+            return await File.ReadAllBytesAsync(path, token);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InspectionException("path_not_found", "The conflicted file could not be read. Refresh and try again.");
+        }
+    }
+
+    private static string? DecodeText(byte[] bytes)
+    {
+        if (bytes.Contains((byte)0)) return null;
+        try { return StrictUtf8.GetString(bytes); }
+        catch (DecoderFallbackException) { return null; }
+    }
+
+    private async Task<int> ReadMarkerSizeAsync(string root, string path, CancellationToken token)
+    {
+        var result = await _git.RunAsync(root, ["check-attr", "-z", "conflict-marker-size", "--", path], token);
+        var fields = result.Output.Split('\0');
+        return result.ExitCode == 0 && fields.Length >= 3 &&
+            int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out var size) && size > 0
+            ? size : MergeModelBuilder.DefaultWorkingMarkerSize;
+    }
+
+    private async Task<MergeSideInfo> ReadSideAsync(string root, string revision, string? reference, string? label, CancellationToken token)
+    {
+        var result = await RunAsync(root, ["log", "-1", "--no-show-signature", "--encoding=UTF-8",
+            "--format=%H%x00%h%x00%an%x00%aI%x00%s", revision, "--"], token);
+        var fields = result.Output.TrimEnd('\r', '\n').Split('\0');
+        if (fields.Length != 5 || !RevisionEndpoints.IsCommitId(fields[0]) || (revision != "HEAD" && fields[0] != revision))
+            throw new InspectionException("invalid_git_output", "Git returned unsupported commit metadata.");
+        return new MergeSideInfo(label ?? fields[1], reference, fields[0], fields[4], fields[2], fields[3]);
+    }
+
+    // The branch a merge brings in, from the first line of MERGE_MSG ("Merge branch 'name'" or "Merge remote-tracking branch
+    // 'name'"). The reference is kept only while it still points at the incoming commit.
+    private async Task<(string? Label, string? Reference)> ReadMergeSourceAsync(string root, string commit, CancellationToken token)
+    {
+        var path = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_MSG"], token)).Output.TrimEnd('\r', '\n');
+        string line;
+        try
+        {
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return (null, null);
+            await using var stream = File.OpenRead(path);
+            var buffer = new byte[1024];
+            var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, token);
+            line = Encoding.UTF8.GetString(buffer, 0, size).Split('\n')[0].TrimEnd('\r');
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return (null, null); }
+
+        foreach (var (prefix, namespaceRoot) in new[] { ("Merge branch '", "refs/heads/"), ("Merge remote-tracking branch '", "refs/remotes/") })
+        {
+            if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            var end = line.IndexOf('\'', prefix.Length);
+            if (end <= prefix.Length) return (null, null);
+            var name = line[prefix.Length..end];
+            if (name.Length > 255 || name.Any(char.IsControl)) return (null, null);
+            var reference = namespaceRoot + name;
+            var resolved = await _git.RunAsync(root, ["rev-parse", "--verify", "--quiet", reference + "^{commit}"], token);
+            return (name, resolved.ExitCode == 0 && resolved.Output.Trim() == commit ? reference : null);
+        }
+        return (null, null);
+    }
+
+    private static MergeMarkers NewMarkers()
+    {
+        var current = RandomNumberGenerator.GetHexString(16, lowercase: true);
+        string @base, incoming;
+        do @base = RandomNumberGenerator.GetHexString(16, lowercase: true); while (@base == current);
+        do incoming = RandomNumberGenerator.GetHexString(16, lowercase: true); while (incoming == current || incoming == @base);
+        return new MergeMarkers(current, @base, incoming, ModelMarkerSize);
+    }
+
+    // The result in the working file's encoding: its byte order mark, and CRLF line breaks when all of its breaks are CRLF.
+    internal static byte[] EncodeResult(string result, byte[] working)
+    {
+        var text = result.StartsWith('﻿') ? result[1..] : result;
+        if (IsConsistentlyCrlf(working)) text = ToCrlf(text);
+        byte[] body;
+        try { body = StrictUtf8.GetBytes(text); }
+        catch (EncoderFallbackException) { throw new InspectionException("invalid_resolution", "The result contains text that cannot be saved as UTF-8."); }
+        return working.AsSpan().StartsWith(Utf8Bom) ? [.. Utf8Bom, .. body] : body;
+    }
+
+    private static bool IsConsistentlyCrlf(byte[] bytes)
+    {
+        var breaks = 0;
+        for (var index = 0; index < bytes.Length; index++)
+        {
+            if (bytes[index] != (byte)'\n') continue;
+            if (index == 0 || bytes[index - 1] != (byte)'\r') return false;
+            breaks++;
+        }
+        return breaks > 0;
+    }
+
+    private static string ToCrlf(string text)
+    {
+        var result = new StringBuilder(text.Length + text.Length / 32);
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] == '\n' && (index == 0 || text[index - 1] != '\r')) result.Append('\r');
+            result.Append(text[index]);
+        }
+        return result.ToString();
+    }
+
+    // Writes beside the file and renames over it, so the file is never left half written. Keeps the Unix mode bits.
+    private static async Task ReplaceFileAsync(string path, byte[] bytes, CancellationToken token)
+    {
+        var temporary = Path.Combine(Path.GetDirectoryName(path)!, "." + Path.GetFileName(path) + "." +
+            RandomNumberGenerator.GetHexString(8, lowercase: true) + ".treesi-tmp");
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous))
+            {
+                await stream.WriteAsync(bytes, token);
+                stream.Flush(flushToDisk: true);
+            }
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, File.GetUnixFileMode(path));
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InspectionException("git_write_failed", "Treesi could not write the result. Check that the file is writable and not open elsewhere.");
+        }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+    }
+}

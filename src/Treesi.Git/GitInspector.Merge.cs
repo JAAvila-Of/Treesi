@@ -9,6 +9,7 @@ public sealed partial class GitInspector : IRepositoryMerge
 {
     private static readonly string[] MergeHooks = ["post-merge", "post-index-change", "reference-transaction"];
     private sealed record ConflictVersion(string Mode, string Blob);
+    private sealed record ConflictState(ConflictFingerprint Fingerprint, ConflictVersion? Base, ConflictVersion Current, ConflictVersion Incoming);
 
     public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) =>
         WithWriteScopeAsync(target, [], token, root => ReadMergeDraftAsync(root, token), allowMerge: true);
@@ -39,24 +40,23 @@ public sealed partial class GitInspector : IRepositoryMerge
         WithWriteScopeAsync(target, [], token, async root =>
         {
             path = ValidateWritePath(root, path);
-            var (incoming, index, working, current, other) = await ReadConflictStateAsync(root, path, token);
+            var state = await ReadConflictStateAsync(root, path, token);
             var args = CreateDiffArguments(options);
-            var patch = (await RunAsync(root, ["--no-replace-objects", .. args, current.Blob, other.Blob], token)).Output;
+            var patch = (await RunAsync(root, ["--no-replace-objects", .. args, state.Current.Blob, state.Incoming.Blob], token)).Output;
             var binary = patch.Contains("\nBinary files ", StringComparison.Ordinal);
             var diff = new FileDiff(path, Comparison.WorkingTree, patch, binary, PatchParser.Parse(patch), Options: options);
-            return new ConflictReview(diff, incoming, index, working);
+            return new ConflictReview(diff, state.Fingerprint);
         }, allowMerge: true);
 
-    public Task ResolveConflictAsync(RepositoryWriteTarget target, ConflictReview review, ConflictSide side, CancellationToken token) =>
+    public Task ResolveConflictAsync(RepositoryWriteTarget target, string path, ConflictFingerprint fingerprint, ConflictSide side, CancellationToken token) =>
         WithWriteScopeAsync(target, IndexHooks, token, async root =>
         {
-            var path = ValidateWritePath(root, review.Diff.Path);
-            var (incoming, index, working, current, other) = await ReadConflictStateAsync(root, path, token);
-            if (review.IncomingRevision != incoming || review.IndexFingerprint != index || review.WorkingFingerprint != working)
-                throw new InspectionException("conflict_changed", "The conflict or working file changed. Refresh and review the file before resolving it.");
+            path = ValidateWritePath(root, path);
+            var state = await ReadConflictStateAsync(root, path, token);
+            if (state.Fingerprint != fingerprint) throw ConflictChanged();
             await WriteAsync(root, ["restore", side == ConflictSide.Current ? "--ours" : "--theirs", "--worktree", "--", path],
                 "Git could not write the chosen version of the file.", token);
-            var chosen = side == ConflictSide.Current ? current : other;
+            var chosen = side == ConflictSide.Current ? state.Current : state.Incoming;
             await WriteAsync(root, ["update-index", "--add", "--cacheinfo", $"{chosen.Mode},{chosen.Blob},{path}"],
                 "The version was written, but Git could not mark it resolved. Review the file before trying again.", token);
             return true;
@@ -133,27 +133,39 @@ public sealed partial class GitInspector : IRepositoryMerge
         return head;
     }
 
-    private async Task<(string Incoming, string Index, string Working, ConflictVersion Current, ConflictVersion Other)> ReadConflictStateAsync(
-        string root, string path, CancellationToken token)
+    private async Task<ConflictState> ReadConflictStateAsync(string root, string path, CancellationToken token) =>
+        await ReadConflictEntriesAsync(root, path, token) ??
+            throw new InspectionException("unsupported_conflict", "This conflict has a missing side or special file type. Resolve it in your configured Git client.");
+
+    // The file's unmerged entries and working bytes, or null when a side is missing or not a regular file. The base keeps
+    // whatever mode it has; it is absent when both sides added the file.
+    private async Task<ConflictState?> ReadConflictEntriesAsync(string root, string path, CancellationToken token)
     {
-        var incoming = await ReadMergeHeadAsync(root, token) ??
+        // A merge for now; other operations name their incoming commit in their own state file.
+        var head = await ReadMergeHeadAsync(root, token) ??
             throw new InspectionException("merge_changed", "There is no active merge to resolve.");
         var entries = await RunAsync(root, ["ls-files", "-u", "-z", "--", path], token);
-        ConflictVersion? current = null, other = null;
+        ConflictVersion? @base = null, current = null, incoming = null;
         foreach (var entry in entries.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             var tab = entry.IndexOf('\t');
             if (tab < 0 || entry[(tab + 1)..] != path) continue;
             var fields = entry[..tab].Split(' ');
-            if (fields.Length != 3 || fields[0] is not ("100644" or "100755") || !RevisionEndpoints.IsCommitId(fields[1])) continue;
+            if (fields.Length != 3 || !RevisionEndpoints.IsCommitId(fields[1])) continue;
+            if (fields[2] == "1") @base = new(fields[0], fields[1]);
+            if (!IsRegularFile(fields[0])) continue;
             if (fields[2] == "2") current = new(fields[0], fields[1]);
-            if (fields[2] == "3") other = new(fields[0], fields[1]);
+            if (fields[2] == "3") incoming = new(fields[0], fields[1]);
         }
-        if (current is null || other is null || !File.Exists(Path.Combine(root, path)))
-            throw new InspectionException("unsupported_conflict", "This conflict has a missing side or special file type. Resolve it in your configured Git client.");
+        if (current is null || incoming is null || !File.Exists(Path.Combine(root, path))) return null;
         var working = (await RunAsync(root, ["hash-object", "--no-filters", "--", path], token)).Output.Trim();
-        return (incoming, entries.Output, working, current, other);
+        return new(new ConflictFingerprint(head, entries.Output, working), @base, current, incoming);
     }
+
+    private static bool IsRegularFile(string mode) => mode is "100644" or "100755";
+
+    private static InspectionException ConflictChanged() =>
+        new("conflict_changed", "The conflict or working file changed. Refresh and review the file before resolving it.");
 
     private async Task EnsureSafeMergeAsync(string root, CancellationToken token)
     {

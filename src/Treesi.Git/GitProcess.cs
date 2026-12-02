@@ -20,9 +20,18 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
     public string? UserBaseline => userBaseline;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
+    /// <summary>Test seam: a non-null result replaces running Git with these arguments, as an older or failing Git would answer.</summary>
+    internal Func<IReadOnlyList<string>, GitResult?>? Substitute { get; set; }
+
     public async Task<GitResult> RunAsync(string directory, IEnumerable<string> arguments,
         CancellationToken cancellationToken, string? input = null, GitNetworkOptions? network = null)
     {
+        if (Substitute is { } substitute)
+        {
+            var list = arguments.ToArray();
+            if (substitute(list) is { } substituted) return substituted;
+            arguments = list;
+        }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
         var start = CreateStart(directory, arguments, network);

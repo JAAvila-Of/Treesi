@@ -1,0 +1,412 @@
+using System.Text;
+using JAAvila.FluentOperations;
+using NUnit.Framework;
+using Treesi.Application;
+using Treesi.Domain;
+using Treesi.Git;
+
+namespace Treesi.Tests;
+
+[TestFixture]
+public sealed class MergeEditorGitTests
+{
+    private const string OrdersBase =
+        "namespace Playground.Orders\n{\n    public sealed class OrderService\n    {\n" +
+        "        private readonly decimal _taxRate = 0.21m;\n\n" +
+        "        public decimal Total(IReadOnlyList<decimal> lines)\n        {\n            var sum = 0m;\n" +
+        "            foreach (var line in lines)\n            {\n                if (line > 0)\n                {\n" +
+        "                    sum += line;\n                }\n            }\n" +
+        "            return sum * (1 + _taxRate);\n        }\n\n" +
+        "        public string Describe(int id) => $\"Order {id}\";\n    }\n}\n";
+
+    private static readonly string OrdersIncoming = OrdersBase
+        .Replace("_taxRate = 0.21m;\n", "_taxRate = 0.21m;\n        private readonly decimal _discount = 0.10m;\n", StringComparison.Ordinal)
+        .Replace("sum += line;", "sum += line * (1 - _discount);", StringComparison.Ordinal)
+        .Replace("return sum * (1 + _taxRate);", "return Math.Round(sum * (1 + _taxRate), 2, MidpointRounding.AwayFromZero);", StringComparison.Ordinal)
+        .Replace("$\"Order {id}\"", "$\"Order {id} (discount {_discount:P0} applied to every positive line)\"", StringComparison.Ordinal);
+
+    private static readonly string OrdersCurrent = OrdersBase
+        .Replace("_taxRate = 0.21m;", "_taxRate = 0.19m;", StringComparison.Ordinal)
+        .Replace("if (line > 0)", "if (line >= 0)", StringComparison.Ordinal)
+        .Replace("return sum * (1 + _taxRate);", "return decimal.Round(sum * (1 + _taxRate), 2);", StringComparison.Ordinal)
+        .Replace("$\"Order {id}\"", "$\"Order #{id:D6} - totals include tax at the regional rate\"", StringComparison.Ordinal);
+
+    private const string IncomingSubject = "feat: apply discounts to order totals";
+
+    [Test]
+    public async Task ReadsAnExactModelForATerminalMerge()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        conflict.Test().NotBeNull();
+        conflict!.Path.Test().Be("Orders.cs");
+        conflict.Operation.Test().Be(RepositoryOperationKind.Merge);
+        conflict.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        conflict.Model.ConflictCount.Test().Be(3);
+        conflict.Current.Label.Test().Be("main");
+        conflict.Current.Reference.Test().Be("refs/heads/main");
+        conflict.Current.CommitId.Test().Be(fixture.Git("rev-parse", "main").Trim());
+        conflict.Current.Subject.Test().Be("fix: use the regional tax rate");
+        conflict.Incoming.Label.Test().Be("topic");
+        conflict.Incoming.CommitId.Test().Be(fixture.Git("rev-parse", "topic").Trim());
+        conflict.Incoming.Subject.Test().Be(IncomingSubject);
+        conflict.Incoming.Author.Test().Be("Treesi Test");
+        conflict.Incoming.AuthoredAt.Test().NotBeNullOrEmpty();
+        conflict.Fingerprint.OperationHead.Test().Be(conflict.Incoming.CommitId);
+
+        // The read-only reader shares the implementation without the write gate.
+        IRepositoryReader reader = git;
+        var readOnly = await reader.ReadConflictModelAsync(fixture.Root, "Orders.cs", CancellationToken.None);
+        readOnly!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        readOnly.Fingerprint.Test().Be(conflict.Fingerprint);
+    }
+
+    [TestCase("merge", null)]
+    [TestCase("diff3", null)]
+    [TestCase("zdiff3", null)]
+    [TestCase(null, 11)]
+    [TestCase("diff3", 9)]
+    public async Task ReadsExactModelsInTheRepositoryConflictStyleAndMarkerSize(string? style, int? markerSize)
+    {
+        using var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f => f.Write("Orders.cs", OrdersIncoming),
+            f => f.Write("Orders.cs", OrdersCurrent), f =>
+            {
+                if (style is not null) f.Git("config", "merge.conflictStyle", style);
+                if (markerSize is { } size) f.Write(".gitattributes", "*.cs conflict-marker-size=" + size + "\n");
+            });
+        if (markerSize is { } width)
+            File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")).Contains("\n" + new string('<', width) + " ", StringComparison.Ordinal).Test().BeTrue();
+        var git = new GitInspector();
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        conflict.Model.ConflictCount.Test().Be(3);
+    }
+
+    [Test]
+    public async Task ReaderDefaultsReportAnUnsupportedConflictModel()
+    {
+        IRepositoryReader reader = new NoConflictModels();
+        await Reject(() => reader.ReadConflictModelAsync("/repo", "file.txt", CancellationToken.None), "unsupported_conflict");
+    }
+
+    [Test]
+    public async Task MarkdownUnderlinesSurviveTheRoundTrip()
+    {
+        const string readme = "Title\n=======\n\nIntro line.\n\nOwner: platform team.\n";
+        using var fixture = Merge(
+            f => f.Write("README.md", readme),
+            f => f.Write("README.md", readme.Replace("platform", "pricing", StringComparison.Ordinal)),
+            f => f.Write("README.md", readme.Replace("platform", "billing", StringComparison.Ordinal)));
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var conflict = await merge.ReadConflictModelAsync(target, "README.md");
+
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        conflict.Model.ConflictCount.Test().Be(1);
+        conflict.Model.Regions.Any(region => region.Kind == MergeRegionKind.Unchanged &&
+            region.Base.StartsWith("Title\n=======\n", StringComparison.Ordinal)).Test().BeTrue();
+
+        var result = TakeEveryConflict(conflict.Model, MergeSide.Incoming);
+        await merge.ApplyAsync(target, conflict, result);
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "README.md")), "Title\n=======\n\nIntro line.\n\nOwner: pricing team.\n").Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ApplyWritesTheResultAndStagesIt()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var conflict = await merge.ReadConflictModelAsync(target, "Orders.cs");
+        var result = TakeEveryConflict(conflict!.Model, MergeSide.Current);
+
+        await merge.ApplyAsync(target, conflict, result);
+
+        fixture.Git("ls-files", "-u", "--", "Orders.cs").Test().Be("");
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), result).Test().BeTrue();
+        Equal(fixture.Git("cat-file", "-p", ":0:Orders.cs"), result).Test().BeTrue();
+        result.Contains("_discount = 0.10m", StringComparison.Ordinal).Test().BeFalse();
+        result.Contains("line * (1 - _discount)", StringComparison.Ordinal).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ApplyKeepsWorkingFileLineEndings()
+    {
+        using var fixture = Playground(crlf: true);
+        File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")).Contains("\r\n", StringComparison.Ordinal).Test().BeTrue();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var conflict = await merge.ReadConflictModelAsync(target, "Orders.cs");
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        var result = TakeEveryConflict(conflict.Model, MergeSide.Incoming);
+        result.Contains('\r').Test().BeFalse();
+
+        await merge.ApplyAsync(target, conflict, result);
+
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), result.Replace("\n", "\r\n", StringComparison.Ordinal)).Test().BeTrue();
+        Equal(fixture.Git("cat-file", "-p", ":0:Orders.cs"), result).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ApplyKeepsAByteOrderMark()
+    {
+        var bom = "﻿";
+        using var fixture = Merge(
+            f => WriteBytes(f, "notes.txt", bom + "one\ntwo\nthree\n"),
+            f => WriteBytes(f, "notes.txt", bom + "one\nTWO\nthree\n"),
+            f => WriteBytes(f, "notes.txt", bom + "one\n2\nthree\n"));
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var conflict = await merge.ReadConflictModelAsync(target, "notes.txt");
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+
+        await merge.ApplyAsync(target, conflict, "one\nTWO\nthree\n");
+
+        var bytes = File.ReadAllBytes(Path.Combine(fixture.Root, "notes.txt"));
+        Equal(Convert.ToHexString(bytes), Convert.ToHexString([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("one\nTWO\nthree\n")])).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ApplyRefusesWhenTheFileChangedOutside()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var conflict = await merge.ReadConflictModelAsync(target, "Orders.cs");
+        var changed = File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")) + "// edited elsewhere\n";
+        fixture.Write("Orders.cs", changed);
+
+        await Reject(() => merge.ApplyAsync(target, conflict!, TakeEveryConflict(conflict!.Model, MergeSide.Current)), "conflict_changed");
+
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), changed).Test().BeTrue();
+        fixture.Git("ls-files", "-u", "--", "Orders.cs").Test().NotBe("");
+    }
+
+    [Test]
+    public async Task ApplyRefusesMarkers()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var conflict = await merge.ReadConflictModelAsync(target, "Orders.cs");
+        var before = File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs"));
+
+        await Reject(() => merge.ApplyAsync(target, conflict!, "keep\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> topic\n"), "invalid_resolution");
+        await Reject(() => merge.ApplyAsync(target, conflict!, "keep\n>>>>>>>\n"), "invalid_resolution");
+
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), before).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ApplyAllowsMarkerLikeLinesThatTheFileAlreadyHas()
+    {
+        var recorder = new ApplyRecorder();
+        var merge = new RepositoryMergeService(recorder);
+        var target = new RepositoryWriteTarget(Path.GetFullPath("repo"), "refs/heads/main", new string('a', 40));
+        const string banner = "<<<<<<< not a conflict, a banner\n";
+        var model = new MergeModel([new MergeRegion(MergeRegionKind.Unchanged, banner, banner, banner),
+            new MergeRegion(MergeRegionKind.Conflict, "a\n", "b\n", "c\n")], MergeSourceMode.Exact);
+        var info = new MergeSideInfo("main", "refs/heads/main", new string('a', 40), "subject", "author", "2026-01-01T00:00:00Z");
+        var conflict = new ConflictModel("file.txt", RepositoryOperationKind.Merge, model, info, info, new("head", "index", "working"));
+
+        await merge.ApplyAsync(target, conflict, banner + "b\n");
+        await Reject(() => merge.ApplyAsync(target, conflict, banner + ">>>>>>> theirs\n"), "invalid_resolution");
+        await Reject(() => merge.ApplyAsync(target, conflict, "<<<<<<<<<< wide\r\n"), "invalid_resolution");
+
+        recorder.Results.Count.Test().Be(1);
+        Equal(recorder.Results[0], banner + "b\n").Test().BeTrue();
+    }
+
+    [Test]
+    public async Task EditedWorkingFileReadsAsMarkersOnly()
+    {
+        using var fixture = Playground();
+        var path = Path.Combine(fixture.Root, "Orders.cs");
+        var working = File.ReadAllText(path);
+        var open = working.IndexOf("<<<<<<< ", StringComparison.Ordinal);
+        var close = working.IndexOf('\n', working.IndexOf(">>>>>>> ", open, StringComparison.Ordinal)) + 1;
+        fixture.Write("Orders.cs", working[..open] + "        private readonly decimal _taxRate = 0.19m;\n" + working[close..]);
+        var git = new GitInspector();
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        // Git's merge style joins the last two of the three conflicts into one block, so one block remains.
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+        conflict.Model.ConflictCount.Test().Be(1);
+        conflict.Model.Regions.Single(region => region.Kind == MergeRegionKind.Conflict).Current
+            .StartsWith("            return decimal.Round", StringComparison.Ordinal).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task UnsupportedFilesReturnNull()
+    {
+        using var fixture = Merge(
+            f =>
+            {
+                f.Write("gone.txt", "one\ntwo\n");
+                WriteBytes(f, "latin.txt", [0x63, 0x61, 0x66, 0xE9, 0x0A, 0x62, 0x0A]);
+                WriteBytes(f, "binary.dat", [0x61, 0x00, 0x62, 0x0A]);
+            },
+            f =>
+            {
+                f.Git("rm", "-q", "--", "gone.txt");
+                WriteBytes(f, "latin.txt", [0x63, 0x61, 0x66, 0xE9, 0x0A, 0x69, 0x0A]);
+                WriteBytes(f, "binary.dat", [0x61, 0x00, 0x69, 0x0A]);
+            },
+            f =>
+            {
+                f.Write("gone.txt", "one\nchanged\n");
+                WriteBytes(f, "latin.txt", [0x63, 0x61, 0x66, 0xE9, 0x0A, 0x63, 0x0A]);
+                WriteBytes(f, "binary.dat", [0x61, 0x00, 0x63, 0x0A]);
+            });
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        fixture.Git("ls-files", "-u").Contains("latin.txt", StringComparison.Ordinal).Test().BeTrue();
+
+        (await merge.ReadConflictModelAsync(target, "gone.txt")).Test().BeNull();
+        (await merge.ReadConflictModelAsync(target, "latin.txt")).Test().BeNull();
+        (await merge.ReadConflictModelAsync(target, "binary.dat")).Test().BeNull();
+    }
+
+    [Test]
+    public async Task AddedOnBothSidesReadsAgainstAnEmptyBase()
+    {
+        using var fixture = Merge(
+            _ => { },
+            f => f.Write("added.txt", "shared\nincoming\n"),
+            f => f.Write("added.txt", "shared\ncurrent\n"));
+        var git = new GitInspector();
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "added.txt");
+
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        conflict.Model.ConflictCount.Test().Be(1);
+        conflict.Model.Regions.All(region => region.Base.Length == 0).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task OldGitFallsBackToMarkersOnly()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector(arguments => arguments.Contains("merge-file") ? new GitResult(129, "") : null);
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        // The working file's blocks, as Git's merge style wrote them (the last two conflicts share one block).
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+        conflict.Model.ConflictCount.Test().Be(2);
+    }
+
+    [Test]
+    public async Task ResolvingASideStillChecksTheFingerprint()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var review = await merge.ReadConflictAsync(target, "Orders.cs", DiffOptions.Default);
+        review.Fingerprint.OperationHead.Test().Be(fixture.Git("rev-parse", "topic").Trim());
+
+        await Reject(() => merge.ResolveAsync(target, review with { Fingerprint = review.Fingerprint with { Working = "stale" } }, ConflictSide.Current), "conflict_changed");
+        await merge.ResolveAsync(target, review, ConflictSide.Incoming);
+
+        fixture.Git("ls-files", "-u", "--", "Orders.cs").Test().Be("");
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), OrdersIncoming).Test().BeTrue();
+    }
+
+    private static GitFixture Playground(bool crlf = false)
+    {
+        string Text(string text) => crlf ? text.Replace("\n", "\r\n", StringComparison.Ordinal) : text;
+        return Merge(f => f.Write("Orders.cs", Text(OrdersBase)), f => f.Write("Orders.cs", Text(OrdersIncoming)),
+            f => f.Write("Orders.cs", Text(OrdersCurrent)), crlf ? f => f.Git("config", "core.autocrlf", "true") : null);
+    }
+
+    // A base commit on main, the incoming commit on topic and the current commit on main, then a terminal `git merge topic`.
+    private static GitFixture Merge(Action<GitFixture> baseFiles, Action<GitFixture> incoming, Action<GitFixture> current,
+        Action<GitFixture>? configure = null)
+    {
+        var fixture = new GitFixture();
+        configure?.Invoke(fixture);
+        baseFiles(fixture);
+        Commit(fixture, "chore: create the base");
+        fixture.Git("switch", "-q", "-c", "topic");
+        incoming(fixture);
+        Commit(fixture, IncomingSubject);
+        fixture.Git("switch", "-q", "main");
+        current(fixture);
+        Commit(fixture, "fix: use the regional tax rate");
+        fixture.GitAllowingFailure("-c", "core.hooksPath=", "merge", "topic");
+        return fixture;
+    }
+
+    private static void Commit(GitFixture fixture, string message)
+    {
+        fixture.Git("add", "-A");
+        fixture.Git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "commit", "-q", "--allow-empty", "-m", message);
+    }
+
+    private static void WriteBytes(GitFixture fixture, string name, byte[] bytes) => File.WriteAllBytes(Path.Combine(fixture.Root, name), bytes);
+
+    private static void WriteBytes(GitFixture fixture, string name, string text) => WriteBytes(fixture, name, Encoding.UTF8.GetBytes(text));
+
+    private static string TakeEveryConflict(MergeModel model, MergeSide side)
+    {
+        var session = MergeSession.Start(model);
+        for (var index = 0; index < model.Regions.Count; index++)
+            if (model.Regions[index].Kind == MergeRegionKind.Conflict) session = session.Take(index, side);
+        session.IsComplete.Test().BeTrue();
+        return session.Result;
+    }
+
+    // Newline-exact: FluentOperations' string equality ignores line-break style.
+    private static bool Equal(string actual, string expected) => string.Equals(actual, expected, StringComparison.Ordinal);
+
+    private static async Task<RepositoryWriteTarget> Target(GitInspector git, GitFixture fixture)
+    {
+        var worktree = (await git.CatalogAsync(fixture.Root)).Targets.Single(item => item.WorktreeRoot is not null);
+        return new(worktree.WorktreeRoot!, worktree.Branch, worktree.CommitId);
+    }
+
+    private static async Task Reject(Func<Task> action, string code)
+    {
+        string? actual = null;
+        try { await action(); }
+        catch (InspectionException exception) { actual = exception.Code; }
+        actual.Test().Be(code);
+    }
+
+    private sealed class NoConflictModels : IRepositoryReader
+    {
+        public Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison, CancellationToken cancellationToken = default, DiffOptions? options = null) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class ApplyRecorder : IRepositoryMerge
+    {
+        public List<string> Results { get; } = [];
+        public Task ApplyResolutionAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token)
+        {
+            Results.Add(result);
+            return Task.CompletedTask;
+        }
+
+        public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) => throw new NotSupportedException();
+        public Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token) => throw new NotSupportedException();
+        public Task<ConflictReview> ReadConflictAsync(RepositoryWriteTarget target, string path, DiffOptions options, CancellationToken token) => throw new NotSupportedException();
+        public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token) => throw new NotSupportedException();
+        public Task ResolveConflictAsync(RepositoryWriteTarget target, string path, ConflictFingerprint fingerprint, ConflictSide side, CancellationToken token) => throw new NotSupportedException();
+        public Task CommitMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) => throw new NotSupportedException();
+        public Task AbortMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) => throw new NotSupportedException();
+    }
+}

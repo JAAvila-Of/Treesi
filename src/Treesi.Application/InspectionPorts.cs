@@ -18,4 +18,8 @@ public interface IRepositoryReader
     Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default);
     Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison, CancellationToken cancellationToken = default, DiffOptions? options = null);
     Task<RepositoryOperationState> ReadOperationAsync(string root, CancellationToken cancellationToken = default) => Task.FromResult(RepositoryOperationState.None);
+
+    /// <summary>Reads a conflicted file's merge model without the write gate; null when the file is unsupported.</summary>
+    Task<ConflictModel?> ReadConflictModelAsync(string root, string path, CancellationToken cancellationToken = default) =>
+        throw new InspectionException("unsupported_conflict", "This repository provider cannot read conflict models.");
 }

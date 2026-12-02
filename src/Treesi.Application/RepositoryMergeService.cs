@@ -4,15 +4,30 @@ namespace Treesi.Application;
 
 public sealed record MergeSource(string Name, string Revision);
 public sealed record MergeDraft(string IncomingRevision, CommitDraft Index, int ConflictCount, string ConflictFingerprint);
-public sealed record ConflictReview(FileDiff Diff, string IncomingRevision, string IndexFingerprint, string WorkingFingerprint);
+/// <summary>What a conflict was read against: the operation's incoming commit, the file's unmerged index entries and its working bytes.</summary>
+public sealed record ConflictFingerprint(string OperationHead, string Index, string Working);
+public sealed record ConflictReview(FileDiff Diff, ConflictFingerprint Fingerprint);
 public enum ConflictSide { Current, Incoming }
+
+/// <summary>One side of a conflicted operation: a display label, the reference it came from (when known) and its commit.</summary>
+public sealed record MergeSideInfo(string Label, string? Reference, string CommitId, string Subject, string Author, string AuthoredAt);
+
+/// <summary>A conflicted file's three-way model, the sides it merges and the state it was read from.</summary>
+public sealed record ConflictModel(string Path, RepositoryOperationKind Operation, MergeModel Model, MergeSideInfo Current,
+    MergeSideInfo Incoming, ConflictFingerprint Fingerprint);
 
 public interface IRepositoryMerge
 {
     Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token);
     Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token);
     Task<ConflictReview> ReadConflictAsync(RepositoryWriteTarget target, string path, DiffOptions options, CancellationToken token);
-    Task ResolveConflictAsync(RepositoryWriteTarget target, ConflictReview review, ConflictSide side, CancellationToken token);
+    Task ResolveConflictAsync(RepositoryWriteTarget target, string path, ConflictFingerprint fingerprint, ConflictSide side, CancellationToken token);
+
+    /// <summary>Reads a conflicted file's merge model; null when the file is unsupported (a missing or special side, binary or non-UTF-8 text).</summary>
+    Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token);
+
+    /// <summary>Writes <paramref name="result"/> to the conflicted file read as <paramref name="model"/> and marks it resolved.</summary>
+    Task ApplyResolutionAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token);
     Task CommitMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token);
     Task AbortMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token);
 }
@@ -45,8 +60,51 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
     {
         Validate(target);
         if (!Enum.IsDefined(side)) throw new InspectionException("invalid_conflict_side", "Choose a side to resolve this file.");
-        return repository.ResolveConflictAsync(target, review, side, token);
+        return repository.ResolveConflictAsync(target, review.Diff.Path, review.Fingerprint, side, token);
     }
+
+    public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token = default)
+    {
+        Validate(target);
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
+            throw new InspectionException("invalid_path", "Choose a conflicted repository file.");
+        return repository.ReadConflictModelAsync(target, path, token);
+    }
+
+    public Task ApplyAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token = default)
+    {
+        Validate(target);
+        ArgumentNullException.ThrowIfNull(model);
+        if (result is null || result.Contains('\0') || HasUnknownMarker(model.Model, result))
+            throw new InspectionException("invalid_resolution", "The result still contains conflict markers. Resolve every block before applying it.");
+        return repository.ApplyResolutionAsync(target, model, result, token);
+    }
+
+    // A line opening or closing a conflict block (seven or more '<' or '>' followed by a space or the line end), unless the
+    // merged texts already contain that exact line: files may hold such lines legitimately.
+    private static bool HasUnknownMarker(MergeModel model, string result)
+    {
+        HashSet<string>? known = null;
+        foreach (var line in Lines(result))
+        {
+            if (!IsMarker(line)) continue;
+            known ??= model.Regions.SelectMany(region => Lines(region.Base).Concat(Lines(region.Current)).Concat(Lines(region.Incoming)))
+                .ToHashSet(StringComparer.Ordinal);
+            if (!known.Contains(line)) return true;
+        }
+        return false;
+    }
+
+    private static bool IsMarker(string line)
+    {
+        if (line.Length < 7 || line[0] is not ('<' or '>')) return false;
+        var run = 1;
+        while (run < line.Length && line[run] == line[0]) run++;
+        return run >= 7 && (run == line.Length || line[run] == ' ');
+    }
+
+    private static IEnumerable<string> Lines(string text) =>
+        text.Split('\n').Select(line => line.EndsWith('\r') ? line[..^1] : line);
 
     public Task CommitAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token = default)
     {

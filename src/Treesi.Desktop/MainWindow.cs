@@ -426,8 +426,7 @@ public sealed partial class MainWindow : Window
             if (live && ((!replaceSelectedDiff && HasRecentTextSelection()) || WindowState == WindowState.Minimized))
             { _recentDiffPending = true; UpdateRecentChrome(); return; }
             if (live && _currentDiff is { } current && current.Path == result.Path && current.Patch == result.Patch &&
-                current.Comparison == result.Comparison && _mergeConflict?.WorkingFingerprint == reviewed?.WorkingFingerprint &&
-                _mergeConflict?.IndexFingerprint == reviewed?.IndexFingerprint && _mergeConflict?.IncomingRevision == reviewed?.IncomingRevision)
+                current.Comparison == result.Comparison && _mergeConflict?.Fingerprint == reviewed?.Fingerprint)
             { _status.Text = "Live · no new differences"; return; }
             if (retain && !live && (result.Patch.Length > TextPreview.CharacterLimit || result.IsBinary))
             {
