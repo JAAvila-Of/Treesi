@@ -1,2 +1,3 @@
 * text=auto eol=lf
 tools/Treesi.Packaging/licenses/*.txt -text
+eng/installers/bin/treesi.cmd text eol=crlf

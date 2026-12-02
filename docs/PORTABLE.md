@@ -41,3 +41,5 @@ The **Native Windows UI** workflow also builds and extracts the portable archive
 See [distribution and update policy](DISTRIBUTION.md) for the current manual replacement model and requirements before introducing automatic updates.
 
 Linux candidates also provide [optional application menu registration](LINUX_DESKTOP.md) through the self-contained `Treesi.Integration` helper. It registers only the current user entry, without launching the desktop or installing a service.
+
+Windows candidates also carry `Treesi.Integration.exe`, which the installer uses to add or remove the `bin` folder in the user PATH.

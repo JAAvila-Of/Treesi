@@ -10,6 +10,7 @@ using JAAvila.FluentOperations;
 using NUnit.Framework;
 using Treesi.Application;
 using Treesi.Desktop.Appearance;
+using Treesi.Domain;
 using Treesi.Git;
 using Treesi.Tests;
 
@@ -563,14 +564,59 @@ public sealed class LocalGitWorkflowTests
         finally { window.Close(); }
     }
 
-    private static MainWindow CreateWindow(GitInspector? inspector = null, bool observe = true, string theme = "dark")
+    [AvaloniaTest]
+    public async Task ExternalLaunchDuringAWriteAsksToOpenTheFolderAgainLater()
+    {
+        using var repo = new GitFixture();
+        repo.Write("sample.txt", "keep this working edit\n");
+        var git = new GitInspector();
+        var writer = new HeldWriter(git);
+        var window = CreateWindow(git, observe: false, writer: writer);
+        try
+        {
+            await OpenRecent(window, repo);
+            await SelectFile(window, "sample.txt");
+            Click(window, Get<Button>(window, "StageFileButton"));
+            await writer.Entered.Task;
+            var other = Path.Combine(Path.GetTempPath(), "other-repo");
+
+            await window.OpenExternalAsync(new Treesi.Desktop.Launch.LaunchRequest(other));
+
+            Get<TextBlock>(window, "OperationStatus").Text.Test().Be("Treesi is finishing a change. Open other-repo again in a moment.");
+            writer.Release.SetResult();
+            await window.PendingWrite;
+            repo.Git("diff", "--cached", "--name-only").Trim().Test().Be("sample.txt");
+        }
+        finally { window.Close(); }
+    }
+
+    private static MainWindow CreateWindow(GitInspector? inspector = null, bool observe = true, string theme = "dark", IRepositoryWriter? writer = null)
     {
         var git = inspector ?? new GitInspector();
         return new MainWindow(new InspectionService(git), null, new ThemeController(Avalonia.Application.Current!, new Preferences(theme)),
             revisions: new RevisionService(git), history: new HistoryService(git), graphs: new GraphService(git), worktrees: new WorktreeService(git),
             comparisonHistory: new ComparisonHistoryService(git), recentChanges: git, activitySource: observe ? new FileSystemActivitySource() : null,
-            repositoryFiles: git, writer: new RepositoryWriteService(git, git), sync: new RepositorySyncService(git, git), merge: new RepositoryMergeService(git))
+            repositoryFiles: git, writer: new RepositoryWriteService(writer ?? git, git), sync: new RepositorySyncService(git, git), merge: new RepositoryMergeService(git))
         { Width = 900, Height = 560 };
+    }
+
+    // Holds index changes until released, so a test can act while a write is running.
+    private sealed class HeldWriter(IRepositoryWriter inner) : IRepositoryWriter
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IndexActions DescribeIndexActions(FileChange file) => inner.DescribeIndexActions(file);
+        public async Task ChangeIndexAsync(RepositoryWriteTarget target, string path, IndexChange change, CancellationToken token)
+        {
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(token);
+            await inner.ChangeIndexAsync(target, path, change, token);
+        }
+        public Task<CommitDraft> ReadCommitDraftAsync(RepositoryWriteTarget target, CancellationToken token) => inner.ReadCommitDraftAsync(target, token);
+        public Task CommitAsync(RepositoryWriteTarget target, CommitDraft draft, string message, CommitAuthor? author, CancellationToken token) =>
+            inner.CommitAsync(target, draft, message, author, token);
+        public Task ChangeBranchAsync(RepositoryWriteTarget target, string name, BranchChange change, CancellationToken token) =>
+            inner.ChangeBranchAsync(target, name, change, token);
     }
 
     [AvaloniaTest]

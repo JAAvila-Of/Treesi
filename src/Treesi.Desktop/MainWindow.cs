@@ -193,6 +193,7 @@ public sealed partial class MainWindow : Window
         };
         Opened += (_, _) => { ApplyPresentation(); UpdateLayout(); _modals.Place(); UpdateLayout(); };
         InitializeLoading(initialPath, showStartupSplash);
+        InitializeExternalLaunch();
     }
 
     private T Required<T>(string name) where T : Control => this.FindControl<T>(name) ?? throw new InvalidOperationException($"Missing control: {name}");

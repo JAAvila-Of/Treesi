@@ -116,4 +116,19 @@ public sealed class PortableLayoutTests
         File.Exists(Path.Combine(stage, "LICENSE-MIT")).Test().BeTrue();
         Directory.Exists(Path.Combine(stage, "Treesi.app")).Test().BeFalse();
     }
+
+    [Test]
+    public void WindowsStagesTheIntegrationHelper()
+    {
+        File.WriteAllText(Path.Combine(desktop, "Treesi.Desktop.exe"), "fixture desktop");
+        File.WriteAllText(Path.Combine(cli, "Treesi.Cli.exe"), "fixture cli");
+        var stage = Path.Combine(root, "stage");
+        Action missing = () => PortableLayout.Stage(desktop, cli, legal, stage, "win-x64", "0.1.0-preview.1", "1.0.0", Commit);
+        missing.Test().Throw<FileNotFoundException>();
+        stage = Path.Combine(root, "complete");
+        File.WriteAllText(Path.Combine(desktop, "Treesi.Integration.exe"), "fixture integration helper");
+        PortableLayout.Stage(desktop, cli, legal, stage, "win-x64", "0.1.0-preview.1", "1.0.0", Commit);
+        File.Exists(Path.Combine(stage, "Treesi.Integration.exe")).Test().BeTrue();
+        File.Exists(Path.Combine(stage, "LICENSE-MIT")).Test().BeTrue();
+    }
 }

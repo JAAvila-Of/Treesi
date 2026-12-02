@@ -19,7 +19,7 @@ JSON CLI ────┘          │                     │
 | Treesi.Application | Driving and driven ports, use-case validation, instrumentation decorator | Domain |
 | Treesi.Git | Git adapter, restricted process execution, porcelain and patch parsing | Application and Domain |
 | Treesi.Cli | CLI driving adapter and JSON response contract | Application and Domain; Git only at composition root |
-| Treesi.Desktop | Desktop driving adapter and view state | Application and Domain; Git only at composition root |
+| Treesi.Desktop | Desktop driving adapter, view state and single-instance launch channel (host infrastructure) | Application and Domain; Git only at composition root |
 
 The executable entry points are composition roots. They construct the Git adapter, application service, telemetry decorator, and driving adapter using constructor injection. A DI container is unnecessary for this graph. `CommandLine` and `MainWindow` consume `IInspectionService` and do not instantiate Git.
 

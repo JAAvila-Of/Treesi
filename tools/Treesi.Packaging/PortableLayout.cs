@@ -10,7 +10,7 @@ public static class PortableLayout
 {
     public static PackageEntryPoints EntryPoints(string rid) => rid switch
     {
-        "win-x64" => new("Treesi.Desktop.exe", "Treesi.Cli.exe", "."),
+        "win-x64" => new("Treesi.Desktop.exe", "Treesi.Cli.exe", ".", "Treesi.Integration.exe"),
         "linux-x64" => new("Treesi.Desktop", "Treesi.Cli", ".", "Treesi.Integration"),
         "osx-arm64" or "osx-x64" => new("Treesi.app/Contents/MacOS/Treesi.Desktop", "Treesi.app/Contents/MacOS/Treesi.Cli", "Treesi.app/Contents/Resources"),
         _ => throw new ArgumentException("Unsupported portable runtime identifier.", nameof(rid))
@@ -29,7 +29,7 @@ public static class PortableLayout
         PackageFiles.Merge(desktop, binaries); PackageFiles.Merge(cli, binaries); PackageFiles.Merge(legal, resources);
         foreach (var host in new[] { paths.Desktop, paths.Cli })
             if (!File.Exists(PackageFiles.Within(root, host))) throw new FileNotFoundException("Published application host is missing: " + host);
-        if (paths.Integration is { } integration && !File.Exists(PackageFiles.Within(root, integration))) throw new FileNotFoundException("The Linux integration host is missing.");
+        if (paths.Integration is { } integration && !File.Exists(PackageFiles.Within(root, integration))) throw new FileNotFoundException("The integration helper is missing.");
         if (!mac) return;
 
         Directory.CreateDirectory(resources);

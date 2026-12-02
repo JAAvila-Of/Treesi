@@ -36,7 +36,8 @@ foreach ($app in @('Desktop', 'Cli')) {
         '-p:ContinuousIntegrationBuild=true', '-p:PublishTrimmed=false', '-p:PublishSingleFile=false', '-o', "$work/$app")
 }
 $legal = New-Item -ItemType Directory -Path "$work/legal"
-if ($Runtime -eq 'linux-x64') {
+# The helper has no package references, so it adds no third-party notices; its lock file joins build-locks.
+if ($Runtime -in @('linux-x64', 'win-x64')) {
     Invoke-Dotnet @('restore', 'tools/Treesi.Integration', '-r', $Runtime, '--force-evaluate', $property)
     Invoke-Dotnet @($tool, 'verify-graph', 'tools/Treesi.Integration/packages.lock.json', 'tools/Treesi.Integration/packages.lock.json', "$locks/Treesi.Integration.lock.json", "$locks/Treesi.Integration.lock.json")
     Invoke-Dotnet @('restore', 'tools/Treesi.Integration', '-r', $Runtime, '--locked-mode', $property)

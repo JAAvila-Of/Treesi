@@ -29,7 +29,7 @@ public sealed partial class MainWindow
 
     private async Task RunStartupAsync(string? initialPath, bool splash)
     {
-        if (!splash) { if (initialPath is not null) await OpenRepositoryAsync(initialPath); return; }
+        if (!splash) { if (initialPath is not null) await OpenLaunchPathAsync(initialPath); return; }
         var mark = Required<JellyfishMark>("StartupJellyfish");
         mark.IsActive = true;
         var token = _startupLifetime.Token;
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             if (_closed) return;
             var visible = Stopwatch.StartNew();
-            if (initialPath is not null) await OpenRepositoryAsync(initialPath);
+            if (initialPath is not null) await OpenLaunchPathAsync(initialPath);
             if (_closed) return;
             var remaining = MinimumStartupSplash - visible.Elapsed;
             if (remaining > TimeSpan.Zero) await Task.Delay(remaining, token);

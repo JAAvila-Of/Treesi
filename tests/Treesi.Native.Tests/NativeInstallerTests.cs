@@ -15,6 +15,9 @@ namespace Treesi.Native.Tests;
 public sealed class NativeInstallerTests
 {
     private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\TreesiPreview";
+    private const string FolderMenu = @"Software\Classes\Directory\shell\Treesi";
+    private const string BackgroundMenu = @"Software\Classes\Directory\Background\shell\Treesi";
+    private const string ForeignCommand = "\"C:\\foreign.exe\" \"%V\"";
 
     [OneTimeSetUp]
     public void RequireDisposableWindows() => IsolatedExecution.Require("native-ui");
@@ -22,17 +25,14 @@ public sealed class NativeInstallerTests
     [Test]
     public async Task PerUserInstallAndBoundedUninstallPreserveForeignFilesAndPreferences()
     {
-        IsolatedExecution.Require("native-ui");
-        var installer = Environment.GetEnvironmentVariable("TREESI_NATIVE_INSTALLER") ?? throw new InvalidOperationException("The isolated installer path is missing.");
-        var runnerTemp = Environment.GetEnvironmentVariable("RUNNER_TEMP") ?? throw new InvalidOperationException("The runner temp directory is missing.");
-        if (!Path.GetFullPath(installer).StartsWith(Path.GetFullPath(runnerTemp).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The installer must be inside the disposable runner temp directory.");
+        var installer = RequireInstaller();
         using var registry = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
         var installation = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Treesi Preview");
         var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Treesi Preview.lnk");
-        if (Directory.Exists(installation) || File.Exists(shortcut) || registry.OpenSubKey(Key) is not null)
-            throw new InvalidOperationException("The VM must not contain an earlier Treesi Preview installation.");
-        var originalUserPath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User);
+        RequireNoInstallation(registry, installation, shortcut);
+        var bin = Path.Combine(installation, "bin");
+        var command = $"\"{installation}\\Treesi.Desktop.exe\" \"%V\"";
+        var originalUserPath = ReadUserPath();
         var originalMachinePath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine);
         var lab = Directory.CreateTempSubdirectory("treesi-installer-lab-").FullName;
         using var repository = new SyntheticRepository();
@@ -52,6 +52,13 @@ public sealed class NativeInstallerTests
             File.ReadAllText(Path.Combine(foreign, "keep.txt")).Test().Be("foreign data");
             File.Exists(shortcut).Test().BeTrue();
             using (var entry = registry.OpenSubKey(Key)) ((string?)entry!.GetValue("InstallLocation")).Test().Be(installation);
+            ExpectUserPath(originalUserPath.Value is null ? (bin, RegistryValueKind.ExpandString) : (originalUserPath.Value + ";" + bin, originalUserPath.Kind));
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine).Test().Be(originalMachinePath);
+            File.Exists(Path.Combine(bin, "treesi.cmd")).Test().BeTrue();
+            MenuCommand(registry, FolderMenu).Test().Be(command);
+            MenuCommand(registry, BackgroundMenu).Test().Be(command);
+            Recorded(registry, "TreesiPathEntry").Test().Be(1);
+            Recorded(registry, "TreesiExplorerMenu").Test().Be(1);
             var cli = Path.Combine(installation, "Treesi.Cli.exe");
             var capabilities = await Run(cli, "capabilities"); capabilities.Code.Test().Be(0);
             using (var envelope = JsonDocument.Parse(capabilities.Output)) envelope.RootElement.GetProperty("ok").GetBoolean().Test().BeTrue();
@@ -104,16 +111,174 @@ public sealed class NativeInstallerTests
             File.ReadAllText(preferences).Test().Be("preserve saved preferences");
             Hash(Path.Combine(repository.Root, ".git", "index")).Test().Be(originalIndex);
             File.ReadAllText(repository.SamplePath).Test().Be(originalFile);
-            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User).Test().Be(originalUserPath);
+            ExpectUserPath(originalUserPath);
             Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine).Test().Be(originalMachinePath);
+            Exists(registry, FolderMenu).Test().BeFalse();
+            Exists(registry, BackgroundMenu).Test().BeFalse();
+            Directory.Exists(bin).Test().BeFalse();
             File.Delete(unknown); File.Delete(nested);
             Directory.Delete(thirdParty); Directory.Delete(installation);
         }
         finally
         {
+            RestoreUserPath(originalUserPath);
+            DeleteMenus(registry);
             File.Delete(preferences);
             if (Directory.GetFileSystemEntries(Path.GetDirectoryName(preferences)!).Length == 0) Directory.Delete(Path.GetDirectoryName(preferences)!);
         }
+    }
+
+    [Test]
+    public async Task OptOutLongPathAndForeignMenuEntriesAreHandled()
+    {
+        var installer = RequireInstaller();
+        using var registry = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        var installation = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Treesi Preview");
+        var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Treesi Preview.lnk");
+        RequireNoInstallation(registry, installation, shortcut);
+        var bin = Path.Combine(installation, "bin");
+        var originalUserPath = ReadUserPath();
+        var originalMachinePath = Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine);
+        var lab = Directory.CreateTempSubdirectory("treesi-installer-integration-").FullName;
+        try
+        {
+            // (a) A user PATH longer than any NSIS string, with an unexpanded variable, and a foreign folder menu.
+            var parts = new List<string>();
+            if (!string.IsNullOrEmpty(originalUserPath.Value)) parts.Add(originalUserPath.Value);
+            const string variableEntry = @"%USERPROFILE%\treesi-probe";
+            for (var i = 0; i < 90 || string.Join(';', parts).Length + 1 + variableEntry.Length < 4000; i++) parts.Add($@"C:\treesi-long-path-probe\{i:D2}-segment");
+            parts.Add(variableEntry);
+            (string? Value, RegistryValueKind Kind) longPath = (string.Join(';', parts), RegistryValueKind.ExpandString);
+            (longPath.Value!.Length >= 4000).Test().BeTrue();
+            WriteUserPath(longPath);
+            using (var foreign = registry.CreateSubKey(FolderMenu + @"\command")) foreign.SetValue("", ForeignCommand);
+
+            // (b) The default install appends only its entry and keeps the foreign menu.
+            (await Run(installer, "/S")).Code.Test().Be(0);
+            ExpectUserPath((longPath.Value + ";" + bin, RegistryValueKind.ExpandString));
+            ReadUserPath().Value!.Test().Contain(variableEntry);
+            Recorded(registry, "TreesiPathEntry").Test().Be(1);
+            Recorded(registry, "TreesiExplorerMenu").Test().Be(0);
+            MenuCommand(registry, FolderMenu).Test().Be(ForeignCommand);
+            Exists(registry, BackgroundMenu).Test().BeFalse();
+            await Uninstall(lab, installation);
+            ExpectUserPath(longPath);
+            MenuCommand(registry, FolderMenu).Test().Be(ForeignCommand);
+
+            // (c) Opting out changes neither PATH nor menus.
+            WriteUserPath(originalUserPath);
+            registry.DeleteSubKeyTree(FolderMenu, false);
+            (await Run(installer, "/S", "/NOINTEGRATION")).Code.Test().Be(0);
+            ExpectUserPath(originalUserPath);
+            Exists(registry, FolderMenu).Test().BeFalse();
+            Exists(registry, BackgroundMenu).Test().BeFalse();
+            Directory.Exists(bin).Test().BeFalse();
+            Recorded(registry, "TreesiPathEntry").Test().Be(0);
+            Recorded(registry, "TreesiExplorerMenu").Test().Be(0);
+            await Uninstall(lab, installation);
+            ExpectUserPath(originalUserPath);
+
+            // (d) An entry that was already present belongs to the user and survives uninstall.
+            (string? Value, RegistryValueKind Kind) userEntry = originalUserPath.Value is null
+                ? (bin, RegistryValueKind.ExpandString)
+                : (originalUserPath.Value + ";" + bin, originalUserPath.Kind);
+            WriteUserPath(userEntry);
+            (await Run(installer, "/S")).Code.Test().Be(0);
+            ExpectUserPath(userEntry);
+            Recorded(registry, "TreesiPathEntry").Test().Be(0);
+            await Uninstall(lab, installation);
+            ExpectUserPath(userEntry);
+            Exists(registry, FolderMenu).Test().BeFalse();
+            Exists(registry, BackgroundMenu).Test().BeFalse();
+            WriteUserPath(originalUserPath);
+            ExpectUserPath(originalUserPath);
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine).Test().Be(originalMachinePath);
+        }
+        finally
+        {
+            RestoreUserPath(originalUserPath);
+            DeleteMenus(registry);
+            Directory.Delete(lab, true);
+        }
+    }
+
+    private static string RequireInstaller()
+    {
+        IsolatedExecution.Require("native-ui");
+        var installer = Environment.GetEnvironmentVariable("TREESI_NATIVE_INSTALLER") ?? throw new InvalidOperationException("The isolated installer path is missing.");
+        var runnerTemp = Environment.GetEnvironmentVariable("RUNNER_TEMP") ?? throw new InvalidOperationException("The runner temp directory is missing.");
+        if (!Path.GetFullPath(installer).StartsWith(Path.GetFullPath(runnerTemp).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The installer must be inside the disposable runner temp directory.");
+        return installer;
+    }
+
+    private static void RequireNoInstallation(RegistryKey registry, string installation, string shortcut)
+    {
+        if (Directory.Exists(installation) || File.Exists(shortcut) || Exists(registry, Key))
+            throw new InvalidOperationException("The VM must not contain an earlier Treesi Preview installation.");
+        if (Exists(registry, FolderMenu) || Exists(registry, BackgroundMenu))
+            throw new InvalidOperationException("The VM must not contain an earlier Open with Treesi menu entry.");
+    }
+
+    private static async Task Uninstall(string lab, string installation)
+    {
+        // A copy outside the installation lets Uninstall.exe and the folder itself be removed.
+        var probe = Child(lab, $"uninstall-{Guid.NewGuid():N}.exe");
+        File.Copy(Path.Combine(installation, "Uninstall.exe"), probe);
+        (await Run(probe, "/S", "_?=" + installation)).Code.Test().Be(0);
+        File.Delete(probe);
+        Directory.Exists(installation).Test().BeFalse();
+    }
+
+    private static (string? Value, RegistryValueKind Kind) ReadUserPath()
+    {
+        using var environment = Registry.CurrentUser.OpenSubKey("Environment")!;
+        var value = (string?)environment.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        return (value, value is null ? RegistryValueKind.None : environment.GetValueKind("Path"));
+    }
+
+    private static void WriteUserPath((string? Value, RegistryValueKind Kind) path)
+    {
+        using var environment = Registry.CurrentUser.OpenSubKey("Environment", true)!;
+        if (path.Value is null) environment.DeleteValue("Path", false);
+        else environment.SetValue("Path", path.Value, path.Kind);
+    }
+
+    private static void ExpectUserPath((string? Value, RegistryValueKind Kind) expected)
+    {
+        var actual = ReadUserPath();
+        actual.Value.Test().Be(expected.Value);
+        actual.Kind.Test().Be(expected.Kind);
+    }
+
+    private static void RestoreUserPath((string? Value, RegistryValueKind Kind) original)
+    {
+        if (ReadUserPath() != original) WriteUserPath(original);
+    }
+
+    // The guard proved both menu keys absent before the test, so any key here was created by the test or the installer.
+    private static void DeleteMenus(RegistryKey registry)
+    {
+        registry.DeleteSubKeyTree(FolderMenu, false);
+        registry.DeleteSubKeyTree(BackgroundMenu, false);
+    }
+
+    private static bool Exists(RegistryKey registry, string key)
+    {
+        using var opened = registry.OpenSubKey(key);
+        return opened is not null;
+    }
+
+    private static string? MenuCommand(RegistryKey registry, string key)
+    {
+        using var command = registry.OpenSubKey(key + @"\command");
+        return (string?)command?.GetValue("");
+    }
+
+    private static int Recorded(RegistryKey registry, string name)
+    {
+        using var entry = registry.OpenSubKey(Key);
+        return entry?.GetValue(name) is int value ? value : -1;
     }
 
     private static string Child(string root, string relative)

@@ -2,6 +2,8 @@
 
 The first supported transport is a finite, read-only JSON CLI. Run one process per request, supply arguments as an array, and parse its single stdout JSON line. Do not shell-concatenate repository paths. No diagnostic log output is mixed with the response.
 
+Opening folders in the desktop app uses the `treesi` command, which is not part of this CLI and does not change its read-only contract; see [external launch](EXTERNAL_LAUNCH.md).
+
 Named local workspace metadata is managed by `WorkspaceCatalog` through `IWorkspaceCatalogStore`, independently of Git and the desktop. The desktop provides a bounded local JSON adapter. These groups are not yet exposed as CLI commands or MCP capabilities; see [workspace scope and persistence](LOCAL_WORKSPACES.md).
 
 ## Commands

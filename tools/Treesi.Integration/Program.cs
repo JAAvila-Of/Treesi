@@ -12,27 +12,54 @@ internal static class Program
     {
         try
         {
+            if (args is ["path", ..]) return RunPath(args);
             if (!OperatingSystem.IsLinux()) throw new DesktopRegistrationException("unsupported_platform", "Desktop menu registration is available only on Linux.");
-            if (GetEffectiveUserId() == 0) throw new DesktopRegistrationException("elevated_user", "Run this helper as the desktop user without sudo.");
-            var registration = new DesktopRegistration(DesktopRegistration.ResolveDataHome(Environment.GetEnvironmentVariable("HOME") ?? "", Environment.GetEnvironmentVariable("XDG_DATA_HOME")));
-            DesktopRegistrationState state;
-            switch (args)
-            {
-                case ["status"]: state = registration.Status(); break;
-                case ["unregister"]: state = registration.Unregister(); break;
-                case ["register"]:
-                    var (root, commit) = PackageIdentity();
-                    state = registration.Register(root, commit); break;
-                default: throw new DesktopRegistrationException("usage", "Expected register, status or unregister.");
-            }
-            Write(new { schemaVersion = "1", ok = true, data = state, error = (object?)null });
-            return 0;
+            return RunLinux(args);
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidOperationException or KeyNotFoundException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidOperationException or KeyNotFoundException or System.Security.SecurityException)
         {
             Write(new { schemaVersion = "1", ok = false, data = (object?)null, error = new { code = (error as DesktopRegistrationException)?.Code ?? "integration_error", message = error.Message } });
             return 1;
         }
+    }
+
+    [SupportedOSPlatform("linux")]
+    private static int RunLinux(string[] args)
+    {
+        if (GetEffectiveUserId() == 0) throw new DesktopRegistrationException("elevated_user", "Run this helper as the desktop user without sudo.");
+        var home = Environment.GetEnvironmentVariable("HOME") ?? "";
+        var registration = new DesktopRegistration(DesktopRegistration.ResolveDataHome(home, Environment.GetEnvironmentVariable("XDG_DATA_HOME")), DesktopRegistration.ResolveCommandDirectory(home));
+        DesktopRegistrationState state;
+        switch (args)
+        {
+            case ["status"]: state = registration.Status(); break;
+            case ["unregister"]: state = registration.Unregister(); break;
+            case ["register"]:
+                var (root, commit) = PackageIdentity();
+                state = registration.Register(root, commit); break;
+            default: throw new DesktopRegistrationException("usage", "Expected register, status or unregister.");
+        }
+        Write(new { schemaVersion = "1", ok = true, data = state, error = (object?)null });
+        return 0;
+    }
+
+    private static int RunPath(string[] args)
+    {
+        if (!OperatingSystem.IsWindows()) { UserPathCommand.RequirePlatform(false); return 1; }
+        if (args is not ["path", "add" or "remove" or "status"]) throw new DesktopRegistrationException("usage", "Expected path add, path remove or path status.");
+        return RunWindowsPath(args[1]);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static int RunWindowsPath(string verb)
+    {
+        var root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var bin = Path.Combine(root, "bin");
+        if (verb == "add") UserPathCommand.RequireCommand(root);
+        var registration = new UserPathRegistration(new RegistryUserPathStore(), bin);
+        var state = verb switch { "add" => registration.Add(), "remove" => registration.Remove(), _ => registration.Status() };
+        Write(new { schemaVersion = "1", ok = true, data = state, error = (object?)null });
+        return UserPathCommand.ExitCode(verb, state);
     }
 
     [SupportedOSPlatform("linux")]

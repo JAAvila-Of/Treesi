@@ -168,4 +168,142 @@ public sealed class DesktopRegistrationTests
         remove.Test().Throw<DesktopRegistrationException>();
         Directory.Exists(registry.EntryPath).Test().BeTrue();
     }
+
+    private string Bin => Path.Combine(root, "home", ".local", "bin");
+    private string Shim => Path.Combine(Bin, "treesi");
+
+    private static string ErrorCode(Action action)
+    {
+        try { action(); }
+        catch (DesktopRegistrationException error) { return error.Code; }
+        return "none";
+    }
+
+    [Test]
+    public void RegisterWritesTheDetachedShimAndUnregisterRemovesOnlyIt()
+    {
+        var registry = new DesktopRegistration(data, Bin);
+        registry.Register(installation, Commit).CommandStatus.Test().Be("registered");
+        File.ReadAllBytes(Shim).SequenceEqual(new System.Text.UTF8Encoding(false).GetBytes(DesktopRegistration.RenderCommand(installation, Commit))).Test().BeTrue();
+        if (!OperatingSystem.IsWindows()) File.GetUnixFileMode(Shim).Test().Be((UnixFileMode)0b111_101_101);
+        var other = Path.Combine(Bin, "other-tool"); File.WriteAllText(other, "tool");
+        registry.Unregister().CommandStatus.Test().Be("absent");
+        File.Exists(Shim).Test().BeFalse(); File.Exists(other).Test().BeTrue(); Directory.Exists(Bin).Test().BeTrue();
+    }
+
+    [Test]
+    public void ShimQuotesTheInstallPathLiterally()
+    {
+        var path = Path.Combine(root, "it's $HOME `x` \"q\" % # más");
+        var script = DesktopRegistration.RenderCommand(path, Commit);
+        script.Contains('\r').Test().BeFalse();
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        script.Split('\n').Single(line => line.StartsWith("app=", StringComparison.Ordinal)).Test().Be("app='" + full.Replace("'", @"'\''", StringComparison.Ordinal) + "/Treesi.Desktop'");
+        script.Contains("cd ", StringComparison.Ordinal).Test().BeFalse();
+        script.Split("\"$@\"").Length.Test().Be(3);
+        script.Contains("setsid", StringComparison.Ordinal).Test().BeTrue();
+        script.Contains("nohup", StringComparison.Ordinal).Test().BeTrue();
+        script.Contains("</dev/null >/dev/null 2>&1 &", StringComparison.Ordinal).Test().BeTrue();
+    }
+
+    [Test]
+    public void ForeignTreesiCommandBlocksRegistrationWithoutWritingAnything()
+    {
+        Directory.CreateDirectory(Bin);
+        var good = DesktopRegistration.RenderCommand(installation, Commit);
+        foreach (var text in new[] { "user script", good + "# extra\n", DesktopRegistration.RenderCommand(installation, new string('b', 40)) })
+        {
+            File.WriteAllText(Shim, text);
+            var registry = new DesktopRegistration(data, Bin);
+            ErrorCode(() => registry.Register(installation, Commit)).Test().Be("command_conflict");
+            Directory.Exists(data).Test().BeFalse();
+            File.ReadAllText(Shim).Test().Be(text);
+            registry.Status().CommandStatus.Test().Be(text == good + "# extra\n" || text == "user script" ? "foreign" : "registered");
+            registry.Unregister();
+            File.ReadAllText(Shim).Test().Be(text);
+        }
+    }
+
+    [Test]
+    [Platform(Exclude = "Win")]
+    public void ForeignCommandLinkIsAConflict()
+    {
+        Directory.CreateDirectory(Bin);
+        File.CreateSymbolicLink(Shim, "/bin/true");
+        ErrorCode(() => new DesktopRegistration(data, Bin).Register(installation, Commit)).Test().Be("command_conflict");
+        new FileInfo(Shim).LinkTarget.Test().Be("/bin/true");
+        Directory.Exists(data).Test().BeFalse();
+    }
+
+    [Test]
+    public void UnregisterAfterMoveRemovesTheShim()
+    {
+        var registry = new DesktopRegistration(data, Bin);
+        Directory.CreateDirectory(installation);
+        registry.Register(installation, Commit);
+        Directory.Move(installation, Path.Combine(root, "relocated application"));
+        registry.Unregister().Status.Test().Be("absent");
+        File.Exists(Shim).Test().BeFalse();
+    }
+
+    [Test]
+    public void ExistingEntryGainsTheShimOnRepeat()
+    {
+        var registry = new DesktopRegistration(data, Bin);
+        Directory.CreateDirectory(Path.GetDirectoryName(registry.EntryPath)!);
+        var entry = DesktopRegistration.Render(installation, Commit);
+        File.WriteAllText(registry.EntryPath, entry);
+        registry.Register(installation, Commit).CommandStatus.Test().Be("registered");
+        File.ReadAllText(registry.EntryPath).Test().Be(entry);
+    }
+
+    [Test]
+    public void StatusReportsTheCommandWithoutCreatingDirectories()
+    {
+        var state = new DesktopRegistration(data, Bin).Status();
+        state.CommandStatus.Test().Be("absent"); state.CommandPath.Test().Be(Shim);
+        Directory.Exists(Bin).Test().BeFalse(); Directory.Exists(data).Test().BeFalse();
+    }
+
+    [Test]
+    public void UnregisterRemovesTheEntryButKeepsAShimOfAnotherCommit()
+    {
+        var registry = new DesktopRegistration(data, Bin);
+        Directory.CreateDirectory(Bin); Directory.CreateDirectory(Path.GetDirectoryName(registry.EntryPath)!);
+        File.WriteAllText(registry.EntryPath, DesktopRegistration.Render(installation, Commit));
+        var other = DesktopRegistration.RenderCommand(installation, new string('b', 40));
+        File.WriteAllText(Shim, other);
+        registry.Unregister().Status.Test().Be("absent");
+        File.Exists(registry.EntryPath).Test().BeFalse();
+        File.ReadAllText(Shim).Test().Be(other);
+    }
+
+    [Test]
+    [Platform(Exclude = "Win")]
+    public void StatusAndUnregisterTolerateALinkedCommandDirectory()
+    {
+        var registry = new DesktopRegistration(data);
+        registry.Register(installation, Commit);
+        var elsewhere = Directory.CreateDirectory(Path.Combine(root, "elsewhere")).FullName;
+        File.WriteAllText(Path.Combine(elsewhere, "treesi"), DesktopRegistration.RenderCommand(installation, Commit));
+        Directory.CreateDirectory(Path.GetDirectoryName(Bin)!);
+        Directory.CreateSymbolicLink(Bin, elsewhere);
+        var linked = new DesktopRegistration(data, Bin);
+        linked.Status().CommandStatus.Test().Be("foreign");
+        linked.Unregister().Status.Test().Be("absent");
+        File.Exists(registry.EntryPath).Test().BeFalse();
+        File.Exists(Path.Combine(elsewhere, "treesi")).Test().BeTrue();
+    }
+
+    [Test]
+    [Platform(Exclude = "Win")]
+    public void LinkedCommandDirectoryIsRefused()
+    {
+        var elsewhere = Directory.CreateDirectory(Path.Combine(root, "elsewhere")).FullName;
+        Directory.CreateDirectory(Path.GetDirectoryName(Bin)!);
+        Directory.CreateSymbolicLink(Bin, elsewhere);
+        ErrorCode(() => new DesktopRegistration(data, Bin).Register(installation, Commit)).Test().Be("linked_path");
+        Directory.Exists(data).Test().BeFalse();
+        Directory.GetFileSystemEntries(elsewhere).Length.Test().Be(0);
+    }
 }

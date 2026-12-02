@@ -16,7 +16,13 @@ Keep the complete portable folder together. The menu entry points to its absolut
 
 The version 2 descriptor also references the package's `treesi-icon.png` using an absolute `Icon` path. Spaces and backslashes use desktop-entry string escaping; icon paths do not use `Exec` field-code expansion. The helper validates both the Desktop executable and icon against the package inventory before registration. It does not copy icons into the user theme or delete package files when unregistering.
 
-Registration is optional. The helper does not copy binaries, change `PATH`, install system packages, request elevation, add file/URL associations, change Git configuration or create a background process. Running it as root is refused. The main Git CLI remains a separate inspection interface.
+Registration is optional. The helper does not copy binaries, edit `PATH` or shell profiles, install system packages, request elevation, add file/URL associations, change Git configuration or create a background process. `register` writes one small launcher script at `~/.local/bin/treesi`. The script is identified by its `X-Treesi-Command` line and starts the package's `Treesi.Desktop` detached with `setsid`, or `nohup` when `setsid` is missing. A foreign `treesi` command is kept, and registration fails with `command_conflict`. Running the helper as root is refused. The main Git CLI remains a separate inspection interface.
+
+## Terminal command
+
+`treesi`, `treesi .` and `treesi <path>` always return to the prompt immediately. The first launch opens a window; later launches pass the path to that window. Relative paths resolve against the terminal's directory.
+
+Most distributions add `~/.local/bin` to `PATH` at login once the directory exists, so a new login session may be needed after the first registration. Unregistering removes the script only if it is unchanged; any other `treesi` file is left in place, and the `bin` directory is never removed. Removing the menu entry by hand leaves the script in place; run `unregister` to remove both.
 
 ## Ownership and failure behavior
 
@@ -24,7 +30,7 @@ Registration uses a new-file operation; existing foreign or modified entries are
 
 Registration also refuses portable-folder locations containing `%`: GLib checks executable existence before expanding escaped percent field codes, so such an entry cannot be loaded even when its descriptor syntax is valid. Move the portable to a location without `%` and register there. This restriction applies only to the executable location used for menu registration; it does not restrict repository paths. Exact older descriptors containing literal percent sequences remain readable/removable by the current helper.
 
-The entry keeps its source commit and UTF-8 installation path in versioned `X-Treesi-*` metadata. The path is Base64-encoded to preserve literal characters; this is not encryption and the executable path is already present in `Exec`. Unregister accepts only the exact bytes of a descriptor reconstructed from that metadata. Its only deletion target is the fixed user menu entry: package files, preferences, other menu entries and repositories are retained. A customized or oversized entry requires explicit manual review/removal. No saved receipt or recursive cleanup is used.
+The entry keeps its source commit and UTF-8 installation path in versioned `X-Treesi-*` metadata. The path is Base64-encoded to preserve literal characters; this is not encryption and the executable path is already present in `Exec`. Unregister accepts only the exact bytes of a descriptor reconstructed from that metadata. Its only deletion targets are the fixed user menu entry and, when it is byte-identical to the script generated for the same location and commit, `~/.local/bin/treesi`: package files, preferences, other menu entries and repositories are retained. A customized or oversized entry requires explicit manual review/removal. No saved receipt or recursive cleanup is used.
 
 The current helper recognizes exact version 1 descriptors with the earlier generic icon as well as version 2 descriptors. An existing version 1 descriptor is retained rather than silently rewritten: unregister it with the current helper, then register the new candidate. A changed icon path, unknown descriptor version or any other modification still fails closed. Reading/removing a recognized old descriptor does not require the former package or icon to remain at its original location.
 

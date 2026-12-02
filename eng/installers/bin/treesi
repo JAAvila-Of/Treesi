@@ -1,0 +1,2 @@
+#!/bin/sh
+"$(dirname "$0")/../Treesi.Desktop.exe" "$@" >/dev/null 2>&1 &

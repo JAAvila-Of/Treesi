@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Treesi.Desktop.Launch;
 
 namespace Treesi.Desktop;
 
@@ -27,8 +28,10 @@ public sealed partial class MainWindow
         Deactivated += (_, _) => Required<Control>("FileDropIndicator").IsVisible = false;
     }
 
-    private bool FileDropBlocked => _closed || !IsEffectivelyEnabled
-        || ActiveReviewPanel is { } panel && panel != Required<Control>("OpenRecoveryNotice") && panel != Required<Control>("HomeSurface");
+    private bool FileDropBlocked => _closed || !IsEffectivelyEnabled || ReviewPanelOpen;
+
+    private bool ReviewPanelOpen =>
+        ActiveReviewPanel is { } panel && panel != Required<Control>("OpenRecoveryNotice") && panel != Required<Control>("HomeSurface");
 
     private static bool? HasFileDropFormat(DragEventArgs args)
     {
@@ -57,25 +60,25 @@ public sealed partial class MainWindow
         var copyAllowed = (args.DragEffects & DragDropEffects.Copy) != 0;
         args.Handled = true;
         args.DragEffects = DragDropEffects.None;
-        if (FileDropBlocked) { ShowDropNotice("Close the open panel before dropping a file or folder."); return; }
-        if (fileFormat is null || !copyAllowed) { ShowDropNotice("Drop one local file or folder to open a read-only review."); return; }
+        if (FileDropBlocked) { ShowLocationNotice("Close the open panel before dropping a file or folder."); return; }
+        if (fileFormat is null || !copyAllowed) { ShowLocationNotice("Drop one local file or folder to open a read-only review."); return; }
         try
         {
             // Resolve the borrowed payload synchronously; retain only the path across asynchronous inspection.
             var items = args.DataTransfer.Items;
-            if (items.Count != 1) { ShowDropNotice("Drop one file or folder at a time."); return; }
+            if (items.Count != 1) { ShowLocationNotice("Drop one file or folder at a time."); return; }
             var item = items[0].TryGetFile();
             var path = item?.TryGetLocalPath();
-            if (path is null || path.Length > 4096 || path.Contains('\0') || !Path.IsPathFullyQualified(path) || item!.Path.IsUnc)
-            { ShowDropNotice("Only local file-system files and folders can be opened by dropping."); return; }
+            if (path is null || !LaunchPathRules.IsAcceptable(path) || item!.Path.IsUnc)
+            { ShowLocationNotice("Only local file-system files and folders can be opened by dropping."); return; }
             args.DragEffects = DragDropEffects.Copy;
             PendingInspection = OpenRepositoryAsync(path);
         }
         catch (Exception error) when (IsDropProviderError(error))
-        { ShowDropNotice("The dropped item is no longer available. Try again or use Open file."); }
+        { ShowLocationNotice("The dropped item is no longer available. Try again or use Open file."); }
     }
 
-    private void ShowDropNotice(string message)
+    private void ShowLocationNotice(string message)
     {
         _status.Text = message;
         if (Required<Control>("HomeSurface").IsVisible) ShowHomeNotice(message);

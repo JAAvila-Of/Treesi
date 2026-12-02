@@ -40,7 +40,7 @@ public static class WindowsInstaller
             files.Add(new(relative, size, hash));
         }
         if (files.Sum(file => file.Bytes) > 600L * 1024 * 1024 || names.Contains("package-manifest.json")) throw new InvalidDataException("Invalid installer payload size or manifest membership.");
-        foreach (var required in new[] { "Treesi.Desktop.exe", "Treesi.Cli.exe", "LICENSE-MIT", "LICENSE-APACHE" })
+        foreach (var required in new[] { "Treesi.Desktop.exe", "Treesi.Cli.exe", "Treesi.Integration.exe", "LICENSE-MIT", "LICENSE-APACHE" })
             if (!names.Contains(required)) throw new InvalidDataException("The Windows candidate is missing " + required);
         if (!physical.SetEquals(names.Append("package-manifest.json"))) throw new InvalidDataException("The candidate contains unlisted files.");
         files.Add(new("package-manifest.json", new FileInfo(manifestPath).Length, PackageFiles.Hash(manifestPath)));

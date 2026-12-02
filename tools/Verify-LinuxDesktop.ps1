@@ -19,6 +19,8 @@ $env:DOTNET_ROOT = Join-Path $work 'no-external-runtime'
 $env:DOTNET_ROOT_X64 = $env:DOTNET_ROOT
 $env:XDG_DATA_HOME = Join-Path $work 'user data'
 $env:XDG_CONFIG_HOME = Join-Path $work 'user configuration'
+$env:HOME = Join-Path $work 'home'
+$commandPath = Join-Path $env:HOME '.local/bin/treesi'
 function Invoke-Integration([string]$Command, [bool]$ExpectSuccess = $true) {
     $text = & $helper $Command
     $code = $LASTEXITCODE
@@ -50,6 +52,12 @@ try {
     Move-Item -LiteralPath $percentApplication -Destination $application
     $helper = Join-Path $application 'Treesi.Integration'
 }
+$foreignCommand = 'foreign treesi command'
+New-Item -ItemType Directory (Split-Path $commandPath) -Force | Out-Null
+[IO.File]::WriteAllText($commandPath, $foreignCommand)
+$refused = Invoke-Integration 'register' $false
+if ($refused.error.code -ne 'command_conflict' -or [IO.File]::ReadAllText($commandPath) -ne $foreignCommand -or (Test-Path -LiteralPath (Join-Path $applications.FullName 'io.github.jaavila-of.treesi.preview.desktop'))) { throw 'A foreign treesi command was not retained.' }
+Remove-Item -LiteralPath $commandPath
 $registration = Invoke-Integration 'register'
 if ($registration.data.status -ne 'registered' -or $registration.data.installation -ne $application) { throw 'Registration identity mismatch.' }
 $entry = $registration.data.entryPath
@@ -57,6 +65,13 @@ $original = [IO.File]::ReadAllBytes($entry)
 $timestamp = [IO.File]::GetLastWriteTimeUtc($entry)
 Invoke-Integration 'register' | Out-Null
 if ([IO.File]::GetLastWriteTimeUtc($entry) -ne $timestamp) { throw 'Idempotent registration rewrote the entry.' }
+# The shim is only inspected here; real detach behavior belongs to the native Linux lab.
+if ($registration.data.commandStatus -ne 'registered' -or $registration.data.commandPath -ne $commandPath) { throw 'The command shim was not registered.' }
+$shimItem = Get-Item -LiteralPath $commandPath
+if ($shimItem.LinkTarget -or $shimItem.UnixFileMode -ne [IO.UnixFileMode]'UserRead, UserWrite, UserExecute, GroupRead, GroupExecute, OtherRead, OtherExecute') { throw 'The command shim is not a regular 0755 file.' }
+if ([IO.File]::ReadAllLines($commandPath)[1] -notlike '# X-Treesi-Command: 1 *') { throw 'The command shim has no identity line.' }
+& sh -n $commandPath
+if ($LASTEXITCODE) { throw 'The command shim is not valid POSIX sh.' }
 & desktop-file-validate $entry
 if ($LASTEXITCODE) { throw 'The desktop entry failed freedesktop validation.' }
 & /usr/bin/python3 (Join-Path $PSScriptRoot 'check-linux-desktop.py') $entry (Join-Path $application 'Treesi.Desktop') (Join-Path $application 'treesi-icon.png')
@@ -70,11 +85,12 @@ $relocated = Join-Path $work 'relocated application'
 Move-Item -LiteralPath $application -Destination $relocated
 $helper = Join-Path $relocated 'Treesi.Integration'
 if ((Invoke-Integration 'unregister').data.status -ne 'absent' -or (Test-Path -LiteralPath $entry)) { throw 'Unregister after moving the application failed.' }
+if (Test-Path -LiteralPath $commandPath) { throw 'Unregister after moving the application kept the command shim.' }
 [IO.File]::CreateSymbolicLink($entry, $foreign) | Out-Null
 $refused = Invoke-Integration 'unregister' $false
 if ($refused.error.code -ne 'linked_path') { throw 'A linked desktop entry was accepted.' }
 Remove-Item -LiteralPath $entry
 if ([IO.File]::ReadAllText($foreign) -ne 'foreign desktop entry' -or [IO.File]::ReadAllText($preferences) -ne 'saved preferences') { throw 'Foreign files or preferences were changed.' }
 if ((Invoke-Integration 'unregister').data.status -ne 'absent') { throw 'Repeated removal failed.' }
-@{schemaVersion='1';entryValidated=$true;glibParsed=$true;iconPathParsed=$true;alteredIconRefused=$true;percentLocationRefused=$true;modifiedEntryRetained=$true;linkedEntryRefused=$true;unregisterAfterMove=$true;foreignFilesAndPreferencesRetained=$true;externalRuntimeConfigured=$false;desktopLaunched=$false} |
+@{schemaVersion='1';entryValidated=$true;glibParsed=$true;iconPathParsed=$true;alteredIconRefused=$true;percentLocationRefused=$true;modifiedEntryRetained=$true;linkedEntryRefused=$true;unregisterAfterMove=$true;commandShimInstalled=$true;foreignCommandRetained=$true;foreignFilesAndPreferencesRetained=$true;externalRuntimeConfigured=$false;desktopLaunched=$false} |
     ConvertTo-Json | Set-Content -LiteralPath $ReportPath
