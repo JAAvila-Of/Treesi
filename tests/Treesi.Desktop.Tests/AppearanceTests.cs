@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -22,6 +23,8 @@ public sealed class AppearanceTests
 {
     private static readonly string Root = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "workspace", "treesi");
     private const string Patch = "diff --git a/src/ChangeSummary.cs b/src/ChangeSummary.cs\nindex 20f9d32..fe89263 100644\n--- a/src/ChangeSummary.cs\n+++ b/src/ChangeSummary.cs\n@@ -1,7 +1,10 @@\n namespace Treesi;\n \n public static class ChangeSummary\n {\n-    public static string Describe(int files) => $\"Changes: {files}\";\n+    public static string Describe(int files)\n+    {\n+        ArgumentOutOfRangeException.ThrowIfNegative(files);\n+        return files == 1 ? \"1 changed file\" : $\"{files} changed files\";\n+    }\n }\n";
+    // The viewer leaves out Git's file header, and a hunk that starts at line 1 has no separator above it.
+    private static readonly string Shown = Patch[(Patch.IndexOf("@@ -1,7 +1,10 @@\n", StringComparison.Ordinal) + "@@ -1,7 +1,10 @@\n".Length)..];
 
     [AvaloniaTest]
     [TestCase("dark")]
@@ -38,7 +41,7 @@ public sealed class AppearanceTests
             {
                 window.Width = size.Width; window.Height = size.Height;
                 using (window.CaptureRenderedFrame()) { }
-                foreach (var name in new[] { "OpenFolderButton", "FindNextButton", "RefreshButton", "PreviousBlockButton", "NextBlockButton", "NewRepositoryTabButton" })
+                foreach (var name in new[] { "SettingsButton", "FindNextButton", "RefreshButton", "PreviousBlockButton", "NextBlockButton", "NewRepositoryTabButton" })
                 {
                     var button = window.FindControl<Button>(name)!;
                     button.IsEnabled.Test().BeTrue();
@@ -49,7 +52,7 @@ public sealed class AppearanceTests
                     using (window.CaptureRenderedFrame()) { }
                     (button.RenderTransform?.Value ?? Matrix.Identity).Test().Be(Matrix.Identity);
                     button.IsPointerOver.Test().BeTrue();
-                    var label = button.GetVisualDescendants().OfType<TextBlock>().First();
+                    var label = button.Content as Control ?? button.GetVisualDescendants().OfType<TextBlock>().First();
                     var labelOrigin = label.TranslatePoint(default, button)!.Value;
                     (Math.Abs(labelOrigin.X + label.Bounds.Width / 2 - button.Bounds.Width / 2) <= 1).Test().BeTrue();
                     (Math.Abs(labelOrigin.Y + label.Bounds.Height / 2 - button.Bounds.Height / 2) <= 1).Test().BeTrue();
@@ -90,7 +93,7 @@ public sealed class AppearanceTests
                         (canvas.Bounds.Height / body.Bounds.Height >= 0.80).Test().BeTrue();
                         (canvas.Bounds.Width * canvas.Bounds.Height / (body.Bounds.Width * body.Bounds.Height) >= 0.60).Test().BeTrue();
                         (canvas.Bounds.Height >= 370).Test().BeTrue();
-                        foreach (var name in new[] { "ComparisonSelector", "DiffModeSelector", "ToggleFilesButton", "BlockPosition", "PreviousBlockButton", "NextBlockButton", "DiffSearch", "FindNextButton", "FocusWorkspaceButton" })
+                        foreach (var name in new[] { "ComparisonSelector", "DiffModeSelector", "ToggleFilesButton", "BlockPosition", "PreviousBlockButton", "NextBlockButton", "DiffSearch", "FindNextButton", "DiffOptionsButton", "FocusWorkspaceButton" })
                         {
                             var control = window.FindControl<Control>(name)!;
                             var position = control.TranslatePoint(default, window)!.Value;
@@ -113,7 +116,7 @@ public sealed class AppearanceTests
         try
         {
             window.Show(); await window.OpenRepositoryAsync(Root);
-            var list = window.FindControl<ListBox>("ChangedFiles")!;
+            var list = window.FindControl<FileTreeView>("ChangedFiles")!;
             var filter = window.FindControl<TextBox>("FileFilter")!;
             filter.Text = "ChangeSummary";
             await window.PendingInspection;
@@ -207,7 +210,7 @@ public sealed class AppearanceTests
                 timeline.Add($"file '{captures[^1].Name}'");
                 File.WriteAllLines(Path.Combine(directory, "frames.ffconcat"), timeline);
             }
-            window.FindControl<TextEditor>("DiffEditor")!.Text.Test().Be(Patch);
+            window.FindControl<TextEditor>("DiffEditor")!.Text.Test().Be(Shown);
             window.PendingMotion.IsCompletedSuccessfully.Test().BeTrue();
             window.Width = 900; window.FindControl<TabStrip>("DiffModeSelector")!.SelectedIndex = 1;
             using var compact = window.CaptureRenderedFrame();
@@ -284,9 +287,20 @@ public sealed class AppearanceTests
             before.Text.Contains("Changes: {files}", StringComparison.Ordinal).Test().BeTrue();
             before.Text.Contains("ThrowIfNegative", StringComparison.Ordinal).Test().BeFalse();
             after.Text.Contains("ThrowIfNegative", StringComparison.Ordinal).Test().BeTrue();
-            before.Document.LineCount.Test().Be(after.Document.LineCount);
+            // Each side shows only its own lines: one removed line on the left, five added lines on the right.
+            (after.Document.LineCount - before.Document.LineCount).Test().Be(4);
+            window.FindControl<DiffConnectorGutter>("SplitGutter")!.Split!.Blocks.Single().Kind.Test().Be(DiffBlockKind.Modified);
             window.FindControl<TextEditor>("DiffEditor")!.IsVisible.Test().BeFalse();
             SaveFrame(window, "split-dark.png");
+            // In a file shorter than the editor, the ruler's tick sits beside the changed lines rather than stretching.
+            var ruler = window.FindControl<DiffOverviewRuler>("AfterEditorRuler")!;
+            var view = after.TextArea.TextView;
+            var changed = view.TranslatePoint(new Point(0, view.GetVisualTopByDocumentLine(7) + view.DefaultLineHeight / 2 - view.VerticalOffset), window)!.Value.Y;
+            var unchanged = view.TranslatePoint(new Point(0, view.GetVisualTopByDocumentLine(2) + view.DefaultLineHeight / 2 - view.VerticalOffset), window)!.Value.Y;
+            var marker = ((ISolidColorBrush)window.FindResource(window.ActualThemeVariant, "Diff.AddMarker")!).Color;
+            var rulerX = ruler.TranslatePoint(new Point(ruler.Bounds.Width / 2, 0), window)!.Value.X;
+            Pixel(window, rulerX, changed).Test().Be(marker);
+            (Pixel(window, rulerX, unchanged) == marker).Test().BeFalse();
             themes.Apply(ThemeCatalog.Light); Dispatcher.UIThread.RunJobs();
             SaveFrame(window, "split-light.png");
             window.Width = 900; window.Height = 560; Dispatcher.UIThread.RunJobs();
@@ -299,7 +313,7 @@ public sealed class AppearanceTests
             }
             SaveFrame(window, "split-light-compact.png");
             window.FindControl<TabStrip>("DiffModeSelector")!.SelectedIndex = 0;
-            window.FindControl<TextEditor>("DiffEditor")!.Text.Test().Be(Patch);
+            window.FindControl<TextEditor>("DiffEditor")!.Text.Test().Be(Shown);
             reader.DiffCalls.Test().Be(calls);
         }
         finally { window.Close(); }
@@ -341,10 +355,13 @@ public sealed class AppearanceTests
             editor.Select(0, 12);
             var calls = reader.DiffCalls;
             var selector = window.FindControl<ComboBox>("ThemeSelector")!;
+            var symbol = window.FindControl<Image>("WorkspaceBrandImage")!;
+            symbol.Source.Test().Be(BrandImages.Small(ThemeCatalog.Dark));
             selector.SelectedItem = ThemeCatalog.Light;
             Dispatcher.UIThread.RunJobs();
             themes.Current.Id.Test().Be("light"); preferences.Value.Test().Be("light");
-            editor.Text.Test().Be(Patch); editor.SelectedText.Test().Be(Patch[..12]);
+            symbol.Source.Test().Be(BrandImages.Small(ThemeCatalog.Light));
+            editor.Text.Test().Be(Shown); editor.SelectedText.Test().Be(Shown[..12]);
             reader.DiffCalls.Test().Be(calls);
             SaveFrame(window, "workspace-light.png");
             AssertContrast(window);
@@ -352,7 +369,8 @@ public sealed class AppearanceTests
             selector.SelectedItem = ThemeCatalog.Dark;
             Dispatcher.UIThread.RunJobs();
             themes.Current.Id.Test().Be("dark"); preferences.Value.Test().Be("dark");
-            editor.Text.Test().Be(Patch); editor.SelectedText.Test().Be(Patch[..12]);
+            symbol.Source.Test().Be(BrandImages.Small(ThemeCatalog.Dark));
+            editor.Text.Test().Be(Shown); editor.SelectedText.Test().Be(Shown[..12]);
             reader.DiffCalls.Test().Be(calls);
             SaveFrame(window, "workspace-dark.png");
             AssertContrast(window);
@@ -390,7 +408,9 @@ public sealed class AppearanceTests
         try
         {
             window.Show();
-            window.FindControl<Control>("HomeSurface")!.IsVisible.Test().BeTrue();
+            window.FindControl<Control>("HomeSurface")!.IsVisible.Test().BeFalse();
+            window.FindControl<Control>("RepositoryEmptyState")!.IsVisible.Test().BeTrue();
+            window.FindControl<Control>("WorkspaceInvitation")!.IsVisible.Test().BeTrue();
             window.FindControl<Control>("NoRecentWorkspaces")!.IsVisible.Test().BeTrue();
             window.FindControl<TextEditor>("DiffEditor")!.IsVisible.Test().BeFalse();
             SaveFrame(window, "home-empty-dark.png");
@@ -420,7 +440,7 @@ public sealed class AppearanceTests
             window.FindControl<TextEditor>("DiffEditor")!.IsVisible.Test().BeFalse();
             window.FindControl<TextBox>("FileFilter")!.Text = "";
             await window.PendingInspection;
-            window.FindControl<TextEditor>("DiffEditor")!.Text.Test().Be(Patch);
+            window.FindControl<TextEditor>("DiffEditor")!.Text.Test().Be(Shown);
         }
         finally { window.Close(); }
     }
@@ -440,7 +460,7 @@ public sealed class AppearanceTests
             themes.Apply(ThemeCatalog.Dark);
             window.FindControl<ComboBox>("ComparisonSelector")!.SelectedIndex = 0;
             await window.PendingInspection;
-            window.FindControl<TextEditor>("DiffEditor")!.Text.Test().Be(Patch);
+            window.FindControl<TextEditor>("DiffEditor")!.Text.Test().Be(Shown);
         }
         finally { window.Close(); }
     }
@@ -499,8 +519,10 @@ public sealed class AppearanceTests
         {
             ("Text.Primary", "Surface.Panel"), ("Text.Secondary", "Surface.Sidebar"), ("Text.Subtle", "Diff.Gutter"),
             ("Status.Warning", "Surface.Panel"),
+            ("Navigation.Contrast", "Navigation.Selected"), ("Text.Subtle", "Surface.Control"),
             ("Accent.Contrast", "Accent.Primary"), ("Text.Primary", "Accent.Soft"), ("Diff.AddText", "Diff.AddBackground"),
-            ("Diff.RemoveText", "Diff.RemoveBackground"), ("Diff.HunkText", "Diff.HunkBackground")
+            ("Diff.RemoveText", "Diff.RemoveBackground"), ("Diff.HunkText", "Diff.HunkBackground"),
+            ("Diff.ModifiedText", "Diff.ModifiedBackground"), ("Diff.DeletedText", "Diff.DeletedBackground"), ("Text.Subtle", "Diff.ModifiedBackground")
         })
         {
             var foreground = ((ISolidColorBrush)window.FindResource(window.ActualThemeVariant, pair.Item1)!).Color;
@@ -526,8 +548,18 @@ public sealed class AppearanceTests
         var green = System.Runtime.InteropServices.Marshal.ReadByte(address + 1);
         var third = System.Runtime.InteropServices.Marshal.ReadByte(address + 2);
         var actual = pixels.Format == PixelFormat.Rgba8888 ? Color.FromRgb(first, green, third) : Color.FromRgb(third, green, first);
+        // Outside conflicts an added line is green, even when it replaces an existing one.
         var expected = ((ISolidColorBrush)window.FindResource(window.ActualThemeVariant, "Diff.AddBackground")!).Color;
         actual.ToString().Test().Be(expected.ToString());
+    }
+
+    private static Color Pixel(Window window, double x, double y)
+    {
+        using var frame = window.CaptureRenderedFrame(); using var pixels = frame!.Lock();
+        var address = pixels.Address + (int)(y * frame.PixelSize.Height / window.ClientSize.Height) * pixels.RowBytes + (int)(x * frame.PixelSize.Width / window.ClientSize.Width) * 4;
+        var first = System.Runtime.InteropServices.Marshal.ReadByte(address); var green = System.Runtime.InteropServices.Marshal.ReadByte(address + 1);
+        var third = System.Runtime.InteropServices.Marshal.ReadByte(address + 2);
+        return pixels.Format == PixelFormat.Rgba8888 ? Color.FromRgb(first, green, third) : Color.FromRgb(third, green, first);
     }
 
     private static double Luminance(Color color)
@@ -567,4 +599,56 @@ public sealed class AppearanceTests
             return Task.FromResult(new FileDiff(path, comparison, Patch, false, [new DiffHunk("@@ -1,7 +1,10 @@", lines)]));
         }
     }
+
+    [AvaloniaTest]
+    [TestCase("dark")]
+    [TestCase("light")]
+    public void FocusDoesNotDrawAnOutlineAroundFieldsOrActions(string theme)
+    {
+        var appearance = new ThemeController(Avalonia.Application.Current!, new MemoryPreferences());
+        appearance.Apply(ThemeCatalog.Resolve(theme));
+        var search = new SearchField();
+        var combo = new ComboBox { ItemsSource = new[] { "First", "Second" }, SelectedIndex = 0 };
+        var picker = new SearchablePicker { ItemsSource = new[] { "First", "Second" }, SelectedIndex = 0 };
+        var button = new Button { Content = "Apply" };
+        var window = new Window
+        {
+            Width = 350,
+            Height = 240,
+            Content = new StackPanel { Children = { search, combo, picker, button } },
+        };
+        try
+        {
+            window.Show();
+            using (window.CaptureRenderedFrame()) { }
+            var searchBorder = search.GetVisualDescendants().OfType<Border>().Single(part => part.Name == "PART_BorderElement");
+            var comboOutline = combo.GetVisualDescendants().OfType<Border>().Single(part => part.Name == "HighlightBackground");
+            var pickerTrigger = picker.GetVisualDescendants().OfType<Button>().Single(part => part.Classes.Contains("picker-trigger"));
+            var pickerPresenter = pickerTrigger.GetVisualDescendants().OfType<ContentPresenter>().First();
+            var buttonPresenter = button.GetVisualDescendants().OfType<ContentPresenter>().First();
+            var idleSearchFill = searchBorder.Background;
+            foreach (var method in new[] { NavigationMethod.Pointer, NavigationMethod.Tab })
+            {
+                search.Focus(method).Test().BeTrue();
+                OutlineOpacity(searchBorder.BorderBrush).Test().Be((byte)0);
+                Equals(searchBorder.Background, idleSearchFill).Test().Be(method == NavigationMethod.Pointer);
+                combo.Focus(method).Test().BeTrue();
+                comboOutline.IsVisible.Test().Be(method == NavigationMethod.Tab);
+                if (comboOutline.IsVisible) OutlineOpacity(comboOutline.BorderBrush).Test().Be((byte)0);
+                picker.Focus(method).Test().BeTrue();
+                OutlineOpacity(pickerPresenter.BorderBrush).Test().Be((byte)0);
+                button.Focus(method).Test().BeTrue();
+                OutlineOpacity(buttonPresenter.BorderBrush).Test().Be((byte)0);
+                new Control[] { search, combo, picker, button }.All(control => control.FocusAdorner is null).Test().BeTrue();
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    private static byte OutlineOpacity(IBrush? brush) => brush switch
+    {
+        null => 0,
+        ISolidColorBrush solid => solid.Color.A,
+        _ => byte.MaxValue,
+    };
 }

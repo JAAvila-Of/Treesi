@@ -28,7 +28,7 @@ public static class StatusParser
                 if (++i >= records.Length || records[i].Length == 0) throw InvalidStatus();
                 originalPath = records[i];
             }
-            files.Add(new(fields[^1], originalPath, fields[1][0].ToString(), fields[1][1].ToString()));
+            files.Add(new(fields[^1], originalPath, fields[1][0].ToString(), fields[1][1].ToString()) { IsConflicted = record[0] == 'u' });
         }
         return files;
     }

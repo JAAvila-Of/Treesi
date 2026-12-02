@@ -9,18 +9,23 @@ namespace Treesi.Desktop;
 
 public sealed partial class MainWindow
 {
+    private readonly DiffSyntaxUpgrade _diffSyntax = new();
+    internal Task PendingDiffSyntax => _diffSyntax.Pending;
     private TextEditor _before = null!, _after = null!;
     private DiffDecoration _beforeDecoration = null!, _afterDecoration = null!;
+    private DiffConnectorGutter _splitGutter = null!;
+    private int _blockJump;
+    private DiffScrollLink _scrollLink = null!;
+    internal DiffDecoration UnifiedDiffDecoration => _decoration;
     private TabStrip _diffMode = null!;
     private Control _splitView = null!;
     private Button _previousBlock = null!, _nextBlock = null!;
     private TextBlock _blockPosition = null!;
     private FileDiff? _currentDiff;
     private SplitDiff? _splitDiff;
-    private readonly List<int> _unifiedBlocks = [];
+    private IReadOnlyList<int> _unifiedBlocks = [];
     private IReadOnlyDictionary<int, DiffLine> _unifiedLines = new Dictionary<int, DiffLine>();
     private int _blockIndex = -1;
-    private bool _synchronizingScroll;
     private TextEditor _activeSplitEditor = null!;
     private TextEditor ActiveEditor => _diffMode.SelectedIndex == 1 ? _activeSplitEditor : _diff;
 
@@ -28,7 +33,11 @@ public sealed partial class MainWindow
     {
         _before = Required<TextEditor>("BeforeEditor"); _after = Required<TextEditor>("AfterEditor");
         _activeSplitEditor = _after;
-        _beforeDecoration = new DiffDecoration(_before, 1); _afterDecoration = new DiffDecoration(_after, 2);
+        // The connector channel between the sides shows the line numbers, so the editors have no number margins.
+        _beforeDecoration = new DiffDecoration(_before, 1, Required<DiffOverviewRuler>("BeforeEditorRuler"), showNumbers: false);
+        _afterDecoration = new DiffDecoration(_after, 2, Required<DiffOverviewRuler>("AfterEditorRuler"), showNumbers: false);
+        _splitGutter = Required<DiffConnectorGutter>("SplitGutter");
+        _splitGutter.Attach(_before, _after);
         _diffMode = Required<TabStrip>("DiffModeSelector"); _splitView = Required<Control>("SplitView");
         _previousBlock = Required<Button>("PreviousBlockButton"); _nextBlock = Required<Button>("NextBlockButton");
         _blockPosition = Required<TextBlock>("BlockPosition");
@@ -39,55 +48,29 @@ public sealed partial class MainWindow
             editor.HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Visible;
             editor.GotFocus += (_, _) => _activeSplitEditor = editor;
         }
-        _before.AddHandler(ScrollViewer.ScrollChangedEvent, (_, _) => SynchronizeScroll(_before, _after));
-        _after.AddHandler(ScrollViewer.ScrollChangedEvent, (_, _) => SynchronizeScroll(_after, _before));
+        _scrollLink = new DiffScrollLink(_before, _after, () => _splitDiff, () => _splitView.IsVisible);
         _diffMode.SelectionChanged += (_, _) => ApplyDiffMode();
         _previousBlock.Click += (_, _) => NavigateBlock(-1);
         _nextBlock.Click += (_, _) => NavigateBlock(1);
         ClearDiffWorkspace();
     }
 
-    private void SynchronizeScroll(TextEditor source, TextEditor target)
+    private sealed record PreparedDiff(DiffDocument Document, DiffPresentation Presentation)
     {
-        if (_synchronizingScroll || !_splitView.IsVisible || source.FindDescendantOfType<ScrollViewer>() is not { } origin
-            || target.FindDescendantOfType<ScrollViewer>() is not { } destination || Math.Abs(origin.Offset.Y - destination.Offset.Y) < 0.1) return;
-        _synchronizingScroll = true;
-        try
-        {
-            destination.Offset = destination.Offset.WithY(origin.Offset.Y);
-        }
-        finally { _synchronizingScroll = false; }
+        public IReadOnlyDictionary<int, DiffLine> Lines => Document.Lines;
+        public IReadOnlyList<int> Blocks => Document.HunkLines;
+        internal static PreparedDiff Create(FileDiff diff) => new(DiffSourceMap.UnifiedDocument(diff), DiffPresentation.Create(diff));
     }
 
-    private void SetWorkspaceDiff(FileDiff result)
+    private void SetWorkspaceDiff(FileDiff result, bool animate = true, PreparedDiff? prepared = null)
     {
+        prepared ??= PreparedDiff.Create(result);
         _currentDiff = result; _splitDiff = null; _blockIndex = -1;
-        _unifiedBlocks.Clear();
-        _unifiedLines = DiffSourceMap.Unified(result);
-        using var reader = new StringReader(result.Patch);
-        var row = 0; var hunk = 0;
-        while (reader.ReadLine() is { } text)
-        {
-            row++;
-            if (hunk < result.Hunks.Count && text == result.Hunks[hunk].Header)
-            {
-                if (result.Options?.FullContext != true) _unifiedBlocks.Add(row);
-                var changing = false;
-                foreach (var line in result.Hunks[hunk++].Lines)
-                {
-                    reader.ReadLine(); row++;
-                    if (result.Options?.FullContext != true) continue;
-                    if (line.Kind is DiffLineKind.Added or DiffLineKind.Removed)
-                    {
-                        if (!changing) _unifiedBlocks.Add(row);
-                        changing = true;
-                    }
-                    else if (line.Kind != DiffLineKind.Metadata) changing = false;
-                }
-            }
-        }
-        _presentation = DiffPresentation.Create(result);
-        _decoration.SetDiff(result, _presentation);
+        _unifiedBlocks = prepared.Blocks;
+        _unifiedLines = prepared.Lines;
+        _presentation = prepared.Presentation;
+        ApplyDiffColorScheme(ReferenceEquals(_mergeConflict?.Diff, result) ? DiffColorScheme.Blocks : DiffColorScheme.Classic);
+        _decoration.SetDiff(result, _presentation, prepared.Document);
         if (_unifiedBlocks.Count == 0) _diffMode.SelectedIndex = 0;
         _diffMode.IsEnabled = _unifiedBlocks.Count > 0;
         ToolTip.SetTip(_diffMode, _unifiedBlocks.Count == 0 ? "Side-by-side layout requires text change blocks." : "Diff layout");
@@ -101,6 +84,11 @@ public sealed partial class MainWindow
         };
         Required<TextBlock>("BeforeLabel").Text = endpoints.Item1;
         Required<TextBlock>("AfterLabel").Text = endpoints.Item2;
+        if (ReferenceEquals(_mergeConflict?.Diff, result))
+        {
+            Required<TextBlock>("BeforeLabel").Text = "CURRENT";
+            Required<TextBlock>("AfterLabel").Text = "INCOMING";
+        }
         ToolTip.SetTip(Required<TextBlock>("BeforeLabel"), null);
         ToolTip.SetTip(Required<TextBlock>("AfterLabel"), null);
         if (result.Revisions is { } revisions)
@@ -110,11 +98,28 @@ public sealed partial class MainWindow
             ToolTip.SetTip(Required<TextBlock>("BeforeLabel"), revisions.IsRootComparison ? "Empty tree before the initial commit." : $"{revisions.BaseName}: {revisions.BaseCommitId}. Effective base: {revisions.EffectiveBaseCommitId}");
             ToolTip.SetTip(Required<TextBlock>("AfterLabel"), $"{revisions.TargetName}: {revisions.TargetCommitId}");
         }
-        ApplyDiffMode();
+        ApplyDiffMode(animate);
         UpdateAccessibleComparison();
+        _diffSyntax.Start(result, _presentation, presentation =>
+        {
+            _presentation = presentation;
+            _decoration.SetPresentation(presentation);
+            if (_splitDiff is not null)
+            {
+                _beforeDecoration.SetPresentation(presentation);
+                _afterDecoration.SetPresentation(presentation);
+            }
+        });
     }
 
-    private void ApplyDiffMode()
+    /// <summary>Colours every editor and the channel of the comparison: block colours for a conflict, red and green otherwise.</summary>
+    internal void ApplyDiffColorScheme(DiffColorScheme scheme)
+    {
+        _decoration.ColorScheme = _beforeDecoration.ColorScheme = _afterDecoration.ColorScheme = scheme;
+        _splitGutter.ColorScheme = scheme;
+    }
+
+    private void ApplyDiffMode(bool animate = true)
     {
         if (_currentDiff is null) return;
         var split = _diffMode.SelectedIndex == 1;
@@ -124,6 +129,7 @@ public sealed partial class MainWindow
         {
             _splitDiff = SplitDiff.Create(_currentDiff);
             _beforeDecoration.SetDocument(_splitDiff.Before, _presentation); _afterDecoration.SetDocument(_splitDiff.After, _presentation);
+            _splitGutter.Show(_splitDiff);
         }
         _diff.IsVisible = !split; _splitView.IsVisible = split;
         if (moveFocus)
@@ -134,14 +140,15 @@ public sealed partial class MainWindow
                 if (!_closed && target.IsEffectivelyVisible) target.Focus(Avalonia.Input.NavigationMethod.Tab);
             }, DispatcherPriority.Loaded);
         }
-        _motion.Reveal(Required<Control>("DiffSurface"));
+        if (animate) _motion.Reveal(Required<Control>("DiffSurface"));
         if (_blockIndex >= 0)
         {
-            ScrollToBlock();
+            // A layout change keeps the current block in place without travelling to it again.
+            ScrollToBlock(animate: false);
             var expected = _currentDiff; var version = _sessionVersion;
             Dispatcher.UIThread.Post(() =>
             {
-                if (!_closed && version == _sessionVersion && ReferenceEquals(_currentDiff, expected) && _blockIndex >= 0) ScrollToBlock();
+                if (!_closed && version == _sessionVersion && ReferenceEquals(_currentDiff, expected) && _blockIndex >= 0) ScrollToBlock(animate: false);
             }, DispatcherPriority.Loaded);
         }
     }
@@ -154,45 +161,65 @@ public sealed partial class MainWindow
         ScrollToBlock();
     }
 
-    private void ScrollToBlock()
+    /// <summary>
+    /// Travels to the current block, then selects its first row and highlights it on each side shown.
+    /// Only one side scrolls; the scroll link brings the other side level with it. In the split layout the side that
+    /// has rows in the block leads, because an insertion point stands for the whole block on the other side.
+    /// Selection waits for the scroll to land, since moving the caret first would make an editor jump at once, and a
+    /// jump that a newer one replaced does nothing when it ends.
+    /// </summary>
+    private async void ScrollToBlock(bool animate = true)
     {
-        if (_diffMode.SelectedIndex == 1 && _splitDiff is not null)
-        {
-            var before = _currentDiff?.Options?.FullContext == true ? _splitDiff.Before.ChangeLines! : _splitDiff.Before.HunkLines;
-            var after = _currentDiff?.Options?.FullContext == true ? _splitDiff.After.ChangeLines! : _splitDiff.After.HunkLines;
-            SelectBlock(_before, before[_blockIndex]);
-            SelectBlock(_after, after[_blockIndex]);
-        }
-        else SelectBlock(_diff, _unifiedBlocks[_blockIndex]);
+        var jump = ++_blockJump;
+        var diff = _currentDiff;
         _blockPosition.Text = $"Block {_blockIndex + 1} of {_unifiedBlocks.Count}";
         _status.Text = $"Change block {_blockIndex + 1} of {_unifiedBlocks.Count}";
-    }
-
-    private static void SelectBlock(TextEditor editor, int number)
-    {
-        var line = editor.Document.GetLineByNumber(number);
-        editor.Select(line.Offset, line.Length);
-        RevealLine(editor, number);
-    }
-
-    private static void RevealLine(TextEditor editor, int number)
-    {
-        if (editor.FindDescendantOfType<ScrollViewer>() is { } scroll)
+        UpdateBlockWriteChrome();
+        var targets = new List<(TextEditor Editor, DiffDecoration Decoration, int Row)>();
+        if (_diffMode.SelectedIndex == 1 && _splitDiff is { } split)
         {
-            var position = editor.TextArea.TextView.GetVisualPosition(new TextViewPosition(number, 1), AvaloniaEdit.Rendering.VisualYPosition.LineTop);
-            scroll.Offset = scroll.Offset.WithY(Math.Max(0, position.Y - scroll.Viewport.Height / 3));
+            var fullContext = diff?.Options?.FullContext == true;
+            var beforeRow = (fullContext ? split.Before.ChangeLines! : split.Before.HunkLines)[_blockIndex];
+            var afterRow = (fullContext ? split.After.ChangeLines! : split.After.HunkLines)[_blockIndex];
+            var afterIsInsertion = split.After.Insertions?.ContainsKey(afterRow) == true;
+            targets.Add(afterIsInsertion ? (_before, _beforeDecoration, beforeRow) : (_after, _afterDecoration, afterRow));
+            targets.Add(afterIsInsertion ? (_after, _afterDecoration, afterRow) : (_before, _beforeDecoration, beforeRow));
         }
+        else targets.Add((_diff, _decoration, _unifiedBlocks[_blockIndex]));
+        var lead = targets[0];
+        var landed = await RevealLine(lead.Editor, Math.Clamp(lead.Row, 1, lead.Editor.Document.LineCount), animate);
+        if (!landed || jump != _blockJump || !ReferenceEquals(diff, _currentDiff)) return;
+        foreach (var (editor, decoration, row) in targets)
+        {
+            var number = Math.Clamp(row, 1, editor.Document.LineCount);
+            var line = editor.Document.GetLineByNumber(number);
+            editor.Select(line.Offset, line.Length);
+            if (animate) _ = decoration.FlashRun(number);
+        }
+    }
+
+    private static Task<bool> RevealLine(TextEditor editor, int number, bool animate = false)
+    {
+        if (editor.FindDescendantOfType<ScrollViewer>() is not { } scroll) return Task.FromResult(true);
+        var target = DiffScrollLink.ReadingOffset(editor, scroll, number);
+        if (animate) return DiffMotion.ScrollAsync(scroll, target);
+        scroll.Offset = scroll.Offset.WithY(target);
+        return Task.FromResult(true);
     }
 
     private void ClearDiffWorkspace()
     {
+        _diffSyntax.Cancel();
         _presentation = null;
         _unifiedLines = new Dictionary<int, DiffLine>();
-        _currentDiff = null; _splitDiff = null; _unifiedBlocks.Clear(); _blockIndex = -1;
+        _currentDiff = null; _splitDiff = null; _unifiedBlocks = []; _blockIndex = -1;
+        _mergeConflict = null;
         _splitView.IsVisible = false;
         _diffMode.IsEnabled = _previousBlock.IsEnabled = _nextBlock.IsEnabled = false;
         _blockPosition.Text = "No change blocks";
         _beforeDecoration.Clear(); _afterDecoration.Clear();
+        UpdateBlockWriteChrome();
+        UpdateConflictChrome();
         UpdateAccessibleComparison();
     }
 

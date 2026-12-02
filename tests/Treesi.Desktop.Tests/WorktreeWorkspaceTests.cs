@@ -64,7 +64,7 @@ public sealed class WorktreeWorkspaceTests
         try
         {
             window.Show(); await window.OpenRepositoryAsync(Root); Discover(window); var pending = window.PendingInspection;
-            Click(window, "CloseWorktreesButton"); worktrees.Token.IsCancellationRequested.Test().BeTrue();
+            ModalTestActions.Dismiss(window); worktrees.Token.IsCancellationRequested.Test().BeTrue();
             worktrees.Delayed.SetResult(Worktrees.Result(Root)); await pending;
             Get<Control>(window, "WorktreesPanel").IsVisible.Test().BeFalse(); Get<ListBox>(window, "RelatedWorktrees").Items.Count.Test().Be(0);
             worktrees.Delayed = new(); Discover(window); pending = window.PendingInspection;
@@ -107,7 +107,7 @@ public sealed class WorktreeWorkspaceTests
             window.Show(); await window.OpenRepositoryAsync(Root); Discover(window); await window.PendingInspection;
             using var frame = window.CaptureRenderedFrame();
             Get<Button>(window, "RefreshWorktreesButton").Focus();
-            foreach (var key in new[] { Key.Tab, Key.Tab })
+            foreach (var key in new[] { Key.Tab })
             { window.KeyPress(key, RawInputModifiers.None, PhysicalKey.None, null); window.KeyRelease(key, RawInputModifiers.None, PhysicalKey.None, null); Avalonia.Threading.Dispatcher.UIThread.RunJobs(); }
             Get<ListBox>(window, "RelatedWorktrees").IsKeyboardFocusWithin.Test().BeTrue();
             foreach (var key in new[] { Key.Home, Key.Down })

@@ -10,12 +10,14 @@ public static class DesktopStyling
     public static void Install(Avalonia.Application application)
     {
         var fluent = new FluentTheme();
-        fluent.Palettes[ThemeVariant.Light] = new ColorPaletteResources { Accent = Color.Parse("#177B65") };
-        fluent.Palettes[ThemeVariant.Dark] = new ColorPaletteResources { Accent = Color.Parse("#74DCC0") };
+        fluent.Palettes[ThemeVariant.Light] = new ColorPaletteResources { Accent = Color.Parse("#006BD6") };
+        fluent.Palettes[ThemeVariant.Dark] = new ColorPaletteResources { Accent = Color.Parse("#64AFFF") };
         application.Styles.Add(fluent);
         application.Styles.Add(new StyleInclude(new Uri("avares://Treesi.Desktop/"))
         { Source = new Uri("avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml") });
         application.Styles.Add(new StyleInclude(new Uri("avares://Treesi.Desktop/"))
         { Source = new Uri("avares://Treesi.Desktop/Appearance/WorkspaceStyles.axaml") });
+        application.Styles.Add(new StyleInclude(new Uri("avares://Treesi.Desktop/"))
+        { Source = new Uri("avares://Treesi.Desktop/Appearance/AppleControls.axaml") });
     }
 }

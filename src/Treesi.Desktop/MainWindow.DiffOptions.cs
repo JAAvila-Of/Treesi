@@ -23,7 +23,6 @@ public sealed partial class MainWindow
     {
         Required<ComboBox>("WhitespaceSelector").ItemsSource = Enum.GetValues<WhitespaceMode>().Select(DescribeWhitespace).ToArray();
         Required<Button>("DiffOptionsButton").Click += (_, _) => OpenComparisonOptions();
-        Required<Button>("CancelDiffOptionsButton").Click += (_, _) => CloseComparisonOptions();
         Required<Button>("ResetDiffOptionsButton").Click += (_, _) => SetOptionsDraft(DiffOptions.Default, new());
         Required<Button>("ApplyDiffOptionsButton").Click += (_, _) => ApplyComparisonOptions();
         Required<CheckBox>("FullContextToggle").IsCheckedChanged += (_, _) => Required<TextBox>("ContextLinesInput").IsEnabled = Required<CheckBox>("FullContextToggle").IsChecked != true;
@@ -49,7 +48,6 @@ public sealed partial class MainWindow
         var input = Required<TextBox>("ContextLinesInput");
         if (input.IsEnabled) { input.Focus(); input.SelectAll(); }
         else Required<CheckBox>("FullContextToggle").Focus();
-        _motion.Reveal(Required<Control>("DiffOptionsPanel"));
     }
 
     private void CloseComparisonOptions(bool focus = true)
@@ -77,6 +75,11 @@ public sealed partial class MainWindow
         _decoration.SetViewOptions(_viewOptions); _beforeDecoration.SetViewOptions(_viewOptions); _afterDecoration.SetViewOptions(_viewOptions);
         UpdateOptionsIndicator();
         CloseComparisonOptions();
+        ReloadComparisonOptions(options);
+    }
+
+    private void ReloadComparisonOptions(DiffOptions options)
+    {
         if (_diffOptions == options) return;
         var previous = _diffOptions; _diffOptions = options; UpdateOptionsIndicator();
         PendingInspection = LoadDiffAsync(previous);
@@ -93,7 +96,7 @@ public sealed partial class MainWindow
         var filtered = _diffOptions.Whitespace != WhitespaceMode.Exact;
         var context = _diffOptions.FullContext ? "Full file context" : $"{_diffOptions.ContextLines} lines";
         var description = $"Context: {context}. Whitespace: {DescribeWhitespace(_diffOptions.Whitespace)}.";
-        description += $" Code colors: {(_viewOptions.CodeColors ? "on" : "off")}. Inline changes: {(_viewOptions.InlineChanges ? "on" : "off")}.";
+        description += $" Syntax highlighting: {(_viewOptions.CodeColors ? "on" : "off")}. Inline changes: {(_viewOptions.InlineChanges ? "on" : "off")}.";
         var notice = Required<Control>("WhitespaceNotice");
         notice.IsVisible = filtered;
         ToolTip.SetTip(notice, description + " Differences may be hidden; return to Exact to verify.");

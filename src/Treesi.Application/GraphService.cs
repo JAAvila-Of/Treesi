@@ -5,13 +5,26 @@ namespace Treesi.Application;
 public interface IGraphReader
 {
     Task<CommitGraphPage> ReadGraphAsync(string repository, GraphQuery query, CancellationToken cancellationToken = default);
+    Task<GraphScope?> ReadGraphReferencesAsync(GraphScope seed, CancellationToken cancellationToken = default) => Task.FromResult<GraphScope?>(null);
 }
 public interface IGraphService
 {
     Task<CommitGraphPage> ReadAsync(string repository, GraphQuery query, CancellationToken cancellationToken = default);
+    Task<GraphScope?> ReadReferencesAsync(GraphScope seed, CancellationToken cancellationToken = default) => Task.FromResult<GraphScope?>(null);
 }
 public sealed class GraphService(IGraphReader reader) : IGraphService
 {
+    public async Task<GraphScope?> ReadReferencesAsync(GraphScope seed, CancellationToken cancellationToken = default)
+    {
+        new GraphQuery(seed.Reference, Scope: seed).Validate(seed.Root);
+        var scope = await reader.ReadGraphReferencesAsync(seed, cancellationToken);
+        if (scope is null) return null;
+        new GraphQuery(seed.Reference, Scope: scope).Validate(seed.Root);
+        if (scope.Root != seed.Root || !scope.Tips.SequenceEqual(seed.Tips))
+            throw new InspectionException("invalid_graph", "References belong to a different graph snapshot.");
+        return scope;
+    }
+
     public async Task<CommitGraphPage> ReadAsync(string repository, GraphQuery query, CancellationToken cancellationToken = default)
     {
         query.Validate(repository);
@@ -35,4 +48,6 @@ public sealed class InstrumentedGraphService(IGraphService inner) : IGraphServic
 {
     public Task<CommitGraphPage> ReadAsync(string repository, GraphQuery query, CancellationToken cancellationToken = default) =>
         InstrumentedInspectionService.MeasureAsync("graph", () => inner.ReadAsync(repository, query, cancellationToken));
+    public Task<GraphScope?> ReadReferencesAsync(GraphScope seed, CancellationToken cancellationToken = default) =>
+        InstrumentedInspectionService.MeasureAsync("graph-references", () => inner.ReadReferencesAsync(seed, cancellationToken));
 }

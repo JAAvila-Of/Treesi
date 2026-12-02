@@ -7,6 +7,7 @@
     <PackageVersion Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.6" />
     <PackageVersion Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
+    <PackageVersion Include="TextMateSharp" Version="2.0.5" />
     <PackageVersion Include="Avalonia.Headless.NUnit" Version="12.1.6" />
     <PackageVersion Include="JAAvila.FluentOperations" Version="1.5.2" />
     <PackageVersion Include="JAAvila.FluentOperations.Analyzers" Version="1.5.0" />

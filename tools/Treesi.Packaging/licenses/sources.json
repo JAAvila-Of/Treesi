@@ -48,5 +48,17 @@
                          "Avalonia.BuildServices"
                      ],
         "sha256":  "94162c40c663bd96ec1b870e6aba6ef0a43f44c9eb500807e7965e7078f6dc47"
+    },
+    {
+        "source": "https://raw.githubusercontent.com/danipen/TextMateSharp/2db0b199c7cd96f889905ca1680a55246009bdc6/LICENSE.md",
+        "file": "TextMateSharp.txt",
+        "packages": ["TextMateSharp"],
+        "sha256": "096ba61f14d930ab7728a53fe891150e4356d2614ad7c341eeedcfa36b99e3b4"
+    },
+    {
+        "source": "https://raw.githubusercontent.com/aikawayataro/Onigwrap/dd8a1cbbe3190c18033b96f2922b95c1761ae793/LICENSE",
+        "file": "Onigwrap.txt",
+        "packages": ["Onigwrap"],
+        "sha256": "4dc9331502c288d277ec8aabe9322f833e9507c9b123ac95086ca44088616e38"
     }
 ]

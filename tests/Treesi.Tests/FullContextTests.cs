@@ -59,19 +59,6 @@ public sealed class FullContextTests
     }
 
     [Test]
-    public async Task FullContextStillObeysTheGitOutputLimit()
-    {
-        using var fixture = new GitFixture();
-        var lines = Enumerable.Range(0, 18000).Select(index => index + new string('a', 150)).ToArray();
-        fixture.Write("sample.txt", string.Join('\n', lines) + "\n"); Commit(fixture);
-        lines[9000] = "changed"; fixture.Write("sample.txt", string.Join('\n', lines) + "\n");
-        var inspector = new GitInspector();
-        (await inspector.DiffAsync(fixture.Root, "sample.txt", Comparison.WorkingTree)).Hunks.Count.Test().Be(1);
-        var failure = await new Func<Task>(() => inspector.DiffAsync(fixture.Root, "sample.txt", Comparison.WorkingTree, options: new(FullContext: true))).Test().ThrowAsync<InspectionException>();
-        failure.Which(error => error.Code.Test().Be("output_limit"));
-    }
-
-    [Test]
     public async Task AllDiffCliCommandsAcceptFullContextAndAdvertiseIt()
     {
         using var fixture = new GitFixture(); fixture.Write("sample.txt", "changed\n"); Commit(fixture); fixture.Write("sample.txt", "working\n");

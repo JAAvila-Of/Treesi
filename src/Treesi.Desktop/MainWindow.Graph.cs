@@ -1,6 +1,9 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Treesi.Application;
@@ -9,7 +12,7 @@ using Treesi.Domain;
 
 namespace Treesi.Desktop;
 
-internal sealed record GraphSession(CommitGraphPage? Page, IReadOnlyList<GraphRow> Rows, string? Selected, bool Visible, bool Inspector, string? Search, string? Draft, double Offset, string? Notice, GraphScope? References, string? ReferenceFilter, double HorizontalOffset);
+internal sealed record GraphSession(CommitGraphPage? Page, IReadOnlyList<GraphRow> Rows, string? Selected, bool Visible, bool Inspector, string? Search, string? Draft, double Offset, string? Notice, GraphScope? References, string? ReferenceFilter, bool CatalogPending);
 
 public sealed partial class MainWindow
 {
@@ -17,53 +20,95 @@ public sealed partial class MainWindow
     private CommitGraphPage? _graphPage;
     private GraphScope? _graphReferenceScope;
     private IReadOnlyList<GraphRow> _graphRows = [];
-    private CancellationTokenSource? _readingGraph, _reviewingGraph;
-    private bool _graphVisible, _graphInspector, _updatingGraph;
+    private CancellationTokenSource? _readingGraph, _reviewingGraph, _describingGraph;
+    private bool _graphVisible, _graphInspector, _updatingGraph, _graphMessageExpanded;
+    private bool _graphCatalogPending;
+    private readonly HashSet<string> _collapsedReferenceGroups = new(StringComparer.Ordinal);
+    /// <summary>Graph column width the person chose; null follows the graph up to the default width.</summary>
+    private double? _graphColumnWidth;
+    private DispatcherTimer? _animatingGraphColumn;
+    private TaskCompletionSource? _graphColumnAnimated;
+    private (string CommitId, string Root)? _describedGraphCommit;
+    internal Task PendingGraphReferences { get; private set; } = Task.CompletedTask;
+    internal Task PendingGraphDetails { get; private set; } = Task.CompletedTask;
+    internal Task PendingGraphColumn { get; private set; } = Task.CompletedTask;
 
     private void InitializeGraph()
     {
-        var laneScroll = Required<ScrollBar>("GraphLaneScroll");
-        laneScroll.KeyDown += (_, args) =>
+        InitializeGraphColumn();
+        InitializeGraphCommitPanel();
+        // The heading follows every width the rows use, including animated ones.
+        Required<Control>("GraphContent").PropertyChanged += (_, args) =>
         {
-            double? value = args.Key switch
-            {
-                Avalonia.Input.Key.Left => laneScroll.Value - laneScroll.SmallChange,
-                Avalonia.Input.Key.Right => laneScroll.Value + laneScroll.SmallChange,
-                Avalonia.Input.Key.Home => 0,
-                Avalonia.Input.Key.End => laneScroll.Maximum,
-                Avalonia.Input.Key.PageUp => laneScroll.Value - laneScroll.LargeChange,
-                Avalonia.Input.Key.PageDown => laneScroll.Value + laneScroll.LargeChange,
-                _ => null
-            };
-            if (value is null) return;
-            laneScroll.Value = Math.Clamp(value.Value, 0, laneScroll.Maximum); args.Handled = true;
-        };
-        Required<ScrollBar>("GraphLaneScroll").PropertyChanged += (_, args) =>
-        {
-            if (args.Property == RangeBase.ValueProperty)
-                GraphLaneCanvas.SetHorizontalOffset(Required<Control>("GraphContent"), Required<ScrollBar>("GraphLaneScroll").Value);
+            if (args.Property == GraphLaneCanvas.ColumnWidthProperty)
+                Required<Grid>("GraphColumnHeadings").ColumnDefinitions[1].Width = new GridLength(GraphLaneCanvas.GetColumnWidth(Required<Control>("GraphContent")));
         };
         Required<Button>("GraphViewButton").Click += (_, _) =>
         {
             if (_snapshot is null || _graphs is null) return;
-            ShowGraph(); if (_graphPage is null) PendingInspection = LoadGraphAsync();
+            var recent = _recentVisible; var reference = _recentSelected?.Target.Branch;
+            ShowGraph();
+            if (recent) PendingInspection = LoadGraphAsync(reference: reference ?? "HEAD", currentBranch: reference is null);
+            else if (_graphPage is null && !Required<Control>("RepositoryLoading").IsVisible)
+                PendingInspection = LoadGraphAsync(reference: "HEAD", currentBranch: true);
         };
-        Required<Button>("ChangesViewButton").Click += (_, _) => { if (_snapshot is not null) { _readingGraph?.Cancel(); _reviewingGraph?.Cancel(); if (_graphVisible) _comparingRevisions?.Cancel(); ShowComparison(); } };
+        Required<Button>("ChangesViewButton").Click += (_, _) =>
+        {
+            if (_snapshot is null) return;
+            var index = Required<SearchablePicker>("WorkingComparisonSelector").SelectedIndex;
+            if (index is < 0 or > 2) { ShowRevisionError("Choose a working-tree comparison."); return; }
+            CloseRevisionPicker(false, false); _updatingFiles = true; _comparison.SelectedIndex = index; _updatingFiles = false;
+            PendingInspection = OpenWorkingRepositoryAsync(_snapshot.Root);
+        };
         Required<Button>("BackToGraphButton").Click += (_, _) => ShowGraph();
-        Required<Button>("GraphRefreshButton").Click += (_, _) => PendingInspection = LoadGraphAsync(reference: _graphPage?.Scope.Reference);
+        Required<Button>("GraphRefreshButton").Click += (_, _) => PendingInspection = RefreshGraphAsync();
         Required<Button>("GraphGoButton").Click += (_, _) => PendingInspection = LoadGraphAsync(reference: string.IsNullOrWhiteSpace(Required<TextBox>("GraphStartInput").Text) ? null : Required<TextBox>("GraphStartInput").Text);
         Required<Button>("MoreGraphButton").Click += (_, _) => PendingInspection = LoadGraphAsync(true);
-        Required<Button>("GraphDetailsButton").Click += (_, _) => { _graphInspector = !_graphInspector; UpdateGraphInspector(); };
-        Required<Button>("CloseGraphDetailsButton").Click += (_, _) => { _graphInspector = false; UpdateGraphInspector(); Required<Button>("GraphDetailsButton").Focus(); };
+        Required<Button>("CloseGraphInspectorButton").Click += (_, _) => CloseGraphInspector();
         Required<Button>("ReviewGraphCommitButton").Click += (_, _) => PendingInspection = ReviewGraphCommitAsync();
-        Required<Button>("GraphReviewButton").Click += (_, _) => PendingInspection = ReviewGraphCommitAsync();
-        Required<ListBox>("GraphCommits").SelectionChanged += (_, _) => { if (!_updatingGraph) { _reviewingGraph?.Cancel(); if (_graphVisible) _comparingRevisions?.Cancel(); RevealSelectedGraphLane(); UpdateGraphInspector(); } };
-        Required<ListBox>("GraphCommits").KeyDown += (_, args) => { if (args.Key == Avalonia.Input.Key.Enter) { args.Handled = true; PendingInspection = ReviewGraphCommitAsync(); } };
-        Required<TextBox>("GraphStartInput").KeyDown += (_, args) => { if (args.Key == Avalonia.Input.Key.Enter) { args.Handled = true; PendingInspection = LoadGraphAsync(reference: string.IsNullOrWhiteSpace(Required<TextBox>("GraphStartInput").Text) ? null : Required<TextBox>("GraphStartInput").Text); } };
-        Required<ListBox>("GraphReferences").SelectionChanged += (_, _) =>
+        var commits = Required<ListBox>("GraphCommits");
+        commits.SelectionChanged += (_, _) => { if (!_updatingGraph) { _reviewingGraph?.Cancel(); if (_graphVisible) _comparingRevisions?.Cancel(); UpdateGraphInspector(); } };
+        // Choosing a commit with the pointer opens its details; keyboard browsing keeps the panel as the person left it.
+        commits.AddHandler(InputElement.TappedEvent, (_, args) =>
         {
-            if (_updatingGraph || Required<ListBox>("GraphReferences").SelectedItem is not GraphReferenceChoice { Reference: var reference }) return;
+            if (!OnGraphRow(args) || _graphInspector) return;
+            _graphInspector = true; UpdateGraphInspector();
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        // A double-click reviews every change of the commit, like Review all changes.
+        commits.AddHandler(InputElement.DoubleTappedEvent, (_, args) =>
+        {
+            if (!OnGraphRow(args)) return;
+            args.Handled = true; PendingInspection = ReviewGraphCommitAsync();
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        commits.AddHandler(InputElement.KeyDownEvent, (_, args) =>
+        {
+            if (args.KeyModifiers != KeyModifiers.None || commits.SelectedItem is not GraphRow) return;
+            if (args.Key == Key.Enter) { args.Handled = true; PendingInspection = ReviewGraphCommitAsync(); }
+            else if (args.Key == Key.Space) { args.Handled = true; _graphInspector = !_graphInspector; UpdateGraphInspector(); }
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        bool OnGraphRow(RoutedEventArgs args) => commits.SelectedItem is GraphRow
+            && (args.Source as Control)?.FindAncestorOfType<ListBoxItem>(true)?.DataContext is GraphRow;
+        Required<TextBox>("GraphStartInput").KeyDown += (_, args) => { if (args.Key == Avalonia.Input.Key.Enter) { args.Handled = true; PendingInspection = LoadGraphAsync(reference: string.IsNullOrWhiteSpace(Required<TextBox>("GraphStartInput").Text) ? null : Required<TextBox>("GraphStartInput").Text); } };
+        Required<ListBox>("GraphReferences").SelectionChanged += (_, args) =>
+        {
+            if (_updatingGraph) return;
+            var list = Required<ListBox>("GraphReferences");
+            if (list.SelectedItem is GraphReferenceGroup)
+            {
+                // Headings organise the list; they are not scopes.
+                _updatingGraph = true;
+                try { list.SelectedItem = args.RemovedItems.OfType<GraphReferenceChoice>().FirstOrDefault(); }
+                finally { _updatingGraph = false; }
+                return;
+            }
+            if (list.SelectedItem is not GraphReferenceChoice { Reference: var reference }) return;
             PendingInspection = LoadGraphAsync(reference: reference.Kind == "all" ? null : reference.Name);
+        };
+        var references = Required<ListBox>("GraphReferences");
+        references.ContainerPrepared += (_, args) =>
+        {
+            var heading = args.Index < references.ItemCount && references.Items[args.Index] is GraphReferenceGroup;
+            args.Container.Classes.Set("group-heading", heading);
         };
         Required<TextBox>("GraphReferenceFilter").PropertyChanged += (_, args) => { if (args.Property == TextBox.TextProperty && !_updatingGraph) UpdateGraphReferences(); };
         Required<TextBox>("GraphFindInput").KeyDown += (_, args) => { if (args.Key == Avalonia.Input.Key.Enter) { FindGraphCommit(); args.Handled = true; } };
@@ -76,47 +121,70 @@ public sealed partial class MainWindow
         Required<Button>("GraphViewButton").IsEnabled = _snapshot is not null && _graphs is not null;
         Required<Button>("ChangesViewButton").IsEnabled = _snapshot is not null;
         Required<Button>("GraphViewButton").Classes.Set("active-mode", visible);
-        Required<Button>("ChangesViewButton").Classes.Set("active-mode", !visible);
+        UpdateComparisonSidebar();
         Required<Control>("BackToGraphButton").IsVisible = !visible && _graphPage is not null;
         if (visible) { Required<Control>("HomeSurface").IsVisible = false; Required<Control>("WorkspaceFrame").IsVisible = false; }
     }
 
     private void ShowGraph()
     {
+        ExitRepositoryFiles();
+        ExitRecentChanges();
         if (_snapshot is null || _graphs is null) return;
+        var reveal = !_graphVisible;
         _reviewingGraph?.Cancel(); _comparingRevisions?.Cancel();
         CloseWorkspacePicker(false); CloseRevisionPicker(true, false); CloseComparisonOptions(false);
         Required<Control>("CommitDetailsPanel").IsVisible = false;
-        SetGraphVisibility(true); ApplyPresentation();
+        SetGraphVisibility(true); ApplyPresentation(); UpdateGraphInspector();
+        if (reveal) _motion.Reveal(Required<Control>("GraphFrame"));
         Required<Button>("FocusWorkspaceButton").IsVisible = true;
         Required<Button>("FocusWorkspaceButton").IsEnabled = true;
         ListRegion(Required<ListBox>("GraphCommits"), Required<TextBox>("GraphStartInput")).Focus();
     }
 
-    private async Task LoadGraphAsync(bool more = false, string? reference = null)
+    private Task RefreshGraphAsync()
+    {
+        var reference = _graphPage is { } page ? page.Scope.Reference : Required<TextBox>("GraphStartInput").Text;
+        if (string.IsNullOrWhiteSpace(reference)) reference = null;
+        return LoadGraphAsync(reference: reference, currentBranch: _graphPage is null && reference == "HEAD");
+    }
+
+    private async Task LoadGraphAsync(bool more = false, string? reference = null, bool currentBranch = false)
     {
         if (_snapshot is null || _graphs is null) return;
         _readingGraph?.Cancel(); _readingGraph?.Dispose(); _reviewingGraph?.Cancel();
         if (_graphVisible) _comparingRevisions?.Cancel();
         var cancellation = _readingGraph = new CancellationTokenSource(); var root = _snapshot.Root; var version = _sessionVersion;
         var previous = _graphPage; var selected = (Required<ListBox>("GraphCommits").SelectedItem as GraphRow)?.Commit.CommitId;
+        var changedScope = !more && (previous is null || previous.Scope.Reference != reference);
+        if (changedScope) selected = null;
         var offset = Required<ListBox>("GraphCommits").FindDescendantOfType<ScrollViewer>()?.Offset ?? default;
-        var horizontal = Required<ScrollBar>("GraphLaneScroll");
-        var horizontalOffset = horizontal.Value;
-        var query = more && previous is not null ? new GraphQuery(previous.Scope.Reference, Math.Min(GraphQuery.MaximumCommits, previous.Limit + 200), previous.Scope) : new GraphQuery(reference);
+        var query = more && previous is not null
+            ? new GraphQuery(previous.Scope.Reference, Math.Min(GraphQuery.MaximumCommits, previous.Limit + 200), _graphReferenceScope ?? previous.Scope)
+            : new GraphQuery(reference, DeferReferences: reference == "HEAD");
+        var loadCatalog = query.DeferReferences || more && _graphCatalogPending;
         Required<Button>("MoreGraphButton").IsEnabled = false;
+        if (previous is null)
+        {
+            Required<TextBox>("GraphStartInput").Text = reference ?? "";
+            UpdateGraphReferences();
+        }
         Required<TextBlock>("GraphNotice").Text = "Reading local topology…";
+        if (previous is null) BeginRepositoryLoader(cancellation, "Reading local topology…");
         try
         {
-            var page = await _graphs.ReadAsync(root, query, cancellation.Token);
-            if (_closed || cancellation.IsCancellationRequested || _readingGraph != cancellation || _snapshot?.Root != root) return;
+            var token = cancellation.Token;
+            var page = await ReadGraphPageAsync(root, query, retryInitialPage: currentBranch && !more, token);
+            var loaded = page;
+            var rows = await Task.Run(() => GraphLayout.Create(loaded), token);
+            if (_closed || version != _sessionVersion || cancellation.IsCancellationRequested || _readingGraph != cancellation || _snapshot?.Root != root) return;
+            if (currentBranch && page.Scope.References.FirstOrDefault(item => item.IsCurrent && page.Scope.Tips.Contains(item.CommitId)) is { } branch)
+                page = page with { Scope = page.Scope with { Reference = branch.Name } };
             if (more && previous is not null && (!page.Commits.Take(previous.Commits.Count).Select(item => (item.CommitId, string.Join(' ', item.Parents))).SequenceEqual(previous.Commits.Select(item => (item.CommitId, string.Join(' ', item.Parents))))))
                 throw new InspectionException("graph_changed", "The available history changed. Refresh instead of extending this snapshot.");
-            _graphReferenceScope = page.Scope; UpdateGraphReferences();
-            var rows = GraphLayout.Create(page);
-            _graphPage = page; _graphRows = rows;
+            _graphReferenceScope = page.Scope;
+            _graphPage = page; _graphRows = rows; _graphCatalogPending = loadCatalog;
             ResizeGraphLanes();
-            if (!more) horizontal.Value = 0;
             _updatingGraph = true;
             try
             {
@@ -128,17 +196,23 @@ public sealed partial class MainWindow
             finally { _updatingGraph = false; }
             Required<Control>("EmptyGraph").IsVisible = rows.Count == 0;
             Required<TextBlock>("EmptyGraph").Text = "No local commits in this scope. Choose another reference or refresh after creating a commit.";
-            Required<TextBlock>("GraphNotice").Text = $"{rows.Count} commits · pinned local tips" + (page.HasMore ? " · more available" : "") + (page.IsShallow ? " · shallow history" : "") + (page.Scope.ReferencesLimited ? " · reference list limited" : "") + (rows.LastOrDefault()?.Continues == true ? " · parents continue outside this window" : "");
+            UpdateGraphNotice(page, page.Scope, loadCatalog ? " · loading references…" : "");
+            UpdateComparisonSidebar();
+            if (_graphVisible) _status.Text = "Local graph · read-only";
             UpdateGraphInspector();
-            if (!more) RevealSelectedGraphLane();
+            if (changedScope) Dispatcher.UIThread.Post(() =>
+            {
+                if (_closed || version != _sessionVersion || !ReferenceEquals(_graphPage, page)) return;
+                var list = Required<ListBox>("GraphCommits");
+                if (list.FindDescendantOfType<ScrollViewer>() is { } scroll) scroll.Offset = default;
+                if (list.SelectedItem is { } first) list.ScrollIntoView(first);
+            }, DispatcherPriority.Loaded);
             if (more) Dispatcher.UIThread.Post(() =>
             {
                 if (!_closed && version == _sessionVersion && ReferenceEquals(_graphPage, page) && Required<ListBox>("GraphCommits").FindDescendantOfType<ScrollViewer>() is { } scroll)
-                {
                     scroll.Offset = offset;
-                    horizontal.Value = horizontalOffset;
-                }
             }, DispatcherPriority.Loaded);
+            if (loadCatalog) PendingGraphReferences = LoadGraphReferencesAsync(page, rows, cancellation, token);
         }
         catch (OperationCanceledException) { if (_readingGraph == cancellation && !_closed) Required<TextBlock>("GraphNotice").Text = "Graph loading cancelled. Refresh to continue."; }
         catch (Exception error)
@@ -146,6 +220,7 @@ public sealed partial class MainWindow
             if (!_closed && !cancellation.IsCancellationRequested && _readingGraph == cancellation)
             {
                 Required<TextBlock>("GraphNotice").Text = (error is InspectionException known ? known.Message : "The graph could not be read.") + (previous is not null ? " Previous graph retained." : "");
+                if (_graphVisible) _status.Text = "Graph unavailable · choose another reference or refresh";
                 if (previous is null)
                 {
                     Required<Control>("EmptyGraph").IsVisible = true;
@@ -153,18 +228,155 @@ public sealed partial class MainWindow
                 }
             }
         }
-        finally { if (_readingGraph == cancellation && !_closed) Required<Button>("MoreGraphButton").IsEnabled = _graphPage is { HasMore: true, Limit: < GraphQuery.MaximumCommits }; }
+        finally { EndRepositoryLoader(cancellation); if (_readingGraph == cancellation && !_closed) Required<Button>("MoreGraphButton").IsEnabled = _graphPage is { HasMore: true, Limit: < GraphQuery.MaximumCommits }; }
     }
 
-    private void ResizeGraphLanes()
+    private async Task LoadGraphReferencesAsync(CommitGraphPage page, IReadOnlyList<GraphRow> rows, CancellationTokenSource request, CancellationToken token)
     {
-        var width = _graphRows.FirstOrDefault()?.LaneWidth ?? 144;
-        var viewport = Math.Min(240, width);
-        Required<Grid>("GraphColumnHeadings").ColumnDefinitions[1].Width = new GridLength(viewport);
-        var scroll = Required<ScrollBar>("GraphLaneScroll");
-        scroll.Width = viewport; scroll.ViewportSize = viewport;
-        scroll.Maximum = width - viewport; scroll.SmallChange = 18; scroll.LargeChange = viewport;
-        scroll.IsVisible = scroll.Maximum > 0;
+        bool IsCurrent() => !_closed && !token.IsCancellationRequested && _readingGraph == request && ReferenceEquals(_graphPage, page);
+        try
+        {
+            var catalog = await _graphs!.ReadReferencesAsync(page.Scope, token);
+            if (!IsCurrent()) return;
+            if (catalog is not null)
+            {
+                var updated = await Task.Run(() => GraphLayout.ApplyReferences(rows, catalog.References), token);
+                if (!IsCurrent()) return;
+                var list = Required<ListBox>("GraphCommits");
+                var selected = (list.SelectedItem as GraphRow)?.Commit.CommitId;
+                var offset = list.FindDescendantOfType<ScrollViewer>()?.Offset;
+                _graphReferenceScope = catalog;
+                _graphRows = updated;
+                _updatingGraph = true;
+                try
+                {
+                    list.ItemsSource = updated;
+                    list.SelectedItem = updated.FirstOrDefault(item => item.Commit.CommitId == selected);
+                    UpdateGraphReferences();
+                }
+                finally { _updatingGraph = false; }
+                if (offset is { } previous)
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (IsCurrent() && list.FindDescendantOfType<ScrollViewer>() is { } scroll) scroll.Offset = previous;
+                    }, DispatcherPriority.Loaded);
+                UpdateGraphInspector();
+                UpdateComparisonSidebar();
+            }
+            _graphCatalogPending = false;
+            UpdateGraphNotice(page, catalog ?? page.Scope);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (IsCurrent()) UpdateGraphNotice(page, page.Scope, " · references unavailable; refresh to retry");
+        }
+    }
+
+    private void UpdateGraphNotice(CommitGraphPage page, GraphScope scope, string suffix = "")
+    {
+        Required<TextBlock>("GraphNotice").Text = $"{page.Commits.Count} commits · pinned local tips"
+            + (page.HasMore ? " · more available" : "") + (page.IsShallow ? " · shallow history" : "")
+            + (scope.ReferencesLimited ? " · reference list limited" : "")
+            + (_graphRows.LastOrDefault()?.Continues == true ? " · parents continue outside this window" : "") + suffix;
+    }
+
+    private async Task<CommitGraphPage> ReadGraphPageAsync(string root, GraphQuery query, bool retryInitialPage, CancellationToken token)
+    {
+        try { return await _graphs!.ReadAsync(root, query, token); }
+        catch (InspectionException error) when (error.Code == "timeout" && retryInitialPage && !token.IsCancellationRequested)
+        {
+            return await _graphs!.ReadAsync(root, query with { Limit = 80 }, token);
+        }
+    }
+
+    private double GraphFitWidth => Math.Max(GraphLayout.MinimumColumnWidth, _graphRows.FirstOrDefault()?.LaneWidth ?? GraphLayout.MinimumColumnWidth);
+
+    private void ResizeGraphLanes() =>
+        ApplyGraphColumnWidth(_graphColumnWidth ?? Math.Min(GraphLayout.DefaultColumnWidth, GraphFitWidth));
+
+    private double ClampGraphColumn(double width) => Math.Clamp(width, GraphLayout.MinimumColumnWidth, Math.Max(GraphLayout.MinimumColumnWidth, GraphFitWidth));
+
+    private double CurrentGraphColumnWidth => GraphLaneCanvas.GetColumnWidth(Required<Control>("GraphContent"));
+
+    private void ApplyGraphColumnWidth(double width)
+    {
+        StopGraphColumnAnimation();
+        GraphLaneCanvas.SetColumnWidth(Required<Control>("GraphContent"), ClampGraphColumn(width));
+    }
+
+    private void StopGraphColumnAnimation()
+    {
+        _animatingGraphColumn?.Stop(); _animatingGraphColumn = null;
+        _graphColumnAnimated?.TrySetResult(); _graphColumnAnimated = null;
+    }
+
+    /// <summary>Resizes the Graph column the person controls; pinned nodes slide to their new positions.</summary>
+    private void SetGraphColumnWidth(double width, bool animate)
+    {
+        width = ClampGraphColumn(width);
+        _graphColumnWidth = width;
+        var from = CurrentGraphColumnWidth;
+        if (!animate || _motion.Reduced || Math.Abs(from - width) < .5)
+        {
+            ApplyGraphColumnWidth(width);
+            PendingGraphColumn = Task.CompletedTask;
+            return;
+        }
+        StopGraphColumnAnimation();
+        var done = _graphColumnAnimated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PendingGraphColumn = done.Task;
+        var content = Required<Control>("GraphContent");
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        const double duration = 220;
+        var timer = _animatingGraphColumn = new DispatcherTimer(TimeSpan.FromMilliseconds(1000 / 60d), DispatcherPriority.Render, (_, _) => { });
+        timer.Tick += (_, _) =>
+        {
+            if (_animatingGraphColumn != timer) return;
+            var progress = Math.Clamp(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds / duration, 0, 1);
+            var eased = 1 - Math.Pow(1 - progress, 3);
+            GraphLaneCanvas.SetColumnWidth(content, from + (width - from) * eased);
+            if (progress >= 1) StopGraphColumnAnimation();
+        };
+        timer.Start();
+    }
+
+    private void InitializeGraphColumn()
+    {
+        var grip = Required<Border>("GraphColumnGrip");
+        double? dragStart = null; var dragWidth = 0d;
+        grip.PointerPressed += (_, args) =>
+        {
+            if (!args.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
+            if (args.ClickCount == 2) { SetGraphColumnWidth(GraphFitWidth, true); args.Handled = true; return; }
+            dragStart = args.GetPosition(this).X; dragWidth = _graphColumnWidth ?? CurrentGraphColumnWidth;
+            args.Pointer.Capture(grip); grip.Classes.Add("dragging"); args.Handled = true;
+        };
+        grip.PointerMoved += (_, args) =>
+        {
+            if (dragStart is not { } origin) return;
+            SetGraphColumnWidth(dragWidth + args.GetPosition(this).X - origin, false);
+            args.Handled = true;
+        };
+        grip.PointerReleased += (_, args) =>
+        {
+            if (dragStart is null) return;
+            dragStart = null; args.Pointer.Capture(null); grip.Classes.Remove("dragging");
+        };
+        grip.PointerCaptureLost += (_, _) => { dragStart = null; grip.Classes.Remove("dragging"); };
+        grip.KeyDown += (_, args) =>
+        {
+            double? width = args.Key switch
+            {
+                Key.Left => (_graphColumnWidth ?? CurrentGraphColumnWidth) - GraphLayout.LaneSpacing,
+                Key.Right => (_graphColumnWidth ?? CurrentGraphColumnWidth) + GraphLayout.LaneSpacing,
+                Key.Home => GraphLayout.MinimumColumnWidth,
+                Key.End => GraphFitWidth,
+                _ => null
+            };
+            if (width is null) return;
+            SetGraphColumnWidth(width.Value, true); args.Handled = true;
+        };
     }
 
     private void UpdateGraphReferences()
@@ -173,33 +385,169 @@ public sealed partial class MainWindow
         try
         {
             var text = Required<TextBox>("GraphReferenceFilter").Text ?? "";
-            var refs = new[] { new GraphReference("All local references", "", "all") }.Concat(_graphReferenceScope?.References ?? []).Where(item => item.Name.Contains(text, StringComparison.OrdinalIgnoreCase)).Select(item => new GraphReferenceChoice(item)).ToArray();
-            var list = Required<ListBox>("GraphReferences"); list.ItemsSource = refs;
-            list.SelectedItem = refs.FirstOrDefault(item => _graphPage?.Scope.Reference is { } name ? item.Reference.Name == name : item.Kind == "all");
+            var items = GraphReferenceGroups.Create(_graphReferenceScope?.References ?? [], text, _collapsedReferenceGroups, ToggleReferenceGroup);
+            var list = Required<ListBox>("GraphReferences"); list.ItemsSource = items;
+            var reference = _graphPage is { } page ? page.Scope.Reference : Required<TextBox>("GraphStartInput").Text;
+            list.SelectedItem = items.OfType<GraphReferenceChoice>().FirstOrDefault(item => string.IsNullOrWhiteSpace(reference) ? item.Reference.Kind == "all" : item.Reference.Name == reference);
         }
         finally { _updatingGraph = updating; }
+    }
+
+    private void ToggleReferenceGroup(string key)
+    {
+        if (!_collapsedReferenceGroups.Remove(key)) _collapsedReferenceGroups.Add(key);
+        UpdateGraphReferences();
+        // Keep keyboard focus on the heading that was toggled after the list is rebuilt.
+        Dispatcher.UIThread.Post(() => Required<ListBox>("GraphReferences").GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(button => button.DataContext is GraphReferenceGroup group && group.Key == key)?.Focus(), DispatcherPriority.Loaded);
+    }
+
+    private void CloseGraphInspector()
+    {
+        _graphInspector = false; UpdateGraphInspector();
+        ListRegion(Required<ListBox>("GraphCommits"), Required<TextBox>("GraphStartInput")).Focus();
     }
 
     private void UpdateGraphInspector()
     {
         var row = Required<ListBox>("GraphCommits").SelectedItem as GraphRow;
-        Required<Control>("GraphInspector").IsVisible = _graphInspector && row is not null;
-        Required<Button>("GraphReviewButton").IsEnabled = row is not null && _history is not null && _revisions is not null;
-        if (row is null) return;
-        Required<TextBlock>("GraphCommitTitle").Text = row.Subject;
-        Required<TextBlock>("GraphCommitIdentity").Text = row.Commit.CommitId;
-        Required<TextBlock>("GraphCommitAuthor").Text = row.Author + "\n" + row.Date;
-        Required<TextBlock>("GraphCommitParents").Text = row.Commit.Parents.Count == 0 ? "Initial commit · empty-tree comparison" : "Parents\n" + string.Join('\n', row.Commit.Parents);
+        var panel = Required<Control>("GraphInspector");
+        var show = _graphInspector && row is not null && _graphVisible;
+        var reveal = show && !panel.IsVisible;
+        panel.IsVisible = show;
+        if (reveal) _motion.Reveal(panel);
         Required<Button>("ReviewGraphCommitButton").IsEnabled = _history is not null && _revisions is not null;
+        if (row is null || !show) { if (!show) _describingGraph?.Cancel(); return; }
+        Required<TextBlock>("GraphCommitTitle").Text = row.Commit.Subject;
+        Required<SelectableTextBlock>("GraphCommitIdentity").Text = row.Commit.CommitId;
+        Required<TextBlock>("GraphCommitAvatar").Text = row.AvatarInitials;
+        Required<Border>("GraphCommitAvatarTile").BorderBrush = this.FindResource(ActualThemeVariant, "Graph.Lane" + row.Lane % 8) as IBrush;
+        Required<TextBlock>("GraphCommitAuthor").Text = row.Author;
+        Required<TextBlock>("GraphCommitDate").Text = DescribeCommitDate(row.Commit.AuthoredAt);
+        Required<ItemsControl>("GraphCommitParents").ItemsSource = row.Commit.Parents.Count == 0
+            ? new object[] { "Initial commit" } : row.Commit.Parents.Select(parent => (object)new GraphParentLink(parent, SelectGraphCommit)).ToArray();
+        var references = row.Badges.Where(badge => !badge.IsHead).ToArray();
+        Required<ItemsControl>("GraphCommitReferences").ItemsSource = references;
+        Required<ItemsControl>("GraphCommitReferences").IsVisible = references.Length > 0;
+        if (_describedGraphCommit != (row.Commit.CommitId, _snapshot?.Root ?? "")) PendingGraphDetails = DescribeGraphCommitAsync(row);
     }
 
-    private void RevealSelectedGraphLane()
+    internal static string DescribeCommitDate(string authoredAt) =>
+        DateTimeOffset.TryParse(authoredAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date)
+            ? date.ToLocalTime().ToString("ddd, MMM d, yyyy 'at' HH:mm", System.Globalization.CultureInfo.InvariantCulture) : authoredAt;
+
+    private void InitializeGraphCommitPanel()
+    {
+        var files = Required<ListBox>("GraphCommitFiles");
+        files.AddHandler(InputElement.TappedEvent, (_, args) =>
+        {
+            if ((args.Source as Control)?.FindAncestorOfType<ListBoxItem>(true)?.DataContext is ChangedFileItem item) OpenGraphCommitFile(item);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        files.AddHandler(InputElement.KeyDownEvent, (_, args) =>
+        {
+            if (args.Key != Key.Enter || files.SelectedItem is not ChangedFileItem item) return;
+            args.Handled = true; OpenGraphCommitFile(item);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        Required<Button>("GraphCommitTitleToggle").Click += (_, _) =>
+        {
+            if (string.IsNullOrEmpty(Required<SelectableTextBlock>("GraphCommitBody").Text)) return;
+            _graphMessageExpanded = !_graphMessageExpanded; ShowGraphMessage();
+        };
+        Required<Button>("CopyGraphCommitButton").Click += async (_, _) =>
+        {
+            if (Required<SelectableTextBlock>("GraphCommitIdentity").Text is not { Length: > 0 } id || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+            try
+            {
+                await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, id);
+                _status.Text = "Commit ID copied";
+            }
+            catch (Exception) { _status.Text = "The commit ID could not be copied"; }
+        };
+    }
+
+    /// <summary>Reads the message and changed files of the commit shown in the details panel.</summary>
+    private async Task DescribeGraphCommitAsync(GraphRow row)
+    {
+        _describingGraph?.Cancel(); _describingGraph?.Dispose();
+        var request = _describingGraph = new CancellationTokenSource(); var token = request.Token;
+        var root = _snapshot?.Root; var id = row.Commit.CommitId;
+        _describedGraphCommit = null;
+        var body = Required<SelectableTextBlock>("GraphCommitBody"); body.Text = null;
+        // Each commit opens with its subject alone.
+        _graphMessageExpanded = false; ShowGraphMessage();
+        var files = Required<ListBox>("GraphCommitFiles"); files.ItemsSource = null;
+        var notice = Required<TextBlock>("GraphCommitFilesNotice"); var count = Required<TextBlock>("GraphCommitChangeCount");
+        count.Text = "";
+        if (root is null || _history is null || _revisions is null)
+        {
+            notice.Text = "Changed files are unavailable for this repository."; notice.IsVisible = true; return;
+        }
+        notice.Text = "Reading changes…"; notice.IsVisible = true;
+        bool Current() => !_closed && _describingGraph == request && !token.IsCancellationRequested && _snapshot?.Root == root
+            && (Required<ListBox>("GraphCommits").SelectedItem as GraphRow)?.Commit.CommitId == id;
+        try
+        {
+            // Let quick keyboard browsing settle before reading Git.
+            await Task.Delay(90, token);
+            var detail = await _history.CommitAsync(root, id, token);
+            if (!Current()) return;
+            var message = detail.Message.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+            var lineBreak = message.IndexOf('\n');
+            var rest = lineBreak < 0 ? "" : message[(lineBreak + 1)..].Trim();
+            body.Text = rest.Length == 0 ? null : HistoryCommitItem.Preview(rest, 4000); ShowGraphMessage();
+            ToolTip.SetTip(Required<TextBlock>("GraphCommitAuthor"), detail.Author);
+            var comparison = await _revisions.CompareAsync(detail.Comparison(), token);
+            if (!Current()) return;
+            var items = comparison.Files.Select(file => new ChangedFileItem(new(file.Path, null, ".", file.Status), IsRevision: true)
+            { Additions = file.Additions, Deletions = file.Deletions, IsBinary = file.IsBinary }).ToArray();
+            files.ItemsSource = items;
+            count.Text = items.Length == 1 ? "1 file" : $"{items.Length:N0} files";
+            ToolTip.SetTip(count, detail.Parents.Count > 1 ? "Compared with the first parent" : null);
+            notice.Text = items.Length == 0 ? "This commit does not change any files." : "";
+            notice.IsVisible = items.Length == 0;
+            _describedGraphCommit = (id, root);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (Current()) { notice.Text = error is InspectionException known ? known.Message : "The changes in this commit could not be read."; notice.IsVisible = true; }
+        }
+    }
+
+    /// <summary>Shows the subject alone, or the whole message once the person unfolds the subject.</summary>
+    private void ShowGraphMessage()
+    {
+        var body = Required<SelectableTextBlock>("GraphCommitBody");
+        var toggle = Required<Button>("GraphCommitTitleToggle");
+        var chevron = Required<Control>("GraphCommitTitleChevron");
+        var more = !string.IsNullOrEmpty(body.Text);
+        var expanded = more && _graphMessageExpanded;
+        var reveal = expanded && !body.IsVisible;
+        body.IsVisible = expanded;
+        if (reveal) _motion.Reveal(body);
+        toggle.Classes.Set("expandable", more);
+        chevron.IsVisible = more; chevron.Classes.Set("collapsed", !expanded);
+        var subject = Required<TextBlock>("GraphCommitTitle").Text;
+        AutomationProperties.SetName(toggle, more ? $"{subject}. {(expanded ? "Message shown" : "Message hidden")}" : subject);
+        ToolTip.SetTip(toggle, more ? expanded ? "Hide the rest of the message" : "Show the rest of the message" : null);
+    }
+
+    /// <summary>Opens a file changed by the selected commit in Files, on its history at that commit.</summary>
+    private void OpenGraphCommitFile(ChangedFileItem item)
     {
         if (Required<ListBox>("GraphCommits").SelectedItem is not GraphRow row) return;
-        var scroll = Required<ScrollBar>("GraphLaneScroll");
-        var laneX = 12 + row.Lane * 18;
-        if (laneX < scroll.Value + 8) scroll.Value = Math.Max(0, laneX - 8);
-        else if (laneX > scroll.Value + scroll.ViewportSize - 8) scroll.Value = Math.Min(scroll.Maximum, laneX - scroll.ViewportSize + 8);
+        PendingInspection = ShowRepositoryFilesAsync(row.Commit.CommitId, item.Path);
+    }
+
+    private void SelectGraphCommit(string commitId)
+    {
+        var list = Required<ListBox>("GraphCommits");
+        if (_graphRows.FirstOrDefault(row => row.Commit.CommitId == commitId) is not { } target)
+        {
+            Required<TextBlock>("GraphNotice").Text = "That parent is outside the loaded window. Load more to reach it.";
+            return;
+        }
+        list.SelectedItem = target; list.ScrollIntoView(target);
     }
 
     private async Task ReviewGraphCommitAsync()
@@ -238,7 +586,7 @@ public sealed partial class MainWindow
 
     private GraphSession CaptureGraph() => new(_graphPage, _graphRows, (Required<ListBox>("GraphCommits").SelectedItem as GraphRow)?.Commit.CommitId,
         _graphVisible, _graphInspector, Required<TextBox>("GraphFindInput").Text, Required<TextBox>("GraphStartInput").Text,
-        Required<ListBox>("GraphCommits").FindDescendantOfType<ScrollViewer>()?.Offset.Y ?? 0, Required<TextBlock>("GraphNotice").Text, _graphReferenceScope, Required<TextBox>("GraphReferenceFilter").Text, Required<ScrollBar>("GraphLaneScroll").Value);
+        Required<ListBox>("GraphCommits").FindDescendantOfType<ScrollViewer>()?.Offset.Y ?? 0, Required<TextBlock>("GraphNotice").Text, _graphReferenceScope, Required<TextBox>("GraphReferenceFilter").Text, _graphCatalogPending);
 
     private void RestoreGraph(GraphSession? saved)
     {
@@ -246,7 +594,8 @@ public sealed partial class MainWindow
         try
         {
             _graphPage = saved?.Page; _graphReferenceScope = saved?.References; _graphRows = saved?.Rows ?? []; _graphInspector = saved?.Inspector ?? false;
-            ResizeGraphLanes(); Required<ScrollBar>("GraphLaneScroll").Value = 0;
+            _graphCatalogPending = saved?.CatalogPending == true;
+            ResizeGraphLanes(); _describedGraphCommit = null;
             var list = Required<ListBox>("GraphCommits"); list.ItemsSource = _graphRows;
             list.SelectedItem = _graphRows.FirstOrDefault(row => row.Commit.CommitId == saved?.Selected) ?? _graphRows.FirstOrDefault();
             Required<TextBox>("GraphFindInput").Text = saved?.Search ?? ""; Required<TextBox>("GraphStartInput").Text = saved?.Draft ?? "";
@@ -256,17 +605,24 @@ public sealed partial class MainWindow
             Required<TextBlock>("EmptyGraph").Text = saved?.Page is null ? "No graph loaded. Choose Go or Refresh to read local commits." : "No local commits in this scope. Choose another reference or refresh after creating a commit.";
             Required<Button>("MoreGraphButton").IsEnabled = _graphPage is { HasMore: true, Limit: < GraphQuery.MaximumCommits };
             UpdateGraphReferences(); UpdateGraphInspector(); SetGraphVisibility(saved?.Visible == true);
-            if (saved?.Visible == true) ShowGraph();
+            if (saved?.Visible == true)
+            {
+                ShowGraph();
+                if (_graphCatalogPending && _graphPage is { } page)
+                {
+                    _readingGraph?.Cancel(); _readingGraph?.Dispose();
+                    var request = _readingGraph = new CancellationTokenSource();
+                    UpdateGraphNotice(page, page.Scope, " · loading references…");
+                    PendingGraphReferences = LoadGraphReferencesAsync(page, _graphRows, request, request.Token);
+                }
+            }
             if (saved is not null)
             {
                 var version = _sessionVersion;
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (!_closed && version == _sessionVersion && list.FindDescendantOfType<ScrollViewer>() is { } scroll)
-                    {
                         scroll.Offset = scroll.Offset.WithY(saved.Offset);
-                        Required<ScrollBar>("GraphLaneScroll").Value = saved.HorizontalOffset;
-                    }
                 }, DispatcherPriority.Loaded);
             }
         }

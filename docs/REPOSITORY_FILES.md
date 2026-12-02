@@ -1,0 +1,14 @@
+# Repository files
+
+Choose **Files** next to **Compare** to browse a committed repository tree. Treesi starts at the selected graph reference or the recent-changes branch when one is available, and otherwise uses `HEAD`. Open the branch selector above the tree to search and view another local branch. The selector, marked with an eye, only changes what Treesi shows; it never checks out a branch or changes the working folder. When you view a branch other than the one checked out in the folder, a line below the selector names the checked-out branch.
+
+Search files, below the selector, finds files of the viewed revision by name or path, including files in folders you have not expanded. Every space-separated term must appear in the path; names that start with the search rank first. The list replaces the tree while a search is active and shows the first 300 matches. Choosing a match opens it; Enter opens the first match and Escape clears the search. The first search lists the whole tree once per revision.
+
+- Expand a folder to load its entries. The tree includes clean and changed tracked files as they exist in the selected commit.
+- **Code** shows read-only UTF-8 text with line numbers, text search, and selection for copying. Uncommitted edits belong in **Recent changes**. Text previews are limited to 8 MiB.
+- **History** shows the selected commit's patch. Choose **Unified** or **Side by side** to change the presentation without reloading Git. **Full context** toggles between all lines and the change blocks with surrounding lines. The commit selector in the top bar searches the current page by subject, author, date, or commit ID. Use **Previous** and **Next** to browse older pages. The patch compares the selected commit with its first parent, or with an empty tree for an initial commit. History is scoped to that path and may stop at a rename.
+- **Blame** shows the complete file within the shared text preview limit. Scroll or search normally while Treesi loads line attribution for the nearby lines in the background. Consecutive lines from the same commit share an annotation. Select an annotated line and choose **View change**, double-click its annotation, or press Enter to inspect the commit patch.
+
+Hover over an attribution to see its full author name, date, commit ID, and summary. Drag the separator between attribution and line numbers to resize the column. With the separator focused, use Left or Right to adjust the width, or Home to reset it. Double-clicking the separator also resets the width.
+
+The tree, file content, history, and blame stay on the same commit until the revision is reopened. Binary or unsupported text shows an explicit preview message. Submodules are shown as references, and symbolic links are displayed as stored Git text without following them. The browser reads local Git objects without a network fetch.

@@ -65,9 +65,10 @@ public static class DependencyNotices
             var notices = archive.Entries.Where(entry => IsNotice(entry.FullName)).ToArray();
             foreach (var entry in notices.Append(nuspec)) CopyEntry(entry, prefix);
             string? upstream = null;
-            if (notices.Length == 0)
+            var original = fallback.RootElement.EnumerateArray().SingleOrDefault(item =>
+                item.GetProperty("packages").EnumerateArray().Any(value => value.GetString() == package.Id));
+            if (original.ValueKind != JsonValueKind.Undefined)
             {
-                var original = fallback.RootElement.EnumerateArray().Single(item => item.GetProperty("packages").EnumerateArray().Any(value => value.GetString() == package.Id));
                 var repository = metadata.Elements().Single(element => element.Name.LocalName == "repository");
                 var revision = (string?)repository.Attribute("commit");
                 if (revision is null || !original.GetProperty("source").GetString()!.Contains("/" + revision + "/", StringComparison.Ordinal))
@@ -77,6 +78,8 @@ public static class DependencyNotices
                 File.Copy(file, Path.Combine(prefix, "UPSTREAM-LICENSE.txt"));
                 upstream = original.GetProperty("source").GetString();
             }
+            else if (notices.Length == 0)
+                throw new InvalidDataException("No bundled or reviewed upstream license for " + package.Id);
             records.Add(new { package.Id, package.Version, package.ContentHash, license = license.Value, licenseType = (string?)license.Attribute("type"), upstream });
         }
         File.WriteAllText(Path.Combine(destination, "dependencies.json"), JsonSerializer.Serialize(new

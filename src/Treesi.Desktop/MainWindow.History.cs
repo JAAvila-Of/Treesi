@@ -17,6 +17,7 @@ public sealed partial class MainWindow
     {
         Required<Button>("HistoryButton").Click += (_, _) =>
         {
+            Required<Control>("CommitDetailsPanel").IsVisible = false;
             if (_graphVisible) ShowComparison();
             ShowHistorySidebar(true);
             if (_historyPage is null) PendingInspection = LoadHistoryAsync(0);
@@ -28,9 +29,8 @@ public sealed partial class MainWindow
         Required<Button>("PreviousHistoryButton").Click += (_, _) => { if (_historyPage is { Offset: > 0 } page) PendingInspection = LoadHistoryAsync(Math.Max(0, page.Offset - page.Limit), true); };
         Required<ComboBox>("HistoryScopeSelector").SelectionChanged += (_, _) => { if (!_updatingHistory && _snapshot is not null) PendingInspection = LoadHistoryAsync(0); };
         Required<ListBox>("HistoryCommits").SelectionChanged += (_, _) => { if (!_updatingHistory) PendingInspection = InspectHistorySelectionAsync(); };
-        Required<Button>("CloseCommitDetailsButton").Click += (_, _) => CloseCommitDetails();
         Required<Button>("ApplyCommitParentButton").Click += (_, _) => PendingInspection = ApplyCommitParentAsync();
-        Required<Button>("CommitWorkingButton").Click += (_, _) => { if (_snapshot is not null) PendingInspection = OpenRepositoryAsync(_snapshot.Root); };
+        Required<Button>("CommitWorkingButton").Click += (_, _) => { if (_snapshot is not null) PendingInspection = OpenWorkingRepositoryAsync(_snapshot.Root); };
     }
 
     private async Task LoadHistoryAsync(int offset, bool pinnedFirstPage = false)
@@ -40,7 +40,7 @@ public sealed partial class MainWindow
         var cancellation = _listingHistory = new CancellationTokenSource();
         var root = _snapshot.Root;
         var scope = Required<ComboBox>("HistoryScopeSelector").SelectedIndex;
-        var path = offset > 0 || pinnedFirstPage ? _historyPage!.Path : scope == 1 ? (_files.SelectedItem as ChangedFileItem)?.Path : null;
+        var path = offset > 0 || pinnedFirstPage ? _historyPage!.Path : scope == 1 ? _files.SelectedFile?.Path : null;
         if (scope == 1 && path is null && offset == 0 && !pinnedFirstPage) { Required<TextBlock>("HistoryNotice").Text = "Select a file before opening its history."; return; }
         var start = offset > 0 || pinnedFirstPage ? _historyPage!.StartCommitId : Required<TextBox>("HistoryStartInput").Text ?? "HEAD";
         SetHistoryPaging(false); Required<TextBlock>("HistoryNotice").Text = "Reading local history…";
@@ -101,7 +101,7 @@ public sealed partial class MainWindow
 
     private void OpenCommitDetails()
     {
-        if (_historyCommit is not { } commit) return;
+        if ((_detailCommit ?? _historyCommit) is not { } commit) return;
         CloseRevisionPicker(false, false); CloseComparisonOptions(false);
         Required<TextBlock>("CommitIdentity").Text = commit.CommitId;
         Required<TextBlock>("CommitAuthor").Text = "Author: " + HistoryCommitItem.Preview(commit.Author, 256) + "\nCommitter: " + HistoryCommitItem.Preview(commit.Committer, 256);
@@ -110,12 +110,11 @@ public sealed partial class MainWindow
         parents.ItemsSource = commit.Parents.Count == 0 ? ["Empty tree (initial commit)"] : commit.Parents.Select((id, index) => $"Parent {index + 1} · {id[..12]}").ToArray();
         parents.SelectedIndex = _historyParent - 1;
         Required<Control>("CommitDetailsPanel").IsVisible = true; parents.Focus();
-        _motion.Reveal(Required<Control>("CommitDetailsPanel"));
     }
 
     private async Task ApplyCommitParentAsync()
     {
-        if (_historyCommit is not { } commit) return;
+        if ((_detailCommit ?? _historyCommit) is not { } commit) return;
         var parent = Required<ComboBox>("CommitParentSelector").SelectedIndex + 1;
         var endpoints = commit.Comparison(parent);
         CloseCommitDetails();
@@ -124,6 +123,7 @@ public sealed partial class MainWindow
 
     private void CloseCommitDetails()
     {
+        _detailCommit = null;
         Required<Control>("CommitDetailsPanel").IsVisible = false;
         Required<Button>("RevisionEndpointsButton").Focus();
     }
@@ -143,6 +143,6 @@ public sealed partial class MainWindow
     {
         Required<Control>("HistorySidebar").IsVisible = visible;
         Required<Control>("ChangesNavigationHeader").IsVisible = !visible;
-        _filter.IsVisible = _files.IsVisible = !visible;
+        UpdateComparisonSidebar();
     }
 }

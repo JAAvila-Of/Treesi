@@ -38,7 +38,7 @@ public sealed class HistoryTests
         var index = SHA256.HashData(File.ReadAllBytes(Path.Combine(fixture.Root, ".git", "index")));
         var objects = Directory.GetFiles(Path.Combine(fixture.Root, ".git", "objects"), "*", SearchOption.AllDirectories).Length;
         var revisions = Revisions(); var endpoints = detail.Comparison(); endpoints.IsRootComparison.Test().BeTrue();
-        var files = await revisions.CompareAsync(endpoints); files.Files.Single().Test().Be(new RevisionFileChange("sample.txt", "A"));
+        var files = await revisions.CompareAsync(endpoints); files.Files.Single().Test().Be(new RevisionFileChange("sample.txt", "A", 3, 0));
         var diff = await revisions.DiffAsync(endpoints, "sample.txt");
         diff.Hunks.SelectMany(hunk => hunk.Lines).Count(line => line.Kind == DiffLineKind.Added).Test().Be(3);
         diff.Revisions.Test().Be(endpoints); diff.Options.Test().Be(DiffOptions.Default);

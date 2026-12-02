@@ -55,8 +55,8 @@ public sealed class DiffOptionsWorkspaceTests
         try
         {
             window.Show(); await window.OpenRepositoryAsync(Root("treesi"));
-            var selection = Control<ListBox>(window, "ChangedFiles").SelectedItem;
-            Draft(window, 10, WhitespaceMode.IgnoreTrailingSpace); Click(window, "CancelDiffOptionsButton");
+            var selection = Control<FileTreeView>(window, "ChangedFiles").SelectedItem;
+            Draft(window, 10, WhitespaceMode.IgnoreTrailingSpace); ModalTestActions.Dismiss(window);
             inspector.Requests.Count.Test().Be(1);
             Control<Control>(window, "WhitespaceNotice").IsVisible.Test().BeFalse();
             Click(window, "DiffOptionsButton");
@@ -65,7 +65,7 @@ public sealed class DiffOptionsWorkspaceTests
             Draft(window, 10, WhitespaceMode.IgnoreTrailingSpace);
             Click(window, "ApplyDiffOptionsButton"); await window.PendingInspection;
             inspector.Requests.Last().Options.Test().Be(new DiffOptions(10, WhitespaceMode.IgnoreTrailingSpace));
-            Control<ListBox>(window, "ChangedFiles").SelectedItem.Test().Be(selection);
+            Control<FileTreeView>(window, "ChangedFiles").SelectedItem.Test().Be(selection);
             Control<Control>(window, "WhitespaceNotice").IsVisible.Test().BeTrue();
             Click(window, "DiffOptionsButton"); Click(window, "ResetDiffOptionsButton");
             inspector.Requests.Count.Test().Be(2);
@@ -114,7 +114,7 @@ public sealed class DiffOptionsWorkspaceTests
                 Control<ComboBox>(window, "ThemeSelector").SelectedItem = theme;
                 Draft(window, 10, WhitespaceMode.IgnoreTrailingSpace);
                 SaveFrame(window, $"options-{theme.Id}-compact.png");
-                foreach (var name in new[] { "ContextLinesInput", "WhitespaceSelector", "ApplyDiffOptionsButton", "CancelDiffOptionsButton", "ResetDiffOptionsButton" })
+                foreach (var name in new[] { "ContextLinesInput", "WhitespaceSelector", "ApplyDiffOptionsButton", "ResetDiffOptionsButton" })
                     AssertInside(window, Control<Control>(window, name));
                 Control<TextBox>(window, "ContextLinesInput").IsKeyboardFocusWithin.Test().BeTrue();
                 Control<TextBox>(window, "ContextLinesInput").Text = null;

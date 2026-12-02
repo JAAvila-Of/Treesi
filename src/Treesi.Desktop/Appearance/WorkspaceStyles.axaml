@@ -1,25 +1,37 @@
 <Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:editing="clr-namespace:AvaloniaEdit.Editing;assembly=AvaloniaEdit">
+        xmlns:editing="clr-namespace:AvaloniaEdit.Editing;assembly=AvaloniaEdit"
+        xmlns:local="clr-namespace:Treesi.Desktop"
+        xmlns:graph="clr-namespace:Treesi.Desktop.Graph">
   <Styles.Resources>
     <ResourceDictionary>
+      <CornerRadius x:Key="Radius.Control">7</CornerRadius>
+      <CornerRadius x:Key="Radius.Small">7</CornerRadius>
+      <!-- Small labels such as counters and status chips. -->
+      <CornerRadius x:Key="Radius.Badge">5</CornerRadius>
+      <!-- Cards inside a surface: notices, previews, floating detail panels. -->
+      <CornerRadius x:Key="Radius.Card">10</CornerRadius>
+      <CornerRadius x:Key="Radius.Picker">12</CornerRadius>
+      <CornerRadius x:Key="Radius.Overlay">18</CornerRadius>
+      <Thickness x:Key="Spacing.Overlay">20</Thickness>
+      <x:Double x:Key="TextControlPlaceholderOpacity">1</x:Double>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="Surface.Window">#F0F1F4</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Panel">#F6F6F8</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Sidebar">#F0F1F4</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Control">#FFFFFF</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Hover">#E9EAEE</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Selected">#E6E9F0</SolidColorBrush>
-          <SolidColorBrush x:Key="Border.Default">#D6D8DF</SolidColorBrush>
-          <SolidColorBrush x:Key="Text.Primary">#24262D</SolidColorBrush>
-          <SolidColorBrush x:Key="Text.Secondary">#5D626F</SolidColorBrush>
-          <SolidColorBrush x:Key="Text.Subtle">#6C707B</SolidColorBrush>
-          <SolidColorBrush x:Key="Accent.Primary">#25704E</SolidColorBrush>
-          <SolidColorBrush x:Key="Accent.Hover">#1E6042</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Window">#EAEAEC</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Panel">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Sidebar">#F0F0F3</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Control">#E7E7EC</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Hover">#E3E3E8</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Selected">#DCDCE3</SolidColorBrush>
+          <SolidColorBrush x:Key="Border.Default">#D5D5DB</SolidColorBrush>
+          <SolidColorBrush x:Key="Text.Primary">#1D1D1F</SolidColorBrush>
+          <SolidColorBrush x:Key="Text.Secondary">#63636A</SolidColorBrush>
+          <SolidColorBrush x:Key="Text.Subtle">#63636A</SolidColorBrush>
+          <SolidColorBrush x:Key="Accent.Primary">#006BD6</SolidColorBrush>
+          <SolidColorBrush x:Key="Accent.Hover">#0056B3</SolidColorBrush>
           <SolidColorBrush x:Key="Accent.Contrast">#FFFFFF</SolidColorBrush>
-          <SolidColorBrush x:Key="Accent.Soft">#E9EBF0</SolidColorBrush>
+          <SolidColorBrush x:Key="Accent.Soft">#E0ECFF</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.Canvas">#FFFFFF</SolidColorBrush>
-          <SolidColorBrush x:Key="Diff.Gutter">#F6F6F8</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.Gutter">#F7F7F9</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.AddBackground">#E5F4E9</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.AddText">#216039</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.RemoveBackground">#FCE9EB</SolidColorBrush>
@@ -28,29 +40,81 @@
           <SolidColorBrush x:Key="Diff.HunkText">#375B91</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.AddInline">#BFE3CB</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.RemoveInline">#F1BEC9</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.AddMarker">#7DC491</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.RemoveMarker">#E0939C</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.RulerViewport">#14000000</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.ModifiedBackground">#E6ECFA</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.ModifiedInline">#C5D3F3</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.ModifiedText">#2A4A86</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.ModifiedMarker">#8EA6DC</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.DeletedBackground">#EDEDF0</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.DeletedText">#5B5E66</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.DeletedMarker">#B2B5BC</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.Flash">#5C8DF0</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Keyword">#52318C</SolidColorBrush>
           <SolidColorBrush x:Key="Code.String">#70451A</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Number">#135368</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Comment">#3D5864</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Type">#00594E</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Function">#604008</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Property">#174E87</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Variable">#293C70</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Directive">#842853</SolidColorBrush>
           <SolidColorBrush x:Key="Status.Warning">#8A550B</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane0">#087F60</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane1">#246FE0</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane2">#8B48DA</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane3">#BE6A08</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane4">#D3326E</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane5">#008695</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane6">#D14D27</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane7">#76840A</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Overlay">#F9F9FB</SolidColorBrush>
+          <BoxShadows x:Key="Shadow.Overlay">0 18 48 0 #30000000, 0 2 8 0 #16000000</BoxShadows>
+                  <SolidColorBrush x:Key="ComboBoxBackground">#E7E7EC</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver">#E3E3E8</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxBackgroundPressed">#DCDCE3</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused">#E7E7EC</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxForeground">#1D1D1F</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxDropDownBackground">#F9F9FB</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush">#D5D5DB</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundSelected">#DCDCE3</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundSelectedPointerOver">#DCDCE3</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemForegroundSelected">#1D1D1F</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemForegroundSelectedPointerOver">#1D1D1F</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundPointerOver">#E3E3E8</SolidColorBrush>
+          <SolidColorBrush x:Key="AutoCompleteBoxSuggestionsListBackground">#F9F9FB</SolidColorBrush>
+          <SolidColorBrush x:Key="AutoCompleteBoxSuggestionsListBorderBrush">#D5D5DB</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBackground">#E7E7EC</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBackgroundFocused">#E7E7EC</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBackgroundPointerOver">#E3E3E8</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlForeground">#1D1D1F</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlForegroundFocused">#1D1D1F</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlForegroundPointerOver">#1D1D1F</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlPlaceholderForeground">#63636A</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBorderBrushFocused">#006BD6</SolidColorBrush>
+                  <SolidColorBrush x:Key="Surface.Segment">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Navigation.Selected">#006BD6</SolidColorBrush>
+          <SolidColorBrush x:Key="Navigation.Contrast">#FFFFFF</SolidColorBrush>
+          <LinearGradientBrush x:Key="Surface.Chrome" StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Offset="0" Color="#F8F8FA" /><GradientStop Offset="1" Color="#EAEAEC" /></LinearGradientBrush>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="Surface.Window">#17181C</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Panel">#202126</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Sidebar">#1C1D22</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Control">#202126</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Hover">#2A2C33</SolidColorBrush>
-          <SolidColorBrush x:Key="Surface.Selected">#2D3039</SolidColorBrush>
-          <SolidColorBrush x:Key="Border.Default">#34363E</SolidColorBrush>
-          <SolidColorBrush x:Key="Text.Primary">#E8E9ED</SolidColorBrush>
-          <SolidColorBrush x:Key="Text.Secondary">#AAACB6</SolidColorBrush>
-          <SolidColorBrush x:Key="Text.Subtle">#858995</SolidColorBrush>
-          <SolidColorBrush x:Key="Accent.Primary">#8DD6B5</SolidColorBrush>
-          <SolidColorBrush x:Key="Accent.Hover">#A6E3C7</SolidColorBrush>
-          <SolidColorBrush x:Key="Accent.Contrast">#10251F</SolidColorBrush>
-          <SolidColorBrush x:Key="Accent.Soft">#2A2C33</SolidColorBrush>
-          <SolidColorBrush x:Key="Diff.Canvas">#17181C</SolidColorBrush>
-          <SolidColorBrush x:Key="Diff.Gutter">#1C1D22</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Window">#242426</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Panel">#1E1E20</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Sidebar">#29292D</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Control">#38383D</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Hover">#424249</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Selected">#42424A</SolidColorBrush>
+          <SolidColorBrush x:Key="Border.Default">#414146</SolidColorBrush>
+          <SolidColorBrush x:Key="Text.Primary">#F5F5F7</SolidColorBrush>
+          <SolidColorBrush x:Key="Text.Secondary">#AAAAB1</SolidColorBrush>
+          <SolidColorBrush x:Key="Text.Subtle">#AAAAB1</SolidColorBrush>
+          <SolidColorBrush x:Key="Accent.Primary">#64AFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Accent.Hover">#85BFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Accent.Contrast">#0A203A</SolidColorBrush>
+          <SolidColorBrush x:Key="Accent.Soft">#243D5B</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.Canvas">#1E1E20</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.Gutter">#252528</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.AddBackground">#173729</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.AddText">#A5E7B9</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.RemoveBackground">#3B222B</SolidColorBrush>
@@ -59,11 +123,63 @@
           <SolidColorBrush x:Key="Diff.HunkText">#B3CBF8</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.AddInline">#28533E</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.RemoveInline">#653342</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.AddMarker">#4F9A63</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.RemoveMarker">#B4545C</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.RulerViewport">#24FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.ModifiedBackground">#2E3156</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.ModifiedInline">#454A86</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.ModifiedText">#C9CEFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.ModifiedMarker">#6F78C4</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.DeletedBackground">#36363B</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.DeletedText">#B4B4BC</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.DeletedMarker">#73737C</SolidColorBrush>
+          <SolidColorBrush x:Key="Diff.Flash">#4A6FC0</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Keyword">#CBB9FF</SolidColorBrush>
           <SolidColorBrush x:Key="Code.String">#E9CD98</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Number">#A6DFF2</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Comment">#BECBD4</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Type">#88E2C3</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Function">#F5DC8E</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Property">#A8CEFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Variable">#D0DCFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.Directive">#FFB3D2</SolidColorBrush>
           <SolidColorBrush x:Key="Status.Warning">#ECC180</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane0">#32E0A4</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane1">#60A5FF</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane2">#BE8BFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane3">#FFBE55</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane4">#FF74A4</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane5">#35DCE9</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane6">#FF895F</SolidColorBrush>
+          <SolidColorBrush x:Key="Graph.Lane7">#D5E45A</SolidColorBrush>
+          <SolidColorBrush x:Key="Surface.Overlay">#303034</SolidColorBrush>
+          <BoxShadows x:Key="Shadow.Overlay">0 18 48 0 #85000000, 0 2 8 0 #50000000</BoxShadows>
+                  <SolidColorBrush x:Key="ComboBoxBackground">#38383D</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver">#424249</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxBackgroundPressed">#42424A</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxBackgroundUnfocused">#38383D</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxForeground">#F5F5F7</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxDropDownBackground">#303034</SolidColorBrush>
+          <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush">#414146</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundSelected">#42424A</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundSelectedPointerOver">#42424A</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemForegroundSelected">#F5F5F7</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemForegroundSelectedPointerOver">#F5F5F7</SolidColorBrush>
+          <SolidColorBrush x:Key="TreeViewItemBackgroundPointerOver">#424249</SolidColorBrush>
+          <SolidColorBrush x:Key="AutoCompleteBoxSuggestionsListBackground">#303034</SolidColorBrush>
+          <SolidColorBrush x:Key="AutoCompleteBoxSuggestionsListBorderBrush">#414146</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBackground">#38383D</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBackgroundFocused">#38383D</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBackgroundPointerOver">#424249</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlForeground">#F5F5F7</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlForegroundFocused">#F5F5F7</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlForegroundPointerOver">#F5F5F7</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlPlaceholderForeground">#AAAAB1</SolidColorBrush>
+          <SolidColorBrush x:Key="TextControlBorderBrushFocused">#64AFFF</SolidColorBrush>
+                  <SolidColorBrush x:Key="Surface.Segment">#5A5A61</SolidColorBrush>
+          <SolidColorBrush x:Key="Navigation.Selected">#0A69D0</SolidColorBrush>
+          <SolidColorBrush x:Key="Navigation.Contrast">#FFFFFF</SolidColorBrush>
+          <LinearGradientBrush x:Key="Surface.Chrome" StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Offset="0" Color="#313134" /><GradientStop Offset="1" Color="#242426" /></LinearGradientBrush>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>
@@ -71,7 +187,7 @@
   <Style Selector="Window.workspace">
     <Setter Property="Background" Value="{DynamicResource Surface.Window}" />
     <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
-    <Setter Property="FontFamily" Value="Segoe UI, SF Pro Text, Noto Sans, sans-serif" />
+    <Setter Property="FontFamily" Value="SF Pro Text, Segoe UI, Noto Sans, sans-serif" />
     <Setter Property="FontSize" Value="13" />
   </Style>
   <Style Selector="TextBlock.secondary"><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" /></Style>
@@ -84,7 +200,7 @@
     <Setter Property="Background" Value="{DynamicResource Surface.Control}" />
     <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
-    <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="6" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
     <Setter Property="Padding" Value="9,5" /><Setter Property="MinHeight" Value="30" />
     <Setter Property="FontSize" Value="12" /><Setter Property="FontWeight" Value="Medium" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -102,6 +218,7 @@
       <Transitions>
         <BrushTransition Property="Background" Duration="0:0:0.12" />
         <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+        <BrushTransition Property="Foreground" Duration="0:0:0.12" />
       </Transitions>
     </Setter>
   </Style>
@@ -142,6 +259,10 @@
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
   </Style>
+  <Style Selector="Button.repository-add-main">
+    <Setter Property="Width" Value="28" /><Setter Property="Height" Value="28" /><Setter Property="MinHeight" Value="28" /><Setter Property="CornerRadius" Value="8,0,0,8" />
+  </Style>
+  <Style Selector="Button.repository-add-menu"><Setter Property="CornerRadius" Value="0,8,8,0" /></Style>
   <Style Selector="Button.active-mode"><Setter Property="Background" Value="{DynamicResource Surface.Selected}" /><Setter Property="Foreground" Value="{DynamicResource Text.Primary}" /></Style>
   <Style Selector="ListBox.graph-rows ListBoxItem">
     <Setter Property="Margin" Value="0" /><Setter Property="Padding" Value="0" /><Setter Property="MinHeight" Value="36" /><Setter Property="Height" Value="36" />
@@ -151,28 +272,40 @@
     <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource Text.Subtle}" />
   </Style>
-  <Style Selector="Button:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource Accent.Primary}" /></Style>
-  <Style Selector="TextBox:focus-visible, ComboBox:focus-visible, ListBoxItem:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource Accent.Primary}" /></Style>
   <Style Selector="Border#DiffSurface"><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /></Style>
-  <Style Selector="Border#DiffSurface:focus-within"><Setter Property="BorderBrush" Value="{DynamicResource Accent.Primary}" /></Style>
   <Style Selector="TextBox">
     <Setter Property="Background" Value="{DynamicResource Surface.Control}" />
     <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
-    <Setter Property="CornerRadius" Value="6" /><Setter Property="FontSize" Value="12" />
+    <Setter Property="FontSize" Value="12" />
     <Setter Property="PlaceholderForeground" Value="{DynamicResource Text.Secondary}" />
     <Setter Property="MinHeight" Value="30" /><Setter Property="Padding" Value="8,4" />
   </Style>
+  <Style Selector="AutoCompleteBox"><Setter Property="MinHeight" Value="32" /><Setter Property="FontSize" Value="12" /><Setter Property="HorizontalAlignment" Value="Stretch" /></Style>
+  <Style Selector="TreeView#ChangedFiles">
+    <!-- Measure expanded subtrees as part of the full extent. Their heights vary by folder. -->
+    <Setter Property="ItemsPanel"><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></Setter>
+  </Style>
+  <Style Selector="TreeView#ChangedFiles.alphabetical-files">
+    <Setter Property="ItemsPanel"><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></Setter>
+  </Style>
+  <Style Selector="TreeView#ChangedFiles TreeViewItem /template/ Panel#PART_ExpandCollapseChevronContainer">
+    <Setter Property="Margin" Value="4,0" />
+  </Style>
+  <Style Selector="TreeView#ChangedFiles.alphabetical-files TreeViewItem /template/ Panel#PART_ExpandCollapseChevronContainer">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="TreeView#ChangedFiles TreeViewItem"><Setter Property="MinHeight" Value="28" /><Setter Property="Padding" Value="4,2" /><Setter Property="IsExpanded" Value="{ReflectionBinding IsExpanded, Mode=TwoWay}" /></Style>
   <Style Selector="ComboBox">
     <Setter Property="Background" Value="{DynamicResource Surface.Control}" />
     <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
-    <Setter Property="CornerRadius" Value="6" /><Setter Property="MinHeight" Value="30" />
+    <Setter Property="MinHeight" Value="30" />
     <Setter Property="FontSize" Value="12" /><Setter Property="Padding" Value="8,4" />
   </Style>
   <Style Selector="ListBoxItem">
     <Setter Property="Padding" Value="11,11" /><Setter Property="Margin" Value="10,3" />
-    <Setter Property="CornerRadius" Value="9" /><Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="BorderBrush" Value="Transparent" /><Setter Property="MinHeight" Value="60" />
   </Style>
   <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Surface.Hover}" /></Style>
@@ -182,17 +315,27 @@
     <Setter Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
   </Style>
   <Style Selector="TextBlock.file-status"><Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" /></Style>
+  <Style Selector="Border.graph-reference">
+    <Setter Property="CornerRadius" Value="3" /><Setter Property="Padding" Value="4,0" />
+    <Setter Property="Background" Value="{DynamicResource Surface.Hover}" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+    <Setter Property="MinHeight" Value="14" />
+  </Style>
+  <Style Selector="Border.graph-reference.head"><Setter Property="BorderBrush" Value="{DynamicResource Graph.Lane0}" /></Style>
+  <Style Selector="Border.graph-reference.branch"><Setter Property="BorderBrush" Value="{DynamicResource Graph.Lane1}" /></Style>
+  <Style Selector="Border.graph-reference.remote"><Setter Property="BorderBrush" Value="{DynamicResource Graph.Lane2}" /></Style>
+  <Style Selector="Border.graph-reference.tag"><Setter Property="BorderBrush" Value="{DynamicResource Graph.Lane3}" /></Style>
   <Style Selector="TabStrip.repository-tabs TabStripItem">
     <Setter Property="Theme">
       <ControlTheme TargetType="TabStripItem">
-        <Setter Property="MinHeight" Value="36" /><Setter Property="Height" Value="36" />
+        <Setter Property="MinHeight" Value="30" /><Setter Property="Height" Value="30" /><Setter Property="Margin" Value="2,3" />
         <Setter Property="Padding" Value="12,0" /><Setter Property="FontSize" Value="12" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Template">
           <ControlTemplate>
-            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0,2,0,0" Padding="{TemplateBinding Padding}">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource Radius.Control}" Padding="{TemplateBinding Padding}">
               <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" />
             </Border>
           </ControlTemplate>
@@ -206,9 +349,9 @@
     <Setter Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
   </Style>
   <Style Selector="TabStrip.repository-tabs TabStripItem:pointerover:not(:selected)"><Setter Property="Background" Value="{DynamicResource Surface.Hover}" /></Style>
-  <Style Selector="TabStrip.repository-tabs TabStripItem:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource Accent.Primary}" /></Style>
+  <Style Selector="TabStrip.repository-tabs TabStripItem:focus-visible:not(:selected)"><Setter Property="Background" Value="{DynamicResource Accent.Soft}" /></Style>
   <Style Selector="Button.workspace-picker">
-    <Setter Property="CornerRadius" Value="0" /><Setter Property="Padding" Value="14,0" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" /><Setter Property="Padding" Value="12,0" />
     <Setter Property="BorderThickness" Value="0,0,1,0" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
   </Style>
   <Style Selector="ListBox.changed-files ListBoxItem, Grid.history-navigation ListBoxItem">
@@ -216,17 +359,40 @@
     <Setter Property="Padding" Value="12,8" /><Setter Property="MinHeight" Value="44" />
     <Setter Property="BorderThickness" Value="2,0,0,0" />
   </Style>
+  <Style Selector="ListBox.workspace-groups ListBoxItem">
+    <Setter Property="MinHeight" Value="40" /><Setter Property="Margin" Value="0,2" />
+    <Setter Property="Padding" Value="7,4" /><Setter Property="CornerRadius" Value="6" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Button.item-actions"><Setter Property="Opacity" Value="0" /><Setter Property="IsHitTestVisible" Value="False" /></Style>
+  <Style Selector="ListBoxItem:pointerover Button.item-actions, ListBoxItem:selected Button.item-actions, ListBoxItem:focus-within Button.item-actions, Button.item-actions:focus-visible">
+    <Setter Property="Opacity" Value="1" /><Setter Property="IsHitTestVisible" Value="True" />
+  </Style>
+  <Style Selector="MenuFlyoutPresenter">
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource Surface.Panel}" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="ListBox.repository-choices ListBoxItem">
+    <Setter Property="MinHeight" Value="70" /><Setter Property="Margin" Value="0,2" />
+    <Setter Property="Padding" Value="8" /><Setter Property="CornerRadius" Value="7" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="ListBox.workspace-groups ListBoxItem:selected /template/ ContentPresenter, ListBox.repository-choices ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface.Selected}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+  </Style>
   <Style Selector="TabStrip.diff-modes TabStripItem">
     <Setter Property="Theme">
       <ControlTheme TargetType="TabStripItem">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
         <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="Padding" Value="6,2" /><Setter Property="MinHeight" Value="24" />
         <Setter Property="FontSize" Value="11" />
         <Setter Property="Template">
           <ControlTemplate>
-            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource Radius.Small}" Padding="{TemplateBinding Padding}">
               <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
           </ControlTemplate>
@@ -239,7 +405,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" />
   </Style>
   <Style Selector="TabStrip.diff-modes TabStripItem:pointerover:not(:selected)"><Setter Property="Background" Value="{DynamicResource Surface.Hover}" /></Style>
-  <Style Selector="TabStrip.diff-modes TabStripItem:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource Accent.Primary}" /></Style>
+  <Style Selector="TabStrip.diff-modes TabStripItem:focus-visible:not(:selected)"><Setter Property="Background" Value="{DynamicResource Accent.Soft}" /></Style>
   <Style Selector="Window.workspace.motion-enabled TabStrip.diff-modes TabStripItem">
     <Setter Property="Transitions"><Transitions><BrushTransition Property="Background" Duration="0:0:0.14" /></Transitions></Setter>
   </Style>
@@ -248,5 +414,110 @@
   <Style Selector="editing|TextArea">
     <Setter Property="SelectionBrush" Value="{DynamicResource Accent.Soft}" />
     <Setter Property="SelectionForeground" Value="{DynamicResource Text.Primary}" />
+  </Style>
+  <!-- Graph sidebar: references grouped under collapsible headings. -->
+  <Style Selector="ListBox.graph-references ListBoxItem">
+    <Setter Property="Margin" Value="6,1" /><Setter Property="Padding" Value="8,5" /><Setter Property="MinHeight" Value="28" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="ListBox.graph-references ListBoxItem.group-heading">
+    <Setter Property="Margin" Value="6,10,6,2" /><Setter Property="Padding" Value="0" /><Setter Property="MinHeight" Value="24" /><Setter Property="Focusable" Value="False" />
+  </Style>
+  <Style Selector="ListBox.graph-references ListBoxItem.group-heading:pointerover /template/ ContentPresenter, ListBox.graph-references ListBoxItem.group-heading:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.graph-reference-group">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="6,4" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="MinHeight" Value="24" />
+  </Style>
+  <Style Selector="Button.graph-reference-group:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Surface.Hover}" /></Style>
+  <Style Selector="Path.graph-group-chevron">
+    <Setter Property="Stroke" Value="{DynamicResource Text.Secondary}" /><Setter Property="StrokeThickness" Value="1.5" />
+    <Setter Property="StrokeLineCap" Value="Round" /><Setter Property="StrokeJoin" Value="Round" />
+    <Setter Property="RenderTransformOrigin" Value="50%,50%" /><Setter Property="RenderTransform" Value="rotate(0deg)" />
+  </Style>
+  <Style Selector="Path.graph-group-chevron.collapsed"><Setter Property="RenderTransform" Value="rotate(-90deg)" /></Style>
+  <Style Selector="Window.workspace.motion-enabled Path.graph-group-chevron">
+    <Setter Property="Transitions"><Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" /></Transitions></Setter>
+  </Style>
+  <Style Selector="Border.graph-group-count">
+    <Setter Property="Background" Value="{DynamicResource Surface.Control}" /><Setter Property="CornerRadius" Value="8" /><Setter Property="Padding" Value="6,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.graph-group-count TextBlock"><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" /></Style>
+  <Style Selector="Path.graph-reference-glyph">
+    <Setter Property="MaxWidth" Value="14" /><Setter Property="MaxHeight" Value="14" /><Setter Property="Stretch" Value="Uniform" />
+    <Setter Property="Stroke" Value="{DynamicResource Text.Secondary}" /><Setter Property="StrokeThickness" Value="1.4" />
+    <Setter Property="StrokeLineCap" Value="Round" /><Setter Property="StrokeJoin" Value="Round" />
+    <Setter Property="HorizontalAlignment" Value="Center" /><Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Path.graph-reference-glyph.current"><Setter Property="Stroke" Value="{DynamicResource Accent.Primary}" /></Style>
+  <!-- Reference badges name their kind with an icon in the kind's lane colour; HEAD keeps its word. -->
+  <Style Selector="Path.graph-badge-icon">
+    <Setter Property="Stretch" Value="Uniform" /><Setter Property="StrokeThickness" Value="1.3" />
+    <Setter Property="StrokeLineCap" Value="Round" /><Setter Property="StrokeJoin" Value="Round" />
+    <Setter Property="Stroke" Value="{DynamicResource Text.Secondary}" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.graph-reference.branch Path.graph-badge-icon"><Setter Property="Stroke" Value="{DynamicResource Graph.Lane1}" /></Style>
+  <Style Selector="Border.graph-reference.remote Path.graph-badge-icon"><Setter Property="Stroke" Value="{DynamicResource Graph.Lane2}" /></Style>
+  <Style Selector="Border.graph-reference.tag Path.graph-badge-icon"><Setter Property="Stroke" Value="{DynamicResource Graph.Lane3}" /></Style>
+  <Style Selector="Border.graph-reference.current Path.graph-badge-icon"><Setter Property="Stroke" Value="{DynamicResource Accent.Primary}" /></Style>
+  <!-- Added and removed line counts beside each file a commit changes. -->
+  <Style Selector="TextBlock.line-count">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+  </Style>
+  <Style Selector="TextBlock.line-count.added"><Setter Property="Foreground" Value="{DynamicResource Diff.AddText}" /></Style>
+  <Style Selector="TextBlock.line-count.removed"><Setter Property="Foreground" Value="{DynamicResource Diff.RemoveText}" /></Style>
+  <Style Selector="TextBlock.line-count.binary"><Setter Property="FontWeight" Value="Normal" /></Style>
+  <Style Selector="Border.graph-reference.current TextBlock"><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.graph-current-pill">
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" /><Setter Property="CornerRadius" Value="7" /><Setter Property="Padding" Value="5,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.graph-current-pill TextBlock"><Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" /></Style>
+  <!-- Graph column resizing. -->
+  <Style Selector="Border.graph-column-grip > Border"><Setter Property="Background" Value="{DynamicResource Border.Default}" /></Style>
+  <Style Selector="Border.graph-column-grip:pointerover > Border, Border.graph-column-grip.dragging > Border, Border.graph-column-grip:focus-visible > Border">
+    <Setter Property="Background" Value="{DynamicResource Accent.Primary}" /><Setter Property="Width" Value="2" />
+  </Style>
+  <!-- Selected commit node grows a soft halo; it eases in when motion is enabled. -->
+  <Style Selector="graph|GraphLaneCanvas[Selected=True]"><Setter Property="Emphasis" Value="1" /></Style>
+  <Style Selector="Window.workspace.motion-enabled graph|GraphLaneCanvas">
+    <Setter Property="Transitions"><Transitions><DoubleTransition Property="Emphasis" Duration="0:0:0.22" Easing="CubicEaseOut" /></Transitions></Setter>
+  </Style>
+  <!-- Commit details panel. -->
+  <Style Selector="Button.graph-commit-title">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="6,4" /><Setter Property="Margin" Value="-6,-4" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="Cursor" Value="Arrow" />
+  </Style>
+  <Style Selector="Button.graph-commit-title:pointerover /template/ ContentPresenter, Button.graph-commit-title:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.graph-commit-title.expandable"><Setter Property="Cursor" Value="Hand" /></Style>
+  <Style Selector="Button.graph-commit-title.expandable:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Surface.Hover}" /></Style>
+  <Style Selector="Button.graph-commit-title.expandable:pressed /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Surface.Selected}" /></Style>
+  <Style Selector="Border.graph-commit-card">
+    <Setter Property="Background" Value="{DynamicResource Surface.Window}" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="Padding" Value="10,8" />
+  </Style>
+  <Style Selector="Border.graph-commit-avatar">
+    <Setter Property="Width" Value="32" /><Setter Property="Height" Value="32" /><Setter Property="CornerRadius" Value="16" />
+    <Setter Property="BorderThickness" Value="2" /><Setter Property="Background" Value="{DynamicResource Surface.Panel}" />
+  </Style>
+  <Style Selector="Border.graph-commit-changes">
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="BorderThickness" Value="0,1,0,1" />
+  </Style>
+  <Style Selector="ListBox.graph-commit-files ListBoxItem">
+    <Setter Property="Margin" Value="0,1" /><Setter Property="Padding" Value="8,5" /><Setter Property="MinHeight" Value="40" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="ListBox.file-matches ListBoxItem">
+    <Setter Property="Margin" Value="6,1" /><Setter Property="Padding" Value="8,4" /><Setter Property="MinHeight" Value="36" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="BorderThickness" Value="0" />
   </Style>
 </Styles>

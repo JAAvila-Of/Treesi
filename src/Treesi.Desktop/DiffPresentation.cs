@@ -3,18 +3,36 @@ using Treesi.Domain;
 namespace Treesi.Desktop;
 
 public sealed record DiffViewOptions(bool CodeColors = true, bool InlineChanges = true);
-public sealed record DiffLinePresentation(IReadOnlyList<CodeToken> Tokens, IReadOnlyList<TextSpan> Changes);
+public sealed record DiffLinePresentation(IReadOnlyList<CodeToken> Tokens, IReadOnlyList<TextSpan> Changes)
+{
+    public IReadOnlyList<CodeToken>? BeforeTokens { get; init; }
+}
 
 public sealed class DiffPresentation
 {
-    public const int CharacterBudget = 200000;
-    private readonly Dictionary<DiffLine, DiffLinePresentation> _lines = new(ReferenceEqualityComparer.Instance);
-    public FragmentLanguage Language { get; private init; }
+    /// <summary>Characters styled per diff or file; text beyond it is shown without colors.</summary>
+    public const int CharacterBudget = 4_000_000;
+    private readonly Dictionary<DiffLine, DiffLinePresentation> _lines;
+    public FragmentLanguage Language { get; }
+
+    private DiffPresentation(FragmentLanguage language, Dictionary<DiffLine, DiffLinePresentation>? lines = null)
+    {
+        Language = language;
+        _lines = lines ?? new(ReferenceEqualityComparer.Instance);
+    }
+
     public DiffLinePresentation? ForLine(DiffLine line) => _lines.GetValueOrDefault(line);
+    internal DiffPresentation? WithColors(Dictionary<DiffLine, DiffLinePresentation> colors)
+    {
+        if (colors.Count == 0) return null;
+        if (colors.Count < _lines.Count)
+            foreach (var (line, style) in _lines) colors.TryAdd(line, style);
+        return new(Language, colors);
+    }
 
     public static DiffPresentation Create(FileDiff diff)
     {
-        var presentation = new DiffPresentation { Language = FragmentLexer.Detect(diff.Path) };
+        var presentation = new DiffPresentation(FragmentLexer.Detect(diff.Path));
         var cells = InlineChanges.CellBudget; var characters = CharacterBudget;
         foreach (var hunk in diff.Hunks)
         {

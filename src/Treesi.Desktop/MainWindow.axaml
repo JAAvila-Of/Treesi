@@ -3,81 +3,220 @@
         xmlns:editor="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
         xmlns:local="clr-namespace:Treesi.Desktop"
         xmlns:workspaces="clr-namespace:Treesi.Desktop.Workspaces"
+        xmlns:application="clr-namespace:Treesi.Application;assembly=Treesi.Application"
         xmlns:domain="clr-namespace:Treesi.Domain;assembly=Treesi.Domain"
         xmlns:graph="clr-namespace:Treesi.Desktop.Graph"
+        xmlns:appearance="clr-namespace:Treesi.Desktop.Appearance"
         x:Class="Treesi.Desktop.MainWindow" Classes="workspace"
         Title="Treesi — Change inspection" Width="1180" Height="740" MinWidth="900" MinHeight="560"
         WindowStartupLocation="CenterScreen" Icon="/Assets/treesi.png">
+  <Window.Resources>
+    <DataTemplate x:Key="RecentFileBadgeTemplate" x:DataType="local:RecentFileBadge">
+      <Border Classes="review-status" Classes.add="{Binding IsAdded}" Classes.remove="{Binding IsRemoved}" Classes.warning="{Binding IsWarning}"
+              ToolTip.Tip="{Binding Hint}" AutomationProperties.Name="{Binding Hint}">
+        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+          <TextBlock Text="{Binding Mark}" FontWeight="SemiBold" />
+          <TextBlock Text="{Binding Scope}" IsVisible="{Binding HasScope}" Opacity=".85" />
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </Window.Resources>
   <Grid RowDefinitions="Auto,Auto,*,26">
-    <Grid x:Name="RepositoryTabBar" ColumnDefinitions="190,*,Auto,Auto,Auto" Background="{DynamicResource Surface.Sidebar}" Height="36">
-      <Button x:Name="WorkspacePickerButton" AutomationProperties.AutomationId="WorkspacePickerButton" Classes="quiet workspace-picker" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" ToolTip.Tip="Choose a local workspace; groups organize shortcuts without opening repositories">
+    <Grid x:Name="RepositoryTabBar" ColumnDefinitions="190,*,Auto" Background="{DynamicResource Surface.Chrome}" Height="36">
+      <Button x:Name="WorkspacePickerButton" AutomationProperties.AutomationId="WorkspacePickerButton" Classes="quiet workspace-picker" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" ToolTip.Tip="Choose a workspace. Open selected applies your choice.">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-          <Image Source="/Assets/treesi.png" Width="17" Height="20" Stretch="Uniform" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" x:Name="WorkspacePickerCaption" AutomationProperties.AutomationId="WorkspacePickerCaption" Text="Local repositories" MaxWidth="128" TextTrimming="CharacterEllipsis" FontSize="12" VerticalAlignment="Center" />
+          <Image x:Name="WorkspaceBrandImage" Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" x:Name="WorkspacePickerCaption" AutomationProperties.AutomationId="WorkspacePickerCaption" Text="Recent repositories" TextTrimming="CharacterEllipsis" FontSize="12" VerticalAlignment="Center" />
           <Path Grid.Column="2" Data="M1,1 L5,5 L9,1" Width="8" Height="4" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.4" VerticalAlignment="Center" />
         </Grid>
       </Button>
       <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Height="36">
-        <TabStrip x:Name="RepositoryTabs" Classes="repository-tabs" AutomationProperties.AutomationId="RepositoryTabs" AutomationProperties.Name="Open repository tabs" Background="Transparent">
-          <TabStrip.ItemTemplate>
-            <DataTemplate x:DataType="workspaces:RepositoryTab">
-              <StackPanel Orientation="Horizontal" Spacing="8" ToolTip.Tip="{Binding Root}">
-                <TextBlock Text="{Binding Name}" MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+          <TabStrip x:Name="RepositoryTabs" Classes="repository-tabs" AutomationProperties.AutomationId="RepositoryTabs" AutomationProperties.Name="Open repository tabs" Background="Transparent" HorizontalAlignment="Left">
+            <TabStrip.ItemTemplate><DataTemplate x:DataType="workspaces:RepositoryTab">
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" ToolTip.Tip="{Binding TabHint}">
+                <Border Width="20" Height="20" CornerRadius="6" Background="{Binding AvatarBrush}" VerticalAlignment="Center"><TextBlock Text="{Binding Avatar}" Foreground="White" FontWeight="SemiBold" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                <Path IsVisible="{Binding IsTemporary}" Data="{x:Static appearance:ReviewGlyphs.Ghost}" MaxWidth="16" MaxHeight="16" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" ToolTip.Tip="Temporary repository" AutomationProperties.Name="Temporary repository" HorizontalAlignment="Center" />
+                <TextBlock Classes="repository-tab-title" Text="{Binding Name}" MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
                 <Button Content="×" Tag="{Binding}" Click="CloseRepositoryTab" Classes="quiet icon" Width="24" Height="24" MinHeight="24" FontSize="14" AutomationProperties.Name="{Binding CloseLabel}" ToolTip.Tip="Close tab; repository files are not changed" />
               </StackPanel>
-            </DataTemplate>
-          </TabStrip.ItemTemplate>
-        </TabStrip>
+            </DataTemplate></TabStrip.ItemTemplate>
+          </TabStrip>
+          <Border Classes="repository-add" CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource Border.Default}" Margin="4,3" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="NewRepositoryTabButton" AutomationProperties.AutomationId="NewRepositoryTabButton" Classes="quiet icon repository-add-main" AutomationProperties.Name="Open another repository tab" ToolTip.Tip="Open a repository (Ctrl+T)"><Path Data="M8,2 L8,14 M2,8 L14,8" MaxWidth="13" MaxHeight="13" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.6" StrokeLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" /></Button>
+              <Border Width="1" Margin="0,6" Background="{DynamicResource Border.Default}" />
+              <Button x:Name="RepositoryAddMenuButton" AutomationProperties.AutomationId="RepositoryAddMenuButton" Classes="quiet repository-add-menu" Width="24" Height="28" MinHeight="28" Padding="0" AutomationProperties.Name="More repository options" ToolTip.Tip="More repository options">
+                <Path Data="M3,5 L8,10 L13,5" MaxWidth="10" MaxHeight="6" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.6" StrokeLineCap="Round" StrokeJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Button.Flyout><MenuFlyout Opened="RevealActionMenu" Placement="BottomEdgeAlignedLeft"><MenuItem x:Name="OpenTemporaryRepositoryMenuItem" Header="Open temporary repository…" AutomationProperties.AutomationId="OpenTemporaryRepositoryMenuItem" ToolTip.Tip="Choose a local repository folder. Its tab will stay outside workspace membership."><MenuItem.Icon><Path Data="{x:Static appearance:ReviewGlyphs.Ghost}" MaxWidth="15" MaxHeight="15" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.4" StrokeLineCap="Round" StrokeJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" /></MenuItem.Icon></MenuItem></MenuFlyout></Button.Flyout>
+              </Button>
+            </StackPanel>
+          </Border>
+        </StackPanel>
       </ScrollViewer>
-      <Button Grid.Column="2" x:Name="NewRepositoryTabButton" AutomationProperties.AutomationId="NewRepositoryTabButton" Content="+" Classes="quiet icon" MinHeight="30" FontSize="18" AutomationProperties.Name="Open another repository tab" ToolTip.Tip="Choose a local repository (Ctrl+T)" />
-      <ComboBox Grid.Column="3" x:Name="ThemeSelector" AutomationProperties.AutomationId="ThemeSelector" Width="86" Margin="4,3,10,3" AutomationProperties.Name="Appearance theme" ToolTip.Tip="Appearance theme" />
-      <Button Grid.Column="4" x:Name="SettingsButton" AutomationProperties.AutomationId="SettingsButton" Content="Settings" Classes="quiet" Margin="0,3,8,3" AutomationProperties.Name="Graphics settings" IsVisible="False" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="SearchEverywhereButton" AutomationProperties.AutomationId="SearchEverywhereButton" Classes="quiet icon" Width="28" Height="28" MinHeight="28" Padding="0" Margin="4,3,0,3"
+                AutomationProperties.Name="Search everywhere" ToolTip.Tip="Search everywhere (press Shift twice)">
+          <Path Data="{x:Static appearance:ReviewGlyphs.Search}" MaxWidth="14" MaxHeight="14" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.6" StrokeLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Button>
+        <Button x:Name="SettingsButton" AutomationProperties.AutomationId="SettingsButton" Content="Settings" Classes="quiet" Margin="4,3,8,3" AutomationProperties.Name="Application settings" />
+      </StackPanel>
     </Grid>
-    <Grid x:Name="WorkspaceHeader" Grid.Row="1" ColumnDefinitions="190,*,Auto" Height="40" Background="{DynamicResource Surface.Window}">
-      <StackPanel Spacing="1" Margin="14,0,10,0" VerticalAlignment="Center" ToolTip.Tip="Inspect the active local repository">
-        <TextBlock x:Name="RepositoryName" AutomationProperties.AutomationId="RepositoryName" Text="No repository open" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
-        <TextBlock x:Name="RepositoryLocation" Text="Choose a local Git working tree" Classes="secondary" FontSize="9" TextTrimming="CharacterEllipsis" />
+    <Grid x:Name="WorkspaceHeader" Grid.Row="1" ColumnDefinitions="190,*,Auto" Height="46" Background="{DynamicResource Surface.Window}">
+      <StackPanel Spacing="2" Margin="14,0,10,0" VerticalAlignment="Center">
+        <TextBlock x:Name="RepositoryName" AutomationProperties.AutomationId="RepositoryName" Text="No repository open" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="RepositoryLocation" Text="Choose a local Git working tree" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" />
       </StackPanel>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" Margin="10,0" VerticalAlignment="Center">
-        <Button x:Name="GraphViewButton" AutomationProperties.AutomationId="GraphViewButton" Content="Graph" Classes="quiet" IsEnabled="False" />
-        <Button x:Name="ChangesViewButton" AutomationProperties.AutomationId="ChangesViewButton" Classes="quiet active-mode"><TextBlock x:Name="WorkspaceContext" Text="Changes" FontSize="12" /></Button>
-        <Button x:Name="HistoryButton" AutomationProperties.AutomationId="HistoryButton" Content="History" Classes="quiet" Padding="9,4" IsEnabled="False" ToolTip.Tip="Browse local repository or file history" />
-        <Button x:Name="CompareRevisionsButton" AutomationProperties.AutomationId="CompareRevisionsButton" Content="Compare" Classes="quiet" IsEnabled="False" ToolTip.Tip="Compare existing local commits, branches or tags" />
+      <StackPanel Grid.Column="1" x:Name="SelectedBranchHeader" Spacing="1" VerticalAlignment="Center" Margin="14,0">
+        <TextBlock x:Name="SelectedReferenceKind" Text="Branch" Classes="secondary" FontSize="10" />
+        <TextBlock x:Name="SelectedBranchName" Text="HEAD" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
       </StackPanel>
-      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Margin="0,0,12,0" VerticalAlignment="Center">
-        <Button x:Name="RecentWorkspacesButton" AutomationProperties.AutomationId="RecentWorkspacesButton" Content="Recents" Classes="quiet" ToolTip.Tip="Open the recent repository chooser" />
-        <Button x:Name="OpenFileButton" AutomationProperties.AutomationId="OpenFileButton" Content="Open file" Classes="quiet" ToolTip.Tip="Open a file inside a repository" />
-        <Button x:Name="OpenFolderButton" AutomationProperties.AutomationId="OpenFolderButton" Content="Open repository" Classes="quiet" ToolTip.Tip="Open a local repository (Ctrl+O)" />
+      <StackPanel Grid.Column="1" x:Name="FileHistoryHeader" IsVisible="False" Spacing="1" Margin="14,0,8,0"
+                  VerticalAlignment="Center" HorizontalAlignment="Left" MaxWidth="330">
+        <TextBlock Text="Commit" Classes="secondary" FontSize="10" />
+        <local:SearchablePicker x:Name="FileHistoryCommitPicker" Height="26" MinHeight="26" FontSize="12"
+                                AutomationProperties.Name="File history commit" />
+      </StackPanel>
+      <Grid Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0">
+        <Button x:Name="RecentLocationButton" Classes="quiet review-location-trigger" IsVisible="False" Padding="6,1" AutomationProperties.Name="Choose branch or worktree">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+            <Border Classes="review-icon-tile">
+              <Path x:Name="RecentLocationIcon" Classes="review-glyph" Data="{x:Static appearance:ReviewGlyphs.Branch}" />
+            </Border>
+            <StackPanel Grid.Column="1" Spacing="1" MaxWidth="310">
+              <TextBlock x:Name="RecentLocationActivity" FontSize="10" Classes="secondary" TextTrimming="CharacterEllipsis" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
+                <TextBlock x:Name="RecentLocationName" Text="Current worktree" FontSize="15" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <Path Grid.Column="1" Classes="review-glyph" Width="9" Height="6" VerticalAlignment="Center" Data="{x:Static appearance:ReviewGlyphs.Chevron}" />
+              </Grid>
+            </StackPanel>
+          </Grid>
+        </Button>
+        <Popup x:Name="RecentLocationPopup" IsLightDismissEnabled="True" Placement="BottomEdgeAlignedLeft" PlacementTarget="{Binding #RecentLocationButton}" VerticalOffset="5">
+          <Border x:Name="RecentLocationSurface" Classes="transient-surface picker-surface" Width="390" Background="{DynamicResource Surface.Overlay}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="{DynamicResource Shadow.Overlay}">
+            <Grid RowDefinitions="Auto,*,Auto" MaxHeight="320">
+            <appearance:SearchField x:Name="RecentLocationFilter" PlaceholderText="Find a branch or worktree…" Margin="4,4,4,5" AutomationProperties.Name="Find a branch or worktree" />
+            <ListBox Grid.Row="1" x:Name="RecentBranches" Focusable="True" Classes="recent-locations" AutomationProperties.AutomationId="RecentBranches" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Local branches and worktrees" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+              <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="local:RecentChangeItem">
+                  <Grid ToolTip.Tip="{Binding Details}">
+                    <Border Classes="recent-pulse" Background="{DynamicResource Accent.Soft}" CornerRadius="7" Opacity="{Binding PulseOpacity}" IsHitTestVisible="False" />
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="9" Margin="8,4">
+                      <Border Classes="review-icon-tile">
+                        <Path Classes="review-glyph" Data="{Binding Icon}" />
+                      </Border>
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                        <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Activity}" FontSize="10" Classes="secondary" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Ellipse Width="5" Height="5" IsVisible="{Binding Unseen}" Fill="{DynamicResource Accent.Primary}" />
+                        <Border Classes="review-count" IsVisible="{Binding HasCount}"><TextBlock Text="{Binding Count}" /></Border>
+                      </StackPanel>
+                      <Path Grid.Column="3" Classes="review-glyph location-check" Data="{x:Static appearance:ReviewGlyphs.Check}" />
+                    </Grid>
+                    <Border Height="1" Margin="40,0,6,0" VerticalAlignment="Bottom" Background="{DynamicResource Border.Default}" IsHitTestVisible="False" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Grid.Row="2" x:Name="RecentNotice" Margin="8,3" FontSize="10" Classes="secondary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          </Grid>
+          </Border>
+        </Popup>
+      </Grid>
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="4,0,12,0" VerticalAlignment="Center">
+        <Button x:Name="RecentChangesButton" AutomationProperties.AutomationId="RecentChangesButton" Content="Recent changes" Classes="icon view-mode" IsEnabled="False" ToolTip.Tip="Recent changes · follow saved changes in local worktrees" AutomationProperties.Name="Recent changes" />
+        <Button x:Name="GraphViewButton" AutomationProperties.AutomationId="GraphViewButton" Content="Graph" Classes="icon view-mode" IsEnabled="False" ToolTip.Tip="Graph" AutomationProperties.Name="Graph" />
+        <Button x:Name="CompareRevisionsButton" AutomationProperties.AutomationId="CompareRevisionsButton" Content="Compare" Classes="icon view-mode" IsEnabled="False" ToolTip.Tip="Compare" AutomationProperties.Name="Compare" />
+        <Button x:Name="BrowseFilesViewButton" Content="Files" Classes="icon view-mode" IsEnabled="False" ToolTip.Tip="Files" AutomationProperties.Name="Files" />
       </StackPanel>
     </Grid>
     <ProgressBar x:Name="BusyIndicator" Grid.Row="1" IsVisible="False" IsIndeterminate="False" Value="100" Height="2" VerticalAlignment="Bottom" Margin="12,0" Foreground="{DynamicResource Accent.Primary}" Background="Transparent" AutomationProperties.Name="Inspection in progress" />
     <Border x:Name="WorkspaceFrame" Grid.Row="2" Margin="0" CornerRadius="0" ClipToBounds="True" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}">
       <Grid x:Name="WorkspaceColumns" ColumnDefinitions="190,1,*">
-        <Grid x:Name="FilesPanel" Grid.Column="0" RowDefinitions="Auto,Auto,*,Auto" Background="{DynamicResource Surface.Sidebar}">
-          <Grid x:Name="ChangesNavigationHeader" Grid.Row="0" ColumnDefinitions="*,Auto" Margin="14,10,8,7">
+        <Grid x:Name="FilesPanel" Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Background="{DynamicResource Surface.Sidebar}">
+          <Grid x:Name="RecentHeader" Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="14,10,8,6" IsVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+              <TextBlock Text="Files" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Border Classes="review-count"><TextBlock Text="{Binding #FileCount.Text}" /></Border>
+            </StackPanel>
+            <Button Grid.Column="1" x:Name="RecentRefreshButton" Classes="quiet icon" Content="↻" Width="28" AutomationProperties.Name="Refresh recent changes" ToolTip.Tip="Refresh branches, worktrees and live monitoring" />
+            <Button Grid.Column="2" x:Name="OpenStashButton" Classes="quiet icon" Width="28" IsVisible="False" AutomationProperties.Name="Stash" ToolTip.Tip="Save or restore tracked changes">
+              <Path Data="M2,2 H14 V5 H2 Z M3,5 V14 H13 V5 M6,8 H10" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.4" MaxWidth="14" MaxHeight="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+          </Grid>
+          <TabStrip Grid.Row="1" x:Name="RecentNavigationTabs" Classes="diff-modes review-file-order" SelectedIndex="0" Margin="10,0,10,7" IsVisible="False" AutomationProperties.Name="File order">
+            <TabStrip.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></TabStrip.ItemsPanel>
+            <TabStripItem AutomationProperties.Name="Alphabetical">
+              <Grid ColumnDefinitions="14,Auto" ColumnSpacing="5" VerticalAlignment="Center"><Image x:Name="AlphabeticalOrderGlyph" Width="14" Height="14" VerticalAlignment="Center" /><TextBlock Grid.Column="1" Text="A–Z" VerticalAlignment="Center" /></Grid>
+            </TabStripItem>
+            <TabStripItem AutomationProperties.Name="Tree">
+              <Grid ColumnDefinitions="14,Auto" ColumnSpacing="5" VerticalAlignment="Center"><Image x:Name="TreeOrderGlyph" Width="14" Height="14" VerticalAlignment="Center" /><TextBlock Grid.Column="1" Text="Tree" VerticalAlignment="Center" /></Grid>
+            </TabStripItem>
+          </TabStrip>
+
+          <StackPanel x:Name="ComparisonEndpoints" Grid.Row="0" Spacing="3" Margin="14,10,12,6">
+            <TextBlock Text="BASE" Classes="secondary" FontSize="10" />
+            <Button x:Name="ComparisonBaseButton" AutomationProperties.AutomationId="ComparisonBaseButton" Classes="quiet" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="0,4" ToolTip.Tip="Edit comparison">
+              <StackPanel><TextBlock x:Name="ComparisonBaseName" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /><TextBlock x:Name="ComparisonBaseId" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" /></StackPanel>
+            </Button>
+            <Button x:Name="SwapComparisonButton" AutomationProperties.AutomationId="SwapComparisonButton" Classes="quiet icon" Width="26" Height="26" MinHeight="26" HorizontalAlignment="Center" ToolTip.Tip="Swap base and target" AutomationProperties.Name="Swap base and target"><Path Data="M4,2 L4,14 M1,5 L4,2 L7,5 M12,2 L12,14 M9,11 L12,14 L15,11" MaxWidth="14" MaxHeight="14" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" /></Button>
+            <TextBlock Text="TARGET" Classes="secondary" FontSize="10" />
+            <Button x:Name="ComparisonTargetButton" AutomationProperties.AutomationId="ComparisonTargetButton" Classes="quiet" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="0,4" ToolTip.Tip="Edit comparison">
+              <StackPanel><TextBlock x:Name="ComparisonTargetName" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" /><TextBlock x:Name="ComparisonTargetId" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" /></StackPanel>
+            </Button>
+            <Border Height="1" Background="{DynamicResource Border.Default}" Margin="0,6,0,2" />
+          </StackPanel>
+          <TabStrip Grid.Row="1" x:Name="ComparisonNavigationTabs" AutomationProperties.AutomationId="ComparisonNavigationTabs" Classes="diff-modes" SelectedIndex="1" Margin="10,0,8,6" AutomationProperties.Name="Comparison navigation"><TabStripItem Content="Commits" /><TabStripItem Content="Files" /></TabStrip>
+          <Grid x:Name="ComparisonCommitPanel" Grid.Row="2" Grid.RowSpan="3" RowDefinitions="Auto,*,Auto" IsVisible="False" Margin="8,0">
+            <TextBlock x:Name="ComparisonCommitNotice" Classes="secondary" FontSize="10" TextWrapping="Wrap" Margin="6,4" AutomationProperties.LiveSetting="Polite" />
+            <ListBox Grid.Row="1" x:Name="ComparisonCommits" AutomationProperties.AutomationId="ComparisonCommits" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Commits in comparison"><ListBox.ItemTemplate><DataTemplate x:DataType="local:HistoryCommitItem"><StackPanel Spacing="3" ToolTip.Tip="{Binding Subject}"><TextBlock Text="{Binding Subject}" FontSize="12" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Caption}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" /></StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
+            <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="4" Margin="0,6"><Button x:Name="InspectComparisonCommitButton" Content="Inspect" Classes="quiet" IsEnabled="False" /><Button Grid.Column="1" x:Name="MoreComparisonCommitsButton" Content="Load more" Classes="quiet" IsEnabled="False" /></Grid>
+          </Grid>
+          <Grid x:Name="ChangesNavigationHeader" Grid.Row="2" ColumnDefinitions="*,Auto" Margin="14,10,8,7">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
               <TextBlock x:Name="ChangesHeading" Text="Changed files" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" />
-              <Border Background="{DynamicResource Surface.Hover}" CornerRadius="4" Padding="6,2">
+              <Border Background="{DynamicResource Surface.Hover}" CornerRadius="{DynamicResource Radius.Badge}" Padding="6,2">
                 <TextBlock x:Name="FileCount" Text="0" FontSize="11" Classes="secondary" />
               </Border>
             </StackPanel>
             <Button Grid.Column="1" x:Name="RefreshButton" Content="↻" Classes="quiet icon" MinHeight="28" FontSize="18" IsEnabled="False" ToolTip.Tip="Refresh changes (Ctrl+R)" AutomationProperties.Name="Refresh changes" />
           </Grid>
-          <TextBox Grid.Row="1" x:Name="FileFilter" AutomationProperties.AutomationId="FileFilter" PlaceholderText="Filter files…" Margin="12,0,12,12" AutomationProperties.Name="Filter changed files by path" />
-          <ListBox Grid.Row="2" x:Name="ChangedFiles" Classes="changed-files" AutomationProperties.AutomationId="ChangedFiles" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Changed files">
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="local:ChangedFileItem">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding State}">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Text.Primary}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}" />
-                    <TextBlock Text="{Binding Directory}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
-                  <TextBlock Grid.Column="1" Text="{Binding Status}" Classes="file-status" Classes.added="{Binding IsAdded}" Classes.removed="{Binding IsRemoved}" FontFamily="monospace" FontSize="10" VerticalAlignment="Center" />
+          <Grid Grid.Row="2" x:Name="RecentWriteActions" ColumnDefinitions="*,*,*,28" Margin="8,0,8,6" IsVisible="False">
+            <Button x:Name="StageFileButton" Content="Stage" Classes="quiet" Padding="2" FontSize="11" HorizontalAlignment="Stretch" ToolTip.Tip="Stage the selected file" />
+            <Button Grid.Column="1" x:Name="UnstageFileButton" Content="Unstage" Classes="quiet" Padding="2" FontSize="11" HorizontalAlignment="Stretch" ToolTip.Tip="Unstage the selected file and keep its contents" />
+            <Button Grid.Column="2" x:Name="OpenCommitButton" Content="Commit" Classes="quiet" Padding="2" FontSize="11" HorizontalAlignment="Stretch" ToolTip.Tip="Review and commit the staged changes" />
+            <Button Grid.Column="3" x:Name="OpenBranchActionsButton" Classes="quiet icon" Width="28" AutomationProperties.Name="Local branch actions" ToolTip.Tip="Create or switch a local branch">
+              <Path Classes="review-glyph" Width="14" Height="14" Data="{x:Static appearance:ReviewGlyphs.Branch}" />
+            </Button>
+          </Grid>
+          <appearance:SearchField Grid.Row="3" x:Name="FileFilter" AutomationProperties.AutomationId="FileFilter" PlaceholderText="Filter files…" Margin="12,0,12,8" AutomationProperties.Name="Filter changed files by path" />
+          <local:FileTreeView Grid.Row="4" x:Name="ChangedFiles" AutomationProperties.AutomationId="ChangedFiles" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Comparison files">
+            <local:FileTreeView.Resources><x:Double x:Key="TreeViewItemIndent">8</x:Double></local:FileTreeView.Resources>
+            <local:FileTreeView.ItemTemplate><TreeDataTemplate x:DataType="local:ChangedFileItem" ItemsSource="{Binding Children}">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" ToolTip.Tip="{Binding Hint}" MinHeight="30">
+                <Grid Width="16" VerticalAlignment="Center">
+                  <Path Classes="review-glyph" IsVisible="{Binding IsDirectory}" Data="{x:Static appearance:ReviewGlyphs.Folder}" />
+                  <TextBlock IsVisible="{Binding !IsDirectory}" Text="{Binding FileIcon}" FontFamily="{Binding FileIconFont}" Classes="file-type-glyph" />
                 </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <Grid x:Name="HistorySidebar" Grid.Row="0" Grid.RowSpan="3" Classes="history-navigation" IsVisible="False" Background="{DynamicResource Surface.Sidebar}" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Margin="6,0,6,6" RowSpacing="6">
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding Directory}" IsVisible="{Binding ShowDirectory}" FontSize="10" Classes="secondary" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Panel Grid.Column="2" VerticalAlignment="Center" IsVisible="{Binding !IsDirectory}">
+                  <TextBlock Text="{Binding Status}" IsVisible="{Binding !IsRecent}" Classes="file-status" FontSize="10" />
+                  <StackPanel IsVisible="{Binding IsRecent}" Orientation="Horizontal" Spacing="3">
+                    <ContentControl Content="{Binding FirstBadge}" ContentTemplate="{StaticResource RecentFileBadgeTemplate}" />
+                    <ContentControl Content="{Binding SecondBadge}" ContentTemplate="{StaticResource RecentFileBadgeTemplate}" />
+                  </StackPanel>
+                </Panel>
+                <Border Grid.ColumnSpan="3" IsVisible="{Binding IsRecent}" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource Border.Default}" Opacity=".72" IsHitTestVisible="False" />
+              </Grid>
+            </TreeDataTemplate></local:FileTreeView.ItemTemplate>
+          </local:FileTreeView>
+          <Grid x:Name="HistorySidebar" Grid.Row="2" Grid.RowSpan="3" Classes="history-navigation" IsVisible="False" Background="{DynamicResource Surface.Sidebar}" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Margin="6,0,6,6" RowSpacing="6">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="History" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0" />
               <Button Grid.Column="1" x:Name="HistoryFilesButton" AutomationProperties.AutomationId="HistoryFilesButton" Content="Files" Classes="quiet" Padding="8,4" ToolTip.Tip="Show files in the current comparison" />
@@ -106,34 +245,46 @@
               <Button Grid.Column="1" x:Name="NextHistoryButton" AutomationProperties.AutomationId="NextHistoryButton" Content="Next" Classes="quiet" Padding="6,4" IsEnabled="False" />
             </Grid>
           </Grid>
-          <Border Grid.Row="3" Padding="14,10" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}">
+          <Border Grid.Row="5" Padding="14,10" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}">
             <TextBlock x:Name="WorkspaceScopeHint" Text="Local changes · read only" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" />
           </Border>
         </Grid>
-        <Border x:Name="FilesSeparator" Grid.Column="1" Background="{DynamicResource Border.Default}" />
-        <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Surface.Panel}">
+        <GridSplitter x:Name="FilesSeparator" Grid.Column="1" Width="9" HorizontalAlignment="Center" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" KeyboardIncrement="8" DragIncrement="1" ShowsPreview="False" Cursor="SizeWestEast" ZIndex="8" AutomationProperties.Name="Resize navigation panel" ToolTip.Tip="Drag to resize; arrow keys adjust; double-click resets" />
+        <Border Grid.Column="2" Classes="content-surface">
+        <Grid RowDefinitions="Auto,Auto,*" Background="{DynamicResource Surface.Panel}">
           <Grid x:Name="FileHeading" Margin="12,0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" Height="34">
-            <StackPanel Spacing="1" VerticalAlignment="Center">
-              <TextBlock x:Name="FileTitle" AutomationProperties.AutomationId="FileTitle" Text="Change inspection" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-              <TextBlock x:Name="ComparisonDescription" AutomationProperties.AutomationId="ComparisonDescription" Text="Select a repository to start reviewing." Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" />
-            </StackPanel>
+            <Grid ColumnDefinitions="Auto,*">
+              <Border x:Name="RecentFileHeadingIcon" Classes="review-icon-tile" IsVisible="False" Margin="0,0,8,0">
+                <TextBlock x:Name="RecentFileHeadingGlyph" Classes="file-type-glyph" />
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                <TextBlock x:Name="FileTitle" AutomationProperties.AutomationId="FileTitle" Text="Change inspection" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="ComparisonDescription" AutomationProperties.AutomationId="ComparisonDescription" Text="Select a repository to start reviewing." Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Grid>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <Border CornerRadius="0" Padding="2,3" Background="Transparent"><TextBlock x:Name="AddedCount" AutomationProperties.AutomationId="AddedCount" Text="+0" Classes="added" FontFamily="monospace" FontSize="11" /></Border>
               <Border CornerRadius="0" Padding="2,3" Background="Transparent"><TextBlock x:Name="RemovedCount" AutomationProperties.AutomationId="RemovedCount" Text="−0" Classes="removed" FontFamily="monospace" FontSize="11" /></Border>
-              <Border x:Name="WhitespaceNotice" IsVisible="False" CornerRadius="5" Padding="6,3" BorderBrush="{DynamicResource Status.Warning}" BorderThickness="1">
+              <Border x:Name="WhitespaceNotice" IsVisible="False" CornerRadius="{DynamicResource Radius.Badge}" Padding="6,3" BorderBrush="{DynamicResource Status.Warning}" BorderThickness="1">
                 <TextBlock x:Name="WhitespaceWarningText" AutomationProperties.AutomationId="WhitespaceWarningText" Text="WS ignored" Foreground="{DynamicResource Status.Warning}" FontSize="10" />
               </Border>
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <TextBox x:Name="DiffSearch" AutomationProperties.AutomationId="DiffSearch" PlaceholderText="Find in diff…" Width="140" AutomationProperties.Name="Find text in diff" AutomationProperties.HelpText="Enter or F3 finds the next match; Shift+Enter or Shift+F3 finds the previous match." />
+              <appearance:SearchField x:Name="DiffSearch" AutomationProperties.AutomationId="DiffSearch" PlaceholderText="Find in diff…" Width="140" AutomationProperties.Name="Find text in diff" AutomationProperties.HelpText="Enter or F3 finds the next match; Shift+Enter or Shift+F3 finds the previous match." />
               <Button x:Name="FindNextButton" AutomationProperties.AutomationId="FindNextButton" Content="Find" Classes="quiet" ToolTip.Tip="Find the next occurrence" />
               <Button x:Name="DiffOptionsButton" AutomationProperties.AutomationId="DiffOptionsButton" Content="Options" Classes="quiet" IsEnabled="False" AutomationProperties.Name="Comparison options" />
             </StackPanel>
           </Grid>
           <Border x:Name="ComparisonToolbar" Grid.Row="1" Background="{DynamicResource Surface.Window}" BorderThickness="0,1,0,1" BorderBrush="{DynamicResource Border.Default}" Padding="6,3">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="5">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="5">
               <Button x:Name="ToggleFilesButton" AutomationProperties.AutomationId="ToggleFilesButton" Content="☰" Classes="quiet icon" Width="30" AutomationProperties.Name="Hide file panel" ToolTip.Tip="Show or hide files (Ctrl+B)" />
-              <Grid Grid.Column="1" Width="192">
+              <Grid Grid.Column="1" MinWidth="192">
+              <TabStrip x:Name="RecentDiffModes" MinWidth="210" VerticalAlignment="Center" Classes="diff-modes recent-diff-modes" SelectedIndex="0" IsVisible="False" AutomationProperties.Name="Live comparison">
+                <TabStrip.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></TabStrip.ItemsPanel>
+                <TabStripItem Content="Unstaged" ToolTip.Tip="Compare the working files with the staging area" />
+                <TabStripItem Content="Staged" ToolTip.Tip="Compare the staging area with the last commit" />
+                <TabStripItem Content="Combined" ToolTip.Tip="Compare the working files with the last commit" />
+              </TabStrip>
               <ComboBox x:Name="ComparisonSelector" AutomationProperties.AutomationId="ComparisonSelector" Width="192" SelectedIndex="0" AutomationProperties.Name="Comparison endpoints">
                 <ComboBoxItem Content="Working tree vs Index" />
                 <ComboBoxItem Content="Index vs HEAD" />
@@ -141,18 +292,19 @@
               </ComboBox>
               <Button x:Name="RevisionEndpointsButton" AutomationProperties.AutomationId="RevisionEndpointsButton" IsVisible="False" Content="Compared commits" FontFamily="monospace" FontSize="10" HorizontalAlignment="Stretch" />
               </Grid>
-              <Border Grid.Column="2" Background="{DynamicResource Surface.Control}" CornerRadius="7" BorderThickness="1" BorderBrush="{DynamicResource Border.Default}" Padding="2">
-                <TabStrip x:Name="DiffModeSelector" Classes="diff-modes" AutomationProperties.AutomationId="DiffModeSelector" SelectedIndex="0" AutomationProperties.Name="Diff layout">
+                <TabStrip Grid.Column="2" VerticalAlignment="Center" x:Name="DiffModeSelector" Classes="diff-modes" AutomationProperties.AutomationId="DiffModeSelector" SelectedIndex="0" AutomationProperties.Name="Diff layout">
                   <TabStripItem x:Name="UnifiedModeButton" AutomationProperties.AutomationId="UnifiedModeButton" Content="Unified" />
                   <TabStripItem x:Name="SplitModeButton" AutomationProperties.AutomationId="SplitModeButton" Content="Side by side" />
                 </TabStrip>
-              </Border>
+              <Button Grid.Column="3" x:Name="ApplyRecentUpdatesButton" Content="Updates available" Classes="quiet" IsVisible="False" AutomationProperties.Name="Apply pending live updates" ToolTip.Tip="Apply pending updates after finishing your text selection" />
               <Border Grid.Column="3" x:Name="DiffLabel" IsVisible="False" IsHitTestVisible="False">
                 <TextBlock x:Name="DiffLayoutLabel" Text="UNIFIED" IsVisible="False" />
               </Border>
               <TextBlock Grid.Column="4" x:Name="BlockPosition" Text="No change blocks" Classes="secondary" FontSize="10" VerticalAlignment="Center" />
               <Button Grid.Column="5" x:Name="PreviousBlockButton" AutomationProperties.AutomationId="PreviousBlockButton" Content="↑" Classes="quiet icon" Width="28" ToolTip.Tip="Previous change block (Alt+Up)" AutomationProperties.Name="Previous change block" />
               <Button Grid.Column="6" x:Name="NextBlockButton" AutomationProperties.AutomationId="NextBlockButton" Content="↓" Classes="quiet icon" Width="28" ToolTip.Tip="Next change block (Alt+Down)" AutomationProperties.Name="Next change block" />
+              <Button Grid.Column="7" x:Name="ChangeBlockIndexButton" Content="Stage block" Classes="quiet" Padding="6,0" FontSize="11" IsVisible="False" />
+              <Button Grid.Column="7" x:Name="ResolveConflictButton" Content="Resolve…" Classes="quiet" Padding="6,0" FontSize="11" IsVisible="False" ToolTip.Tip="Choose which file version to keep" />
             </Grid>
           </Border>
           <Border x:Name="DiffSurface" Grid.Row="2" Margin="0" Background="{DynamicResource Diff.Canvas}" BorderThickness="1" CornerRadius="0" ClipToBounds="True">
@@ -160,7 +312,7 @@
             <Grid x:Name="EmptyState" Margin="36">
               <StackPanel MaxWidth="380" Spacing="14" VerticalAlignment="Center" HorizontalAlignment="Center">
                 <Border Width="52" Height="52" CornerRadius="14" Background="{DynamicResource Accent.Soft}" HorizontalAlignment="Center" Margin="0,0,0,6">
-                  <Path Data="M4,8 L12,8 M8,4 L8,12 M17,19 L25,19 M14,4 L14,24" Width="28" Height="28" Stretch="Uniform" Stroke="{DynamicResource Accent.Primary}" StrokeThickness="1.6" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                  <Path Data="M4,8 L12,8 M8,4 L8,12 M17,19 L25,19 M14,4 L14,24" MaxWidth="28" MaxHeight="28" Stretch="Uniform" Stroke="{DynamicResource Accent.Primary}" StrokeThickness="1.6" VerticalAlignment="Center" HorizontalAlignment="Center" />
                 </Border>
                 <TextBlock x:Name="EmptyTitle" AutomationProperties.AutomationId="EmptyTitle" Text="See what changed." FontSize="24" FontWeight="SemiBold" TextAlignment="Center" />
                 <TextBlock x:Name="EmptyDescription" Text="Open a repository or a single file. Get a clear view of the changes, right where you need it." Classes="secondary" TextWrapping="Wrap" TextAlignment="Center" LineHeight="22" />
@@ -170,128 +322,250 @@
             <local:ReadOnlyDiffEditor x:Name="DiffEditor" IsVisible="False" IsReadOnly="True" ShowLineNumbers="False"
                                FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13"
                                Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}"
-                               Padding="0,8,0,16" WordWrap="False" AutomationProperties.Name="Read-only unified diff" />
-            <Grid x:Name="SplitView" IsVisible="False" ColumnDefinitions="*,1,*" RowDefinitions="26,*">
+                               Padding="0,8,0,16" WordWrap="False" AutomationProperties.Name="Read-only unified diff" Margin="0,0,12,0" />
+            <local:DiffOverviewRuler x:Name="DiffEditorRuler" Width="12" HorizontalAlignment="Right" Background="{DynamicResource Diff.Canvas}" />
+            <Grid x:Name="SplitView" IsVisible="False" ColumnDefinitions="*,Auto,*" RowDefinitions="26,*">
               <Border Background="{DynamicResource Diff.Gutter}" Padding="12,4" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Border.Default}">
                 <TextBlock x:Name="BeforeLabel" Text="BEFORE" Classes="eyebrow" FontSize="10" />
               </Border>
               <Border Grid.Column="2" Background="{DynamicResource Diff.Gutter}" Padding="12,4" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Border.Default}">
                 <TextBlock x:Name="AfterLabel" Text="AFTER" Classes="eyebrow" FontSize="10" />
               </Border>
-              <Border Grid.Column="1" Grid.RowSpan="2" Background="{DynamicResource Border.Default}" />
-              <local:ReadOnlyDiffEditor x:Name="BeforeEditor" Grid.Row="1" IsReadOnly="True" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" AutomationProperties.Name="Read-only before diff" />
-              <local:ReadOnlyDiffEditor x:Name="AfterEditor" Grid.Row="1" Grid.Column="2" IsReadOnly="True" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" AutomationProperties.Name="Read-only after diff" />
+              <Border Grid.Column="1" Background="{DynamicResource Diff.Gutter}" BorderThickness="1,0,1,1" BorderBrush="{DynamicResource Border.Default}" />
+              <local:DiffConnectorGutter x:Name="SplitGutter" Grid.Row="1" Grid.Column="1" />
+              <local:ReadOnlyDiffEditor x:Name="BeforeEditor" Grid.Row="1" IsReadOnly="True" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" AutomationProperties.Name="Read-only before diff" Margin="0,0,12,0" />
+              <local:DiffOverviewRuler x:Name="BeforeEditorRuler" Grid.Row="1" Width="12" HorizontalAlignment="Right" Background="{DynamicResource Diff.Canvas}" />
+              <local:ReadOnlyDiffEditor x:Name="AfterEditor" Grid.Row="1" Grid.Column="2" IsReadOnly="True" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" AutomationProperties.Name="Read-only after diff" Margin="0,0,12,0" />
+              <local:DiffOverviewRuler x:Name="AfterEditorRuler" Grid.Row="1" Grid.Column="2" Width="12" HorizontalAlignment="Right" Background="{DynamicResource Diff.Canvas}" />
             </Grid>
           </Grid>
           </Border>
         </Grid>
+        </Border>
       </Grid>
     </Border>
+    <ContentControl x:Name="RepositoryFilesHost" Grid.Row="2" IsVisible="False"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
     <Border x:Name="GraphFrame" Grid.Row="2" IsVisible="False" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}" Background="{DynamicResource Surface.Window}">
       <Grid x:Name="GraphColumns" ColumnDefinitions="180,1,*">
         <Grid x:Name="GraphSidebar" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Surface.Sidebar}">
           <TextBlock Text="References" FontSize="11" Classes="secondary" Margin="14,12,10,10" />
-          <TextBox Grid.Row="1" x:Name="GraphReferenceFilter" AutomationProperties.AutomationId="GraphReferenceFilter" PlaceholderText="Filter references…" Margin="12,0,12,10" AutomationProperties.Name="Filter graph references" />
-          <ListBox Grid.Row="2" x:Name="GraphReferences" Classes="changed-files" AutomationProperties.AutomationId="GraphReferences" AutomationProperties.Name="Graph reference scope" Background="Transparent" BorderThickness="0">
-            <ListBox.ItemTemplate><DataTemplate x:DataType="graph:GraphReferenceChoice"><StackPanel Spacing="2"><TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Kind}" Classes="secondary" FontSize="10" /></StackPanel></DataTemplate></ListBox.ItemTemplate>
+          <appearance:SearchField Grid.Row="1" x:Name="GraphReferenceFilter" AutomationProperties.AutomationId="GraphReferenceFilter" PlaceholderText="Filter references…" Margin="12,0,12,8" AutomationProperties.Name="Filter graph references" />
+          <ListBox Grid.Row="2" x:Name="GraphReferences" Classes="graph-references" AutomationProperties.AutomationId="GraphReferences" AutomationProperties.Name="Graph reference scope, grouped by kind" Background="Transparent" BorderThickness="0">
+            <ListBox.DataTemplates>
+              <DataTemplate x:DataType="graph:GraphReferenceGroup">
+                <Button Classes="graph-reference-group" Command="{Binding Toggle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        AutomationProperties.Name="{Binding AccessibleName}" ToolTip.Tip="{Binding Hint}">
+                  <Grid ColumnDefinitions="12,*,Auto" ColumnSpacing="6">
+                    <Path Classes="graph-group-chevron" Classes.collapsed="{Binding Collapsed}" Data="M 2 3.5 L 6 7.5 L 10 3.5" Width="12" Height="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Title}" Classes="eyebrow" FontSize="10" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Border Grid.Column="2" Classes="graph-group-count"><TextBlock Text="{Binding Count}" FontSize="10" /></Border>
+                  </Grid>
+                </Button>
+              </DataTemplate>
+              <DataTemplate x:DataType="graph:GraphReferenceChoice">
+                <Grid ColumnDefinitions="18,*,Auto" ColumnSpacing="7" ToolTip.Tip="{Binding Hint}">
+                  <Path Data="{Binding Icon}" Classes="graph-reference-glyph" Classes.current="{Binding IsCurrent}" />
+                  <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="{Binding Weight}" />
+                  <Border Grid.Column="2" IsVisible="{Binding IsCurrent}" Classes="graph-current-pill"><TextBlock Text="current" FontSize="9" /></Border>
+                </Grid>
+              </DataTemplate>
+            </ListBox.DataTemplates>
           </ListBox>
         </Grid>
-        <Border Grid.Column="1" x:Name="GraphSeparator" Background="{DynamicResource Border.Default}" />
-        <Grid Grid.Column="2" RowDefinitions="32,*,22">
-          <Grid Margin="8,1" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="5">
+        <GridSplitter x:Name="GraphSeparator" Grid.Column="1" Width="9" HorizontalAlignment="Center" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" KeyboardIncrement="8" DragIncrement="1" ShowsPreview="False" Cursor="SizeWestEast" ZIndex="8" AutomationProperties.Name="Resize navigation panel" ToolTip.Tip="Drag to resize; arrow keys adjust; double-click resets" />
+        <Border Grid.Column="2" Classes="content-surface">
+        <Grid x:Name="GraphBody">
+        <Grid RowDefinitions="32,*,22">
+          <Grid Margin="8,1" ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="5">
             <TextBox x:Name="GraphStartInput" AutomationProperties.AutomationId="GraphStartInput" Width="150" PlaceholderText="All local references" MaxLength="512" AutomationProperties.Name="Graph start reference; blank includes local reference tips" />
             <Button Grid.Column="1" x:Name="GraphGoButton" AutomationProperties.AutomationId="GraphGoButton" Content="Go" Classes="quiet" Padding="7,3" />
             <Button Grid.Column="2" x:Name="GraphRefreshButton" AutomationProperties.AutomationId="GraphRefreshButton" Content="Refresh" Classes="quiet" Padding="7,3" ToolTip.Tip="Resolve current graph reference tips again" />
-            <TextBox Grid.Column="4" x:Name="GraphFindInput" AutomationProperties.AutomationId="GraphFindInput" Width="120" PlaceholderText="Find a commit…" AutomationProperties.Name="Find in loaded graph; Enter selects next match" />
-            <Button Grid.Column="5" x:Name="GraphDetailsButton" AutomationProperties.AutomationId="GraphDetailsButton" Content="Details" Classes="quiet" Padding="7,3" />
-            <Button Grid.Column="6" x:Name="GraphReviewButton" AutomationProperties.AutomationId="GraphReviewButton" Content="Review" Classes="quiet" Padding="7,3" IsEnabled="False" />
+            <appearance:SearchField Grid.Column="4" x:Name="GraphFindInput" AutomationProperties.AutomationId="GraphFindInput" Width="120" PlaceholderText="Find a commit…" AutomationProperties.Name="Find in loaded graph; Enter selects next match" />
           </Grid>
-          <Grid Grid.Row="1" x:Name="GraphContent" RowDefinitions="20,*,Auto">
-          <Grid x:Name="GraphColumnHeadings" ColumnDefinitions="116,144,*,96,64" Background="{DynamicResource Surface.Sidebar}">
-            <TextBlock Text="References" Classes="secondary" FontSize="10" Margin="8,3" /><TextBlock Grid.Column="1" Text="Graph" Classes="secondary" FontSize="10" Margin="8,3" /><TextBlock Grid.Column="2" Text="Commit" Classes="secondary" FontSize="10" Margin="8,3" /><TextBlock Grid.Column="3" Text="Author" Classes="secondary" FontSize="10" Margin="4,3" /><TextBlock Grid.Column="4" Text="Date" Classes="secondary" FontSize="10" Margin="4,3" />
+          <Grid Grid.Row="1" x:Name="GraphContent" RowDefinitions="20,*">
+          <Grid x:Name="GraphColumnHeadings" ColumnDefinitions="116,240,*,96,64" Background="{DynamicResource Surface.Sidebar}">
+            <TextBlock Text="References" Classes="secondary" FontSize="10" Margin="8,3" /><TextBlock Grid.Column="1" Text="Graph" Classes="secondary" FontSize="10" Margin="8,3" TextTrimming="CharacterEllipsis" /><TextBlock Grid.Column="2" Text="Commit" Classes="secondary" FontSize="10" Margin="8,3" /><TextBlock Grid.Column="3" Text="Author" Classes="secondary" FontSize="10" Margin="4,3" /><TextBlock Grid.Column="4" Text="Date" Classes="secondary" FontSize="10" Margin="4,3" />
+            <Border Grid.Column="1" x:Name="GraphColumnGrip" Classes="graph-column-grip" Width="9" Margin="0,0,-5,0" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWestEast" Focusable="True" ZIndex="4"
+                    AutomationProperties.Name="Resize graph column" ToolTip.Tip="Drag to resize the graph. Lanes that do not fit stay pinned to the edge. Arrow keys adjust; Home narrows to one node; End or double-click fits every lane.">
+              <Border Width="1" HorizontalAlignment="Center" />
+            </Border>
           </Grid>
           <ListBox Grid.Row="1" x:Name="GraphCommits" Classes="graph-rows" AutomationProperties.AutomationId="GraphCommits" AutomationProperties.Name="Commit graph; child commits precede parents" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="graph:GraphRow">
-                <Grid ColumnDefinitions="114,Auto,*,96,64" Height="36" AutomationProperties.Name="{Binding AccessibleName}">
-                  <TextBlock Text="{Binding ReferenceLabel}" Foreground="{DynamicResource Accent.Primary}" FontSize="10" Margin="6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding References}" />
-                  <graph:GraphLaneCanvas Grid.Column="1" Row="{Binding}" Width="{Binding LaneViewportWidth}" Height="36" ClipToBounds="True" IsHitTestVisible="False" />
-                  <TextBlock Grid.Column="2" Text="{Binding Subject}" FontSize="12" VerticalAlignment="Center" Margin="8,0" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Subject}" />
-                  <TextBlock Grid.Column="3" Text="{Binding Author}" Classes="secondary" FontSize="10" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0" />
-                  <TextBlock Grid.Column="4" Text="{Binding Date}" Classes="secondary" FontSize="9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0" />
+                <Grid ColumnDefinitions="114,Auto,*,96,64" Height="36" AutomationProperties.Name="{Binding AccessibleName}" ToolTip.Tip="{Binding Tooltip}">
+                  <Grid ColumnDefinitions="*,Auto" Margin="5,0" VerticalAlignment="Center" ToolTip.Tip="{Binding References}">
+                    <ItemsControl ItemsSource="{Binding VisibleBadges}">
+                      <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate><DataTemplate x:DataType="graph:GraphBadge">
+                        <Border Classes="graph-reference" Classes.head="{Binding IsHead}" Classes.branch="{Binding IsBranch}" Classes.remote="{Binding IsRemote}" Classes.tag="{Binding IsTag}" Classes.current="{Binding IsCurrent}" AutomationProperties.Name="{Binding Description}">
+                          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="3">
+                            <TextBlock IsVisible="{Binding IsHead}" Text="HEAD" FontSize="8" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Path IsVisible="{Binding !IsHead}" Classes="graph-badge-icon" Data="{Binding Icon}" MaxWidth="10" MaxHeight="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding Caption}" FontSize="9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate></ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Grid.Column="1" IsVisible="{Binding HasMoreBadges}" Text="{Binding MoreBadgesLabel}" Classes="secondary" FontSize="9" Margin="3,0,0,0" VerticalAlignment="Center" />
+                  </Grid>
+                  <graph:GraphLaneCanvas Grid.Column="1" Row="{Binding}" Selected="{Binding $parent[ListBoxItem].IsSelected}" Height="36" ClipToBounds="True" IsHitTestVisible="False" />
+                  <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center" Margin="8,0" ToolTip.Tip="{Binding Tooltip}">
+                    <TextBlock Text="{Binding Subject}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding DetailLine}" Classes="secondary" FontSize="9" FontFamily="monospace" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="3" Text="{Binding Author}" Classes="secondary" FontSize="10" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0" ToolTip.Tip="{Binding Commit.Author}" />
+                  <TextBlock Grid.Column="4" Text="{Binding Date}" Classes="secondary" FontSize="9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0" ToolTip.Tip="{Binding Commit.AuthoredAt}" />
                 </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <ScrollBar Grid.Row="2" x:Name="GraphLaneScroll" Focusable="True" Orientation="Horizontal" HorizontalAlignment="Left" Margin="116,0,0,0" Width="144" Height="14" IsVisible="False" AutomationProperties.Name="Scroll graph lanes; commit information stays visible" />
           </Grid>
           <TextBlock Grid.Row="1" x:Name="EmptyGraph" Text="No graph loaded. Choose Go or Refresh to read local commits." Classes="secondary" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360" Margin="20" />
           <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="10,0">
             <TextBlock x:Name="GraphNotice" AutomationProperties.AutomationId="GraphNotice" AutomationProperties.LiveSetting="Polite" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <Button Grid.Column="1" x:Name="MoreGraphButton" AutomationProperties.AutomationId="MoreGraphButton" Content="Load more" Classes="quiet" MinHeight="22" Padding="7,0" FontSize="11" IsEnabled="False" />
           </Grid>
-          <Border Grid.Row="1" Grid.RowSpan="2" x:Name="GraphInspector" IsVisible="False" ZIndex="5" Width="272" HorizontalAlignment="Right" Padding="16" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1,0,0,0" BoxShadow="-8 0 24 0 #20000000">
-            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
-              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="Selected commit" Classes="secondary" FontSize="11" /><Button Grid.Column="1" x:Name="CloseGraphDetailsButton" Content="×" Classes="quiet icon" MinHeight="24" AutomationProperties.Name="Close graph details" /></Grid>
-              <ScrollViewer Grid.Row="1"><StackPanel Spacing="16"><TextBlock x:Name="GraphCommitTitle" AutomationProperties.AutomationId="GraphCommitTitle" FontSize="17" TextWrapping="Wrap" /><TextBlock x:Name="GraphCommitIdentity" FontFamily="monospace" FontSize="10" TextWrapping="Wrap" /><TextBlock x:Name="GraphCommitAuthor" Classes="secondary" FontSize="12" TextWrapping="Wrap" /><TextBlock x:Name="GraphCommitParents" Classes="secondary" FontSize="10" TextWrapping="Wrap" /><TextBlock Text="Review opens the parent-to-commit comparison in the full code canvas." Classes="secondary" FontSize="11" TextWrapping="Wrap" /></StackPanel></ScrollViewer>
-              <Button Grid.Row="2" x:Name="ReviewGraphCommitButton" AutomationProperties.AutomationId="ReviewGraphCommitButton" Content="Review changes →" Classes="primary" HorizontalAlignment="Stretch" />
+        </Grid>
+        <!-- Floats over the graph's trailing columns so opening it never narrows the graph. -->
+        <Border x:Name="GraphInspector" Classes="graph-commit-panel" IsVisible="False" ZIndex="12" Width="300" HorizontalAlignment="Right" VerticalAlignment="Stretch" Margin="0,38,10,28"
+                CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="{DynamicResource Shadow.Overlay}" ClipToBounds="True"
+                AutomationProperties.Name="Selected commit details">
+          <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+            <Grid ColumnDefinitions="*,Auto" Margin="16,10,8,6">
+              <TextBlock Text="COMMIT" Classes="eyebrow" FontSize="10" VerticalAlignment="Center" />
+              <Button Grid.Column="1" x:Name="CloseGraphInspectorButton" Content="✕" Classes="quiet icon" Width="26" Height="26" FontSize="11" AutomationProperties.Name="Hide commit details" ToolTip.Tip="Hide details (Esc)" />
             </Grid>
-          </Border>
-        </Grid>
-      </Grid>
-    </Border>
-    <Border x:Name="HomeSurface" Grid.Row="2" Margin="6,0,6,2" IsVisible="False" CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource Border.Default}" Background="{DynamicResource Surface.Panel}">
-      <Grid RowDefinitions="Auto,*,Auto" Margin="28,18" MaxWidth="820">
-        <StackPanel Spacing="8" Margin="0,0,0,14">
-          <TextBlock Text="LOCAL WORKSPACES" Classes="eyebrow" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-            <TextBlock Text="Pick up where you left off." FontSize="25" FontWeight="SemiBold" />
-            <Button Grid.Column="1" x:Name="ReturnToWorkspaceButton" AutomationProperties.AutomationId="ReturnToWorkspaceButton" Content="Back to comparison" Classes="quiet" IsVisible="False" />
-          </Grid>
-          <TextBlock Text="Open a repository or a single file, or drop one here. Recent locations are inspected only when you choose one." Classes="secondary" TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,2">
-            <Button x:Name="HomeOpenRepositoryButton" AutomationProperties.AutomationId="HomeOpenRepositoryButton" Content="Open repository" Classes="primary" />
-            <Button x:Name="HomeOpenFileButton" AutomationProperties.AutomationId="HomeOpenFileButton" Content="Open a file" />
-          </StackPanel>
-          <TextBlock x:Name="HomeNotice" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="HomeNotice" IsVisible="False" TextWrapping="Wrap" Foreground="{DynamicResource Status.Warning}" />
-          <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,0">
-            <TextBlock Text="Recent repositories" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Button Grid.Column="1" x:Name="ClearRecentsButton" AutomationProperties.AutomationId="ClearRecentsButton" Content="Clear list" Classes="quiet" />
-          </Grid>
-        </StackPanel>
-        <Grid Grid.Row="1">
-          <ListBox x:Name="RecentRepositories" AutomationProperties.AutomationId="RecentRepositories" AutomationProperties.Name="Recent repositories" Background="Transparent" BorderThickness="0">
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="workspaces:WorkspaceEntry">
-                <Grid ColumnDefinitions="28,*" ColumnSpacing="10">
-                  <TextBlock Text="↗" Foreground="{DynamicResource Accent.Primary}" FontSize="20" VerticalAlignment="Center" />
-                  <StackPanel Grid.Column="1" Spacing="3">
-                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Root}" Classes="secondary" FontSize="11" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Root}" />
-                    <TextBlock Text="{Binding View}" Classes="secondary" FontSize="10" />
-                  </StackPanel>
+            <ScrollViewer Grid.Row="1" MaxHeight="320" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Spacing="12" Margin="16,0,16,4">
+                <!-- The subject alone; the rest of the message unfolds from it. -->
+                <StackPanel Spacing="6">
+                  <Button x:Name="GraphCommitTitleToggle" Classes="graph-commit-title" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          AutomationProperties.AutomationId="GraphCommitTitleToggle">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                      <TextBlock x:Name="GraphCommitTitle" AutomationProperties.AutomationId="GraphCommitTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                      <Path Grid.Column="1" x:Name="GraphCommitTitleChevron" Classes="graph-group-chevron collapsed" Data="M 2 3.5 L 6 7.5 L 10 3.5" Width="12" Height="12" VerticalAlignment="Top" Margin="0,5,0,0" IsVisible="False" />
+                    </Grid>
+                  </Button>
+                  <SelectableTextBlock x:Name="GraphCommitBody" Classes="secondary" FontSize="12" TextWrapping="Wrap" IsVisible="False" />
+                </StackPanel>
+                <Border Classes="graph-commit-card">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                    <Border x:Name="GraphCommitAvatarTile" Classes="graph-commit-avatar"><TextBlock x:Name="GraphCommitAvatar" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                      <TextBlock x:Name="GraphCommitAuthor" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock x:Name="GraphCommitDate" Classes="secondary" FontSize="11" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </Grid>
+                </Border>
+                <Grid ColumnDefinitions="64,*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8" ColumnSpacing="6">
+                  <TextBlock Text="Commit" Classes="secondary" FontSize="11" VerticalAlignment="Center" />
+                  <SelectableTextBlock Grid.Column="1" x:Name="GraphCommitIdentity" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  <Button Grid.Column="2" x:Name="CopyGraphCommitButton" Content="Copy" Classes="quiet" Padding="7,2" FontSize="11" AutomationProperties.Name="Copy the full commit ID" ToolTip.Tip="Copy the full commit ID" />
+                  <TextBlock Grid.Row="1" Text="Parents" Classes="secondary" FontSize="11" VerticalAlignment="Center" />
+                  <ItemsControl Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="GraphCommitParents" AutomationProperties.Name="Parent commits">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate><DataTemplate x:DataType="graph:GraphParentLink">
+                      <Button Classes="quiet graph-parent" Content="{Binding Label}" Command="{Binding Select}" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" Padding="6,2" Margin="0,0,4,0"
+                              AutomationProperties.Name="{Binding AccessibleName}" ToolTip.Tip="{Binding Hint}" />
+                    </DataTemplate></ItemsControl.ItemTemplate>
+                  </ItemsControl>
                 </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <StackPanel x:Name="NoRecentWorkspaces" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Center">
-            <TextBlock Text="Your next review starts here." FontSize="19" FontWeight="SemiBold" TextAlignment="Center" />
-            <TextBlock Text="Open a local repository to add a shortcut." Classes="secondary" TextAlignment="Center" />
-          </StackPanel>
+                <ItemsControl x:Name="GraphCommitReferences" AutomationProperties.Name="References at the selected commit">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate><DataTemplate x:DataType="graph:GraphBadge">
+                    <Border Classes="graph-reference" Classes.head="{Binding IsHead}" Classes.branch="{Binding IsBranch}" Classes.remote="{Binding IsRemote}" Classes.tag="{Binding IsTag}" Classes.current="{Binding IsCurrent}" Margin="0,0,4,4" Padding="6,2" AutomationProperties.Name="{Binding Description}" ToolTip.Tip="{Binding Description}">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                        <Path Classes="graph-badge-icon" Data="{Binding Icon}" MaxWidth="12" MaxHeight="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate></ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+            <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="16,12,16,6">
+              <TextBlock Text="CHANGES" Classes="eyebrow" FontSize="10" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" x:Name="GraphCommitChangeCount" Classes="secondary" FontSize="11" VerticalAlignment="Center" />
+            </Grid>
+            <Border Grid.Row="3" Classes="graph-commit-changes" Margin="8,0,8,0">
+              <Grid>
+                <ListBox x:Name="GraphCommitFiles" Classes="graph-commit-files" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.Name="Files changed in the selected commit; choose one to open its history in Files">
+                  <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                  <ListBox.ItemTemplate><DataTemplate x:DataType="local:ChangedFileItem">
+                    <Grid ColumnDefinitions="18,*,Auto,Auto" ColumnSpacing="7" ToolTip.Tip="{Binding Hint}" AutomationProperties.Name="{Binding AccessibleName}">
+                      <TextBlock Text="{Binding FileIcon}" FontFamily="{Binding FileIconFont}" Classes="file-type-glyph" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Directory}" FontSize="10" Classes="secondary" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <TextBlock Classes="line-count added" Text="{Binding AdditionsText}" IsVisible="{Binding ShowAdditions}" />
+                        <TextBlock Classes="line-count removed" Text="{Binding DeletionsText}" IsVisible="{Binding ShowDeletions}" />
+                        <TextBlock Classes="line-count binary" Text="Binary" IsVisible="{Binding IsBinary}" />
+                      </StackPanel>
+                      <ContentControl Grid.Column="3" VerticalAlignment="Center" Content="{Binding FirstBadge}" ContentTemplate="{StaticResource RecentFileBadgeTemplate}" />
+                    </Grid>
+                  </DataTemplate></ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock x:Name="GraphCommitFilesNotice" Classes="secondary" FontSize="11" TextWrapping="Wrap" Margin="8,6" AutomationProperties.LiveSetting="Polite" />
+              </Grid>
+            </Border>
+            <Button Grid.Row="4" x:Name="ReviewGraphCommitButton" AutomationProperties.AutomationId="ReviewGraphCommitButton" Content="Review all changes →" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="16,10,16,14" />
+          </Grid>
+        </Border>
         </Grid>
-        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,14,0,0">
-          <TextBlock Text="Shortcuts only. Removing an entry never deletes a repository." Classes="secondary" FontSize="10" TextWrapping="Wrap" VerticalAlignment="Center" />
-          <Button Grid.Column="1" x:Name="RetryOpenButton" AutomationProperties.AutomationId="RetryOpenButton" Content="Retry location" IsVisible="False" />
-          <Button Grid.Column="2" x:Name="RemoveRecentButton" AutomationProperties.AutomationId="RemoveRecentButton" Content="Remove shortcut" Classes="quiet" />
-          <Button Grid.Column="3" x:Name="ResumeWorkspaceButton" AutomationProperties.AutomationId="ResumeWorkspaceButton" Content="Resume selected" Classes="primary" />
+        </Border>
+      </Grid>
+    </Border>
+    <Border x:Name="RepositoryEmptyState" Grid.Row="2" ZIndex="40" Background="{DynamicResource Surface.Window}">
+      <StackPanel MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" Margin="32">
+        <Path Data="M4,2 L10,2 L12,5 L20,5 L20,18 L4,18 Z M8,10 L16,10 M12,7 L12,14" MaxWidth="40" MaxHeight="40" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.3" HorizontalAlignment="Left" VerticalAlignment="Center" />
+        <TextBlock Text="Your next change starts here." FontSize="25" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <TextBlock Text="Use the + next to your repository tabs to open a local repository. Workspaces are optional; temporary tabs work on their own." Classes="secondary" FontSize="13" TextWrapping="Wrap" />
+        <Border x:Name="WorkspaceInvitation" BorderThickness="1" BorderBrush="{DynamicResource Border.Default}" CornerRadius="{DynamicResource Radius.Card}" Padding="16" Margin="0,8,0,0">
+          <StackPanel Spacing="10"><TextBlock Text="Give your projects a home" FontWeight="SemiBold" FontSize="15" /><TextBlock Text="Create a workspace to group related repositories. You can also skip this and create one later from the workspace menu." Classes="secondary" FontSize="12" TextWrapping="Wrap" /><StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="CreateFirstWorkspaceButton" Content="Create workspace" Classes="primary" /><Button x:Name="SkipWorkspaceInvitationButton" Content="Not now" Classes="quiet" /></StackPanel></StackPanel>
+        </Border>
+      </StackPanel>
+    </Border>
+    <Border x:Name="HomeSurface" IsVisible="False" Width="620" Height="440" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1">
+      <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8"><TextBlock Text="Open repository" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="OpenFolderButton" Content="Choose folder…" Classes="primary" /><Button Grid.Column="2" x:Name="OpenFileButton" Content="Choose file…" Classes="quiet" /></Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto"><StackPanel Spacing="4"><TextBlock x:Name="RepositoryDestinationHint" TextWrapping="Wrap" Classes="secondary" FontSize="11" MaxWidth="440" HorizontalAlignment="Left" /><TextBlock Text="Recent repositories" FontWeight="SemiBold" Margin="0,4,0,0" /></StackPanel><Button Grid.Column="1" x:Name="ClearRecentsButton" Content="Clear recents" Classes="quiet" VerticalAlignment="Bottom" Margin="0,0,0,-5" /></Grid>
+        <Grid Grid.Row="2">
+          <ListBox x:Name="RecentRepositories" Classes="repository-choices" AutomationProperties.AutomationId="RecentRepositories" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Recent repositories"><ListBox.ItemTemplate><DataTemplate x:DataType="workspaces:WorkspaceRepositoryChoice">
+  <Grid ColumnDefinitions="48,*" ColumnSpacing="10" ToolTip.Tip="{Binding Root}">
+    <Border Width="48" Height="48" CornerRadius="12" Background="{Binding AvatarBrush}" VerticalAlignment="Center"><TextBlock Text="{Binding Avatar}" Foreground="White" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+      <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+      <TextBlock Text="{Binding Root}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" />
+      <ItemsControl ItemsSource="{Binding Technologies}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="5" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate><DataTemplate x:DataType="workspaces:TechnologyChip">
+          <Border Background="{DynamicResource Surface.Hover}" CornerRadius="{DynamicResource Radius.Badge}" Padding="3,1">
+            <StackPanel Orientation="Horizontal" Spacing="4"><Border Background="{Binding Color}" CornerRadius="2" MinWidth="15" Height="14"><TextBlock Text="{Binding Symbol}" FontSize="8" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="{Binding Name}" FontSize="9" VerticalAlignment="Center" /></StackPanel>
+          </Border>
+        </DataTemplate></ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="Technologies not detected" IsVisible="{Binding NoTechnologies}" Classes="secondary" FontSize="9" />
+    </StackPanel>
+  </Grid>
+</DataTemplate></ListBox.ItemTemplate></ListBox>
+          <TextBlock x:Name="NoRecentWorkspaces" Text="No recent repositories. Choose a folder to begin." Classes="secondary" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
+        <Grid Grid.Row="3" RowDefinitions="Auto,Auto" RowSpacing="8">
+          <TextBlock x:Name="HomeNotice" AutomationProperties.LiveSetting="Polite" IsVisible="False" TextWrapping="Wrap" Foreground="{DynamicResource Status.Warning}" FontSize="11" />
+          <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6"><TextBlock Text="Removing a recent entry keeps the folder and Git history." Classes="secondary" FontSize="10" TextWrapping="Wrap" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="RetryOpenButton" Content="Retry" IsVisible="False" /><Button Grid.Column="2" x:Name="RemoveRecentButton" Content="Remove from recents" Classes="quiet" /><Button Grid.Column="3" x:Name="ResumeWorkspaceButton" Content="Open selected" Classes="primary" /></Grid>
         </Grid>
       </Grid>
     </Border>
-    <Border x:Name="WorktreesPanel" Grid.Row="2" IsVisible="False" ZIndex="35" Width="650" Height="400" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="16" CornerRadius="10" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 12 32 0 #30000000" AutomationProperties.Name="Related local worktrees">
+    <Border x:Name="WorktreesPanel" Grid.Row="2" IsVisible="False" ZIndex="35" Width="650" Height="400" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 12 32 0 #30000000" AutomationProperties.Name="Related local worktrees">
       <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="10">
-        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8"><TextBlock Text="Related worktrees" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="RefreshWorktreesButton" AutomationProperties.AutomationId="RefreshWorktreesButton" Content="Refresh" Classes="quiet" /><Button Grid.Column="2" x:Name="CloseWorktreesButton" AutomationProperties.AutomationId="CloseWorktreesButton" Content="×" Width="30" Classes="quiet icon" AutomationProperties.Name="Close related worktrees" /></Grid>
-        <TextBlock Grid.Row="1" Text="Shared repository, independent working folders. Open a location to review its changes." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8"><TextBlock Text="Related worktrees" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="RefreshWorktreesButton" AutomationProperties.AutomationId="RefreshWorktreesButton" Content="Refresh" Classes="quiet" /></Grid>
+        <TextBlock Grid.Row="1" Text="Other folders of this Git repository, registered with git worktree. Use one to review another branch in parallel without switching this checkout." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
         <ListBox Grid.Row="2" x:Name="RelatedWorktrees" AutomationProperties.AutomationId="RelatedWorktrees" AutomationProperties.Name="Registered worktree locations" Background="Transparent" BorderThickness="0">
           <ListBox.ItemTemplate><DataTemplate x:DataType="workspaces:WorktreeChoice"><Grid ColumnDefinitions="*,180" ColumnSpacing="12"><StackPanel Spacing="2"><TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="12" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Location}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Location}" /><TextBlock Text="{Binding State}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" /></StackPanel><TextBlock Grid.Column="1" Text="{Binding Branch}" Foreground="{DynamicResource Accent.Primary}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" /></Grid></DataTemplate></ListBox.ItemTemplate>
         </ListBox>
@@ -299,77 +573,77 @@
         <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="12"><TextBlock x:Name="WorktreeNotice" AutomationProperties.AutomationId="WorktreeNotice" AutomationProperties.LiveSetting="Polite" Classes="secondary" FontSize="10" TextWrapping="Wrap" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="OpenWorktreeButton" AutomationProperties.AutomationId="OpenWorktreeButton" Content="Open selected" Classes="primary" IsEnabled="False" /></Grid>
       </Grid>
     </Border>
-    <Border x:Name="WorkspacePickerPanel" Grid.Row="2" IsVisible="False" ZIndex="30" Width="650" Height="416" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="16" CornerRadius="10" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 12 32 0 #30000000" AutomationProperties.Name="Local workspace picker">
-      <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
-          <TextBlock Text="Workspaces" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-          <Button Grid.Column="1" x:Name="DiscoverWorktreesButton" AutomationProperties.AutomationId="DiscoverWorktreesButton" Content="Related worktrees" Classes="quiet" ToolTip.Tip="Read registered worktrees of the active repository" IsEnabled="False" />
-          <Button Grid.Column="2" x:Name="NewWorkspaceGroupButton" AutomationProperties.AutomationId="NewWorkspaceGroupButton" Content="+ New workspace" Classes="quiet" />
-          <Button Grid.Column="3" x:Name="CloseWorkspacePickerButton" AutomationProperties.AutomationId="CloseWorkspacePickerButton" Content="×" Classes="quiet" Width="30" AutomationProperties.Name="Close workspace picker" />
-        </Grid>
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
-          <TextBox x:Name="WorkspaceNameInput" AutomationProperties.AutomationId="WorkspaceNameInput" MaxLength="64" PlaceholderText="Workspace name" AutomationProperties.Name="Workspace name" />
-          <Button Grid.Column="1" x:Name="SaveWorkspaceNameButton" AutomationProperties.AutomationId="SaveWorkspaceNameButton" Content="Save name" />
-          <Button Grid.Column="2" x:Name="CancelWorkspaceNameButton" AutomationProperties.AutomationId="CancelWorkspaceNameButton" Content="Cancel" Classes="quiet" IsVisible="False" />
-          <Button Grid.Column="3" x:Name="DeleteWorkspaceGroupButton" AutomationProperties.AutomationId="DeleteWorkspaceGroupButton" Content="Remove group" Classes="quiet" ToolTip.Tip="Remove this group of shortcuts; repository files and tabs are not changed" />
-        </Grid>
-        <Grid Grid.Row="2" ColumnDefinitions="164,1,*" ColumnSpacing="10">
-          <ListBox x:Name="WorkspaceGroupsList" Classes="changed-files" AutomationProperties.AutomationId="WorkspaceGroupsList" AutomationProperties.Name="Local workspaces" Background="Transparent" BorderThickness="0">
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="workspaces:WorkspaceGroupChoice">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5">
-                  <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
-                  <TextBlock Grid.Column="1" Text="{Binding Count}" Classes="secondary" FontSize="10" VerticalAlignment="Center" />
-                </Grid>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
+    <Border x:Name="WorkspacePickerPanel" IsVisible="False" Width="720" Height="456" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" AutomationProperties.Name="Workspace picker">
+      <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6"><TextBlock Text="Workspaces" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="DiscoverWorktreesButton" Content="Related worktrees" Classes="quiet" ToolTip.Tip="Find other working folders created with git worktree for the active repository. Use this to review another branch in its own folder without changing your current checkout." /><Button Grid.Column="2" x:Name="NewWorkspaceGroupButton" Content="+ New workspace" Classes="quiet" /></Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="190,1,*" ColumnSpacing="12">
+          <Grid RowDefinitions="*,Auto">
+            <ListBox x:Name="WorkspaceGroupsList" Classes="workspace-groups" AutomationProperties.AutomationId="WorkspaceGroupsList" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Workspaces">
+              <ListBox.ItemTemplate><DataTemplate x:DataType="workspaces:WorkspaceGroupChoice"><Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Name}" IsVisible="{Binding IsDisplay}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" DoubleTapped="EditWorkspaceName" ToolTip.Tip="{Binding RenameHint}" />
+                <TextBox x:Name="WorkspaceNameEditor" Text="{Binding DraftName, Mode=TwoWay}" IsVisible="{Binding IsEditing}" MaxLength="64" FontSize="12" MinHeight="28" Padding="4,2" KeyDown="WorkspaceNameKeyDown" AutomationProperties.Name="Edit workspace name; Enter saves and Escape cancels" />
+                <Border Grid.Column="1" Width="22" Height="22" CornerRadius="11" Background="{DynamicResource Surface.Hover}" VerticalAlignment="Center"><TextBlock Text="{Binding Count}" Classes="secondary" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Center" /></Border>
+                <Button Grid.Column="2" Classes="quiet item-actions" IsVisible="{Binding CanManage}" Width="24" Height="28" MinHeight="28" Padding="3" AutomationProperties.Name="{Binding ActionsLabel}" Content="⋮" FontSize="18">
+                  <Button.Flyout><MenuFlyout Opened="RevealActionMenu" Placement="BottomEdgeAlignedRight"><MenuItem Header="Delete workspace" ToolTip.Tip="Delete this group and its membership list. Repository folders, history and tabs are kept." Tag="{Binding}" Click="DeleteWorkspaceFromItem"><MenuItem.Icon><Path Data="M2,4 L14,4 M6,4 L6,2 L10,2 L10,4 M4,4 L5,14 L11,14 L12,4 M7,7 L7,11 M9,7 L9,11" MaxWidth="14" MaxHeight="14" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.3" HorizontalAlignment="Center" VerticalAlignment="Center" /></MenuItem.Icon></MenuItem></MenuFlyout></Button.Flyout>
+                </Button>
+              </Grid></DataTemplate></ListBox.ItemTemplate>
+            </ListBox>
+          </Grid>
           <Border Grid.Column="1" Background="{DynamicResource Border.Default}" />
           <Grid Grid.Column="2" RowDefinitions="*,Auto" RowSpacing="6">
-            <ListBox x:Name="WorkspaceRepositoriesList" Classes="changed-files" AutomationProperties.AutomationId="WorkspaceRepositoriesList" AutomationProperties.Name="Workspace repository shortcuts" Background="Transparent" BorderThickness="0">
-              <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="workspaces:WorkspaceRepositoryChoice">
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Root}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Root}" />
-                    <TextBlock Text="{Binding State}" Classes="secondary" FontSize="10" />
-                  </StackPanel>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-            <TextBlock x:Name="EmptyWorkspaceGroup" Text="No repositories here yet. Add the current repository or choose a local folder." Classes="secondary" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="12" />
-            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
-              <Button x:Name="AddCurrentWorkspaceRepositoryButton" AutomationProperties.AutomationId="AddCurrentWorkspaceRepositoryButton" Content="Add current" Classes="quiet" Padding="7,4" ToolTip.Tip="Add the validated active repository without reading Git again" />
-              <Button x:Name="AddWorkspaceRepositoryButton" AutomationProperties.AutomationId="AddWorkspaceRepositoryButton" Content="Add folder…" Classes="quiet" Padding="7,4" />
-              <Button x:Name="ReplaceWorkspaceRepositoryButton" AutomationProperties.AutomationId="ReplaceWorkspaceRepositoryButton" Content="Replace location…" Classes="quiet" Padding="7,4" ToolTip.Tip="Choose and validate a replacement shortcut; no files are moved" />
-            </StackPanel>
+            <ListBox x:Name="WorkspaceRepositoriesList" Classes="repository-choices" AutomationProperties.AutomationId="WorkspaceRepositoriesList" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Workspace repositories"><ListBox.ItemTemplate><DataTemplate x:DataType="workspaces:WorkspaceRepositoryChoice">
+  <Grid ColumnDefinitions="48,*,Auto" ColumnSpacing="10" ToolTip.Tip="{Binding Root}">
+    <Border Width="48" Height="48" CornerRadius="12" Background="{Binding AvatarBrush}" VerticalAlignment="Center"><TextBlock Text="{Binding Avatar}" Foreground="White" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+      <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+      <TextBlock Text="{Binding Root}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" />
+      <ItemsControl ItemsSource="{Binding Technologies}">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="5" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate><DataTemplate x:DataType="workspaces:TechnologyChip">
+          <Border Background="{DynamicResource Surface.Hover}" CornerRadius="{DynamicResource Radius.Badge}" Padding="3,1">
+            <StackPanel Orientation="Horizontal" Spacing="4"><Border Background="{Binding Color}" CornerRadius="2" MinWidth="15" Height="14"><TextBlock Text="{Binding Symbol}" FontSize="8" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border><TextBlock Text="{Binding Name}" FontSize="9" VerticalAlignment="Center" /></StackPanel>
+          </Border>
+        </DataTemplate></ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Text="Technologies not detected" IsVisible="{Binding NoTechnologies}" Classes="secondary" FontSize="9" />
+    </StackPanel>
+    <Button Grid.Column="2" Classes="quiet item-actions" Width="24" Height="28" MinHeight="28" Padding="3" VerticalAlignment="Center" AutomationProperties.Name="{Binding ActionsLabel}" Content="⋮" FontSize="18">
+      <Button.Flyout><MenuFlyout Opened="RevealActionMenu" Placement="BottomEdgeAlignedRight"><MenuItem Header="Remove repository" ToolTip.Tip="Remove this entry only. Repository folders, history and tabs are kept." Tag="{Binding}" Click="RemoveRepositoryFromItem"><MenuItem.Icon><Path Data="M3,8 L13,8" MaxWidth="14" MaxHeight="14" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" /></MenuItem.Icon></MenuItem></MenuFlyout></Button.Flyout>
+    </Button>
+  </Grid>
+</DataTemplate></ListBox.ItemTemplate></ListBox>
+            <TextBlock x:Name="EmptyWorkspaceGroup" Text="No repositories in this workspace. Add the current repository or choose a folder." Classes="secondary" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10" />
+            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4"><Button x:Name="AddCurrentWorkspaceRepositoryButton" Content="Add current" Classes="quiet" Padding="7,4" /><Button x:Name="AddWorkspaceRepositoryButton" Content="Add folder…" Classes="quiet" Padding="7,4" /><Button x:Name="ReplaceWorkspaceRepositoryButton" Content="Replace location…" Classes="quiet" Padding="7,4" ToolTip.Tip="Update a saved location after moving a repository. No files are moved." /></StackPanel>
           </Grid>
         </Grid>
-        <StackPanel Grid.Row="3" Spacing="3">
-          <TextBlock x:Name="WorkspaceGroupNotice" AutomationProperties.AutomationId="WorkspaceGroupNotice" AutomationProperties.LiveSetting="Polite" Classes="secondary" FontSize="11" TextWrapping="Wrap" MaxHeight="48" TextTrimming="CharacterEllipsis" />
-          <TextBlock x:Name="WorkspaceSessionNotice" Text="Session only · workspace settings are not being saved" IsVisible="False" Foreground="{DynamicResource Status.Warning}" FontSize="10" />
-        </StackPanel>
-        <Grid Grid.Row="4" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
-          <Button x:Name="RemoveWorkspaceRepositoryButton" AutomationProperties.AutomationId="RemoveWorkspaceRepositoryButton" Content="Remove shortcut" Classes="quiet" />
-          <ProgressBar Grid.Column="1" x:Name="WorkspaceValidationIndicator" IsVisible="False" IsIndeterminate="False" Value="100" Width="36" Height="2" VerticalAlignment="Center" AutomationProperties.Name="Validating repository location" />
-          <Button Grid.Column="3" x:Name="CancelWorkspaceValidationButton" AutomationProperties.AutomationId="CancelWorkspaceValidationButton" IsVisible="False" Content="Cancel validation" Classes="quiet" />
-          <Button Grid.Column="4" x:Name="OpenWorkspaceRepositoryButton" AutomationProperties.AutomationId="OpenWorkspaceRepositoryButton" Content="Open selected" Classes="primary" />
-        </Grid>
+        <StackPanel Grid.Row="2" Spacing="3"><TextBlock x:Name="WorkspaceGroupNotice" AutomationProperties.LiveSetting="Polite" Classes="secondary" FontSize="11" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" /><TextBlock x:Name="WorkspaceSessionNotice" Text="Changes are available for this session; settings could not be saved." IsVisible="False" Foreground="{DynamicResource Status.Warning}" FontSize="10" /></StackPanel>
+        <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8"><ProgressBar Grid.Column="1" x:Name="WorkspaceValidationIndicator" IsVisible="False" Value="100" Width="30" Height="2" VerticalAlignment="Center" /><Button Grid.Column="3" x:Name="CancelWorkspaceValidationButton" Content="Cancel validation" Classes="quiet" IsVisible="False" /><Button Grid.Column="4" x:Name="OpenWorkspaceRepositoryButton" Content="Open selected" Classes="primary" /></Grid>
       </Grid>
     </Border>
-    <Border x:Name="OpenRecoveryNotice" Grid.Row="2" IsVisible="False" ZIndex="10" Width="400" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="10" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Status.Warning}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
+    <Border x:Name="ErrorNotice" Grid.Row="2" IsVisible="False" ZIndex="60" Width="380" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16" Padding="14,12"
+            Classes="transient-surface" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Status.Warning}" BorderThickness="1"
+            BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Unexpected error">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+        <TextBlock x:Name="ErrorNoticeText" TextWrapping="Wrap" FontSize="12" AutomationProperties.LiveSetting="Assertive" />
+        <Button Grid.Column="1" x:Name="DismissErrorNoticeButton" AutomationProperties.AutomationId="DismissErrorNoticeButton" Content="×" Classes="quiet icon" Width="24" Height="24" MinHeight="24"
+                FontSize="14" VerticalAlignment="Top" AutomationProperties.Name="Dismiss the error notice" />
+        <Button Grid.Row="1" x:Name="CopyErrorDetailsButton" AutomationProperties.AutomationId="CopyErrorDetailsButton" Content="Copy details" Classes="quiet" FontSize="11" Padding="8,3"
+                HorizontalAlignment="Left" ToolTip.Tip="Copy the error details to share them" />
+      </Grid>
+    </Border>
+    <Border x:Name="OpenRecoveryNotice" Grid.Row="2" IsVisible="False" ZIndex="10" Width="400" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Status.Warning}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
       <StackPanel Spacing="10">
         <TextBlock Text="The location could not be opened." FontWeight="SemiBold" />
         <TextBlock x:Name="OpenRecoveryMessage" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="OpenRecoveryMessage" TextWrapping="Wrap" Classes="secondary" />
-        <TextBlock Text="Your current comparison is still available." Classes="secondary" FontSize="11" />
+        <TextBlock x:Name="OpenRecoveryContext" Text="Your current comparison is still available." Classes="secondary" FontSize="11" />
         <StackPanel Orientation="Horizontal" Spacing="6">
           <Button x:Name="RetryWorkspaceButton" AutomationProperties.AutomationId="RetryWorkspaceButton" Content="Retry" />
           <Button x:Name="ChooseWorkspaceButton" AutomationProperties.AutomationId="ChooseWorkspaceButton" Content="Choose another" />
-          <Button x:Name="DismissRecoveryButton" AutomationProperties.AutomationId="DismissRecoveryButton" Content="Dismiss" Classes="quiet" />
+
         </StackPanel>
       </StackPanel>
     </Border>
-    <Border x:Name="DiffOptionsPanel" Grid.Row="2" IsVisible="False" ZIndex="20" Width="368" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="18" CornerRadius="10" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Comparison options">
+    <Border x:Name="DiffOptionsPanel" Grid.Row="2" IsVisible="False" ZIndex="20" Width="368" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="18" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Comparison options">
       <StackPanel Spacing="12">
         <TextBlock Text="Comparison options" FontSize="18" FontWeight="SemiBold" />
         <TextBlock Text="Apply to the current comparison. Repository files remain unchanged." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
@@ -386,34 +660,31 @@
         <TextBlock Text="Ignoring whitespace can hide meaningful changes, including spaces inside strings. Use Exact to verify all changes." Foreground="{DynamicResource Status.Warning}" FontSize="11" TextWrapping="Wrap" />
         <TextBlock x:Name="DiffOptionsError" AutomationProperties.AutomationId="DiffOptionsError" AutomationProperties.LiveSetting="Polite" IsVisible="False" Foreground="{DynamicResource Status.Warning}" FontSize="11" TextWrapping="Wrap" />
         <StackPanel Spacing="2">
-          <CheckBox x:Name="CodeColorsToggle" AutomationProperties.AutomationId="CodeColorsToggle" Content="Code colors (C#, JSON)" IsChecked="True" MinHeight="26" FontSize="11" ToolTip.Tip="Lexical colors for visible fragments. Context outside a change block is unknown." />
+          <CheckBox x:Name="CodeColorsToggle" AutomationProperties.AutomationId="CodeColorsToggle" Content="Syntax highlighting" IsChecked="True" MinHeight="26" FontSize="11" ToolTip.Tip="Color syntax in supported file types. Context outside a change block is unknown." />
           <CheckBox x:Name="InlineChangesToggle" AutomationProperties.AutomationId="InlineChangesToggle" Content="Emphasize changed text" IsChecked="True" MinHeight="26" FontSize="11" ToolTip.Tip="Bounded comparison of paired removed and added lines; display only." />
         </StackPanel>
         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
           <Button x:Name="ResetDiffOptionsButton" AutomationProperties.AutomationId="ResetDiffOptionsButton" Content="Defaults" Classes="quiet" />
-          <Button Grid.Column="2" x:Name="CancelDiffOptionsButton" AutomationProperties.AutomationId="CancelDiffOptionsButton" Content="Cancel" Classes="quiet" />
+
           <Button Grid.Column="3" x:Name="ApplyDiffOptionsButton" AutomationProperties.AutomationId="ApplyDiffOptionsButton" Content="Apply" Classes="primary" />
         </Grid>
       </StackPanel>
     </Border>
-    <Border x:Name="RevisionPanel" Grid.Row="2" IsVisible="False" ZIndex="25" Width="460" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="10" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Compare local revisions">
-      <Grid x:Name="RevisionPanelLayout" RowDefinitions="Auto,*,Auto" Height="320" RowSpacing="12">
-        <TextBlock Text="Compare local revisions" FontSize="18" FontWeight="SemiBold" />
-        <StackPanel x:Name="RevisionDraft" Grid.Row="1" Spacing="8">
-          <Label Target="{Binding #BaseRevisionInput}" Content="Base revision" Padding="0" />
-          <TextBox x:Name="BaseRevisionInput" AutomationProperties.AutomationId="BaseRevisionInput" AutomationProperties.Name="Base revision" Text="HEAD~1" MaxLength="512" />
-          <Label Target="{Binding #TargetRevisionInput}" Content="Target revision" Padding="0" />
-          <TextBox x:Name="TargetRevisionInput" AutomationProperties.AutomationId="TargetRevisionInput" AutomationProperties.Name="Target revision" Text="HEAD" MaxLength="512" />
-          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-            <ComboBox x:Name="RevisionModeSelector" AutomationProperties.AutomationId="RevisionModeSelector" SelectedIndex="0" HorizontalAlignment="Stretch" AutomationProperties.Name="Revision comparison mode">
-              <ComboBoxItem Content="Direct: base to target" /><ComboBoxItem Content="Merge base to target" />
-            </ComboBox>
-            <Button Grid.Column="1" x:Name="SwapRevisionsButton" AutomationProperties.AutomationId="SwapRevisionsButton" Content="Swap" Classes="quiet" />
-            <Button Grid.Column="2" x:Name="BrowseRevisionReferencesButton" AutomationProperties.AutomationId="BrowseRevisionReferencesButton" Content="Browse refs" />
-          </Grid>
-          <TextBlock Text="Use commit IDs, local refs, or ~n/^n ancestry (up to 999 per step). Comparison pins commits until you explicitly refresh. No fetch is performed." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
-          <TextBlock x:Name="RevisionError" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="RevisionError" IsVisible="False" Foreground="{DynamicResource Status.Warning}" FontSize="11" TextWrapping="Wrap" />
-        </StackPanel>
+    <Border x:Name="RevisionPanel" Grid.Row="2" IsVisible="False" Focusable="True" ZIndex="25" Width="590" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Compare">
+      <Grid x:Name="RevisionPanelLayout" RowDefinitions="Auto,*,Auto" Height="460" RowSpacing="12">
+        <TextBlock Text="Compare" FontSize="18" FontWeight="SemiBold" />
+        <ScrollViewer x:Name="RevisionDraft" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="8">
+            <Label Content="Comparison type" Padding="0" Target="{Binding #ComparisonTypeSelector}" />
+            <local:SearchablePicker x:Name="ComparisonTypeSelector" AutomationProperties.AutomationId="ComparisonTypeSelector" AutomationProperties.Name="Comparison type" />
+            <Grid x:Name="ComparisonBranchPickers" ColumnDefinitions="*,*" ColumnSpacing="10" IsVisible="False"><StackPanel Spacing="4"><TextBlock Text="Base branch" FontSize="11" /><local:SearchablePicker x:Name="ComparisonBaseBranch" AutomationProperties.AutomationId="ComparisonBaseBranch" AutomationProperties.Name="Base commit branch" /></StackPanel><StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="Target branch" FontSize="11" /><local:SearchablePicker x:Name="ComparisonTargetBranch" AutomationProperties.AutomationId="ComparisonTargetBranch" AutomationProperties.Name="Target commit branch" /></StackPanel></Grid>
+            <Grid x:Name="ComparisonRevisionPickers" ColumnDefinitions="*,*" ColumnSpacing="10"><StackPanel Spacing="4"><Label Target="{Binding #BaseRevisionInput}" Content="Base" Padding="0" /><local:SearchablePicker x:Name="BaseRevisionInput" AllowCustomText="True" AutomationProperties.AutomationId="BaseRevisionInput" AutomationProperties.Name="Base revision" Text="HEAD~1" /></StackPanel><StackPanel Grid.Column="1" Spacing="4"><Label Target="{Binding #TargetRevisionInput}" Content="Target" Padding="0" /><local:SearchablePicker x:Name="TargetRevisionInput" AllowCustomText="True" AutomationProperties.AutomationId="TargetRevisionInput" AutomationProperties.Name="Target revision" Text="HEAD" /></StackPanel></Grid>
+            <Grid x:Name="ComparisonRevisionMode" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6"><local:SearchablePicker x:Name="RevisionModeSelector" ToolTip.Tip="Direct: compare the exact Base and Target snapshots. Merge base: compare their common ancestor with Target to review what Target introduces." AutomationProperties.AutomationId="RevisionModeSelector" AutomationProperties.Name="Revision comparison mode" /><Button Grid.Column="1" x:Name="SwapRevisionsButton" Content="Swap" Classes="quiet" /><Button Grid.Column="2" x:Name="BrowseRevisionReferencesButton" ToolTip.Tip="Browse local branches, tags and HEAD; assign one to Base or Target. Does not fetch or switch branches." Content="Browse refs" Classes="quiet" /></Grid>
+            <local:SearchablePicker x:Name="WorkingComparisonSelector" AutomationProperties.AutomationId="WorkingComparisonSelector" AutomationProperties.Name="Working tree comparison" IsVisible="False" />
+            <TextBlock x:Name="ComparisonDraftNotice" Text="Search local refs or paste a commit ID. No fetch or checkout is performed." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+            <TextBlock x:Name="RevisionError" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="RevisionError" IsVisible="False" Foreground="{DynamicResource Status.Warning}" FontSize="11" TextWrapping="Wrap" />
+          </StackPanel>
+        </ScrollViewer>
         <Grid x:Name="RevisionReferencePicker" Grid.Row="1" IsVisible="False" RowDefinitions="Auto,*" RowSpacing="8">
           <TextBlock x:Name="RevisionReferenceNotice" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="RevisionReferenceNotice" Text="Choose a local reference." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
           <ListBox x:Name="RevisionReferencesList" Grid.Row="1" AutomationProperties.AutomationId="RevisionReferencesList" AutomationProperties.Name="Local references" Background="Transparent" BorderThickness="0">
@@ -425,8 +696,9 @@
           </ListBox>
         </Grid>
         <Grid x:Name="RevisionDraftActions" Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
-          <Button x:Name="ReturnToWorkingButton" AutomationProperties.AutomationId="ReturnToWorkingButton" Content="Working changes" Classes="quiet" IsVisible="False" />
-          <Button Grid.Column="2" x:Name="CancelRevisionButton" AutomationProperties.AutomationId="CancelRevisionButton" Content="Cancel" Classes="quiet" />
+          <Button x:Name="ChangesViewButton" Content="Compare" Classes="primary" Grid.Column="2" IsVisible="False" />
+          <Button x:Name="ReturnToWorkingButton" ToolTip.Tip="Leave the saved-revision comparison and inspect uncommitted changes in the working tree and staging area." AutomationProperties.AutomationId="ReturnToWorkingButton" Content="Working changes" Classes="quiet" IsVisible="False" />
+
           <Button Grid.Column="3" x:Name="ApplyRevisionButton" AutomationProperties.AutomationId="ApplyRevisionButton" Content="Compare" Classes="primary" />
         </Grid>
         <Grid x:Name="RevisionReferenceActions" Grid.Row="2" IsVisible="False" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
@@ -436,7 +708,7 @@
         </Grid>
       </Grid>
     </Border>
-    <Border x:Name="CommitDetailsPanel" Grid.Row="2" IsVisible="False" ZIndex="26" Width="430" MaxHeight="410" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="10" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
+    <Border x:Name="CommitDetailsPanel" Grid.Row="2" IsVisible="False" ZIndex="26" Width="430" MaxHeight="410" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
       <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="10">
         <TextBlock Text="Commit details" FontSize="16" FontWeight="SemiBold" />
         <TextBlock Grid.Row="1" x:Name="CommitIdentity" AutomationProperties.AutomationId="CommitIdentity" FontFamily="monospace" FontSize="10" TextWrapping="Wrap" />
@@ -444,19 +716,20 @@
         <TextBox Grid.Row="3" x:Name="CommitMessage" AutomationProperties.AutomationId="CommitMessage" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="50" MaxHeight="140" AutomationProperties.Name="Untrusted commit message" />
         <ComboBox Grid.Row="4" x:Name="CommitParentSelector" AutomationProperties.AutomationId="CommitParentSelector" AutomationProperties.Name="Compare against parent" HorizontalAlignment="Stretch" />
         <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-          <Button x:Name="CommitWorkingButton" AutomationProperties.AutomationId="CommitWorkingButton" Content="Working changes" Classes="quiet" Padding="8,5" />
-          <Button Grid.Column="1" x:Name="CloseCommitDetailsButton" AutomationProperties.AutomationId="CloseCommitDetailsButton" Content="Close" Classes="quiet" Padding="8,5" />
+          <Button x:Name="HistoryButton" AutomationProperties.AutomationId="HistoryButton" Content="Browse history" Classes="quiet" Grid.Column="1" />
+          <Button x:Name="CommitWorkingButton" ToolTip.Tip="Inspect uncommitted working tree or staging-area changes instead of this commit." AutomationProperties.AutomationId="CommitWorkingButton" Content="Working changes" Classes="quiet" Padding="8,5" />
+
           <Button Grid.Column="2" x:Name="ApplyCommitParentButton" AutomationProperties.AutomationId="ApplyCommitParentButton" Content="Compare" Classes="primary" Padding="8,5" />
         </Grid>
       </Grid>
     </Border>
     <Border x:Name="FileDropIndicator" AutomationProperties.AutomationId="FileDropIndicator" Grid.Row="2" ZIndex="50"
-            IsVisible="False" IsHitTestVisible="False" Margin="10" CornerRadius="10" BorderThickness="2"
+            IsVisible="False" IsHitTestVisible="False" Margin="10" CornerRadius="{DynamicResource Radius.Card}" BorderThickness="2"
             BorderBrush="{DynamicResource Accent.Primary}" Background="Transparent">
       <Grid>
       <Border Background="{DynamicResource Surface.Window}" Opacity="0.94" CornerRadius="8" />
       <Border HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="350" Margin="16" Padding="24,18"
-              CornerRadius="10" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}"
+              CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}"
               BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
         <StackPanel Spacing="8">
           <TextBlock Text="Open local changes" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
@@ -468,14 +741,289 @@
     </Border>
     <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="12,0">
       <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-        <Path Data="M3,10 L3,6 A5,5 0 0 1 13,6 L13,10 M1,10 L15,10 L15,21 L1,21 Z" Width="10" Height="12" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.5" />
-        <TextBlock Text="Read-only" Classes="secondary" FontSize="10" />
+        <Path x:Name="RepositoryReadOnlyGlyph" Data="M3,10 L3,6 A5,5 0 0 1 13,6 L13,10 M1,10 L15,10 L15,21 L1,21 Z" MaxWidth="10" MaxHeight="12" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <TextBlock x:Name="RepositoryAccessLabel" Text="Read-only" Classes="secondary" FontSize="10" />
         <Button x:Name="BackToGraphButton" AutomationProperties.AutomationId="BackToGraphButton" Content="← Graph" Classes="quiet" IsVisible="False" FontSize="10" MinHeight="24" Padding="5,0" ToolTip.Tip="Return to the saved graph selection without reading Git" />
       </StackPanel>
       <TextBlock Grid.Column="1" x:Name="OperationStatus" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="OperationStatus" Text="Open a repository to begin" Classes="secondary" FontSize="10" Margin="18,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-      <CheckBox Grid.Column="2" x:Name="ReduceMotionToggle" AutomationProperties.AutomationId="ReduceMotionToggle" Content="Reduce motion" FontSize="10" MinHeight="24" ToolTip.Tip="Reduce decorative motion" VerticalAlignment="Center" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+        <Button x:Name="OpenMergeButton" Content="Merge" Classes="quiet" IsVisible="False" MinHeight="24" Padding="8,2" FontSize="10" AutomationProperties.Name="Merge branches" />
+        <Button x:Name="OpenSyncButton" Content="Sync" Classes="quiet" IsVisible="False" MinHeight="24" Padding="8,2" FontSize="10" AutomationProperties.Name="Sync current branch with upstream" />
+      </StackPanel>
       <Button Grid.Column="3" x:Name="FocusWorkspaceButton" AutomationProperties.AutomationId="FocusWorkspaceButton" Content="Focus" Classes="quiet" MinHeight="24" Padding="8,2" FontSize="10" AutomationProperties.Name="Enter focus mode" ToolTip.Tip="Focus comparison (Ctrl+Shift+F); Escape restores the workspace" />
       <Button Grid.Column="4" x:Name="CancelButton" AutomationProperties.AutomationId="CancelButton" Content="Cancel inspection" Classes="quiet" IsVisible="False" MinHeight="26" Padding="6,2" FontSize="10" />
+    </Grid>
+    <Border x:Name="SearchEverywherePanel" IsVisible="False" Width="760" Classes="command-palette" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" AutomationProperties.Name="Search everywhere">
+      <!-- One spacing rhythm: 12 around the panel, 10 between bands; every header control is 28 high. -->
+      <Grid x:Name="SearchEverywhereLayout" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="10" Height="560">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <TabStrip x:Name="SearchCategories" AutomationProperties.AutomationId="SearchCategories" Classes="diff-modes search-categories" SelectedIndex="0" AutomationProperties.Name="Search in" HorizontalAlignment="Left">
+            <TabStripItem Content="All" />
+            <TabStripItem Content="Files" />
+            <TabStripItem Content="Commits" />
+            <TabStripItem Content="Branches &amp; tags" />
+            <TabStripItem Content="Changes" />
+            <TabStripItem Content="Text" />
+          </TabStrip>
+          <StackPanel Grid.Column="1" x:Name="SearchTextOptions" Orientation="Horizontal" Spacing="8" IsVisible="False" VerticalAlignment="Center">
+            <TextBox x:Name="SearchFileMask" AutomationProperties.AutomationId="SearchFileMask" Classes="palette-control" Width="132" Watermark="File mask: *.cs"
+                     AutomationProperties.Name="File mask" ToolTip.Tip="Search only files whose names match, such as *.cs or src/**/*.md. Separate patterns with commas." />
+            <ComboBox x:Name="SearchTextSource" AutomationProperties.AutomationId="SearchTextSource" Classes="palette-control" SelectedIndex="0" AutomationProperties.Name="Search in"
+                      ToolTip.Tip="Working copy searches the files on disk now, including uncommitted and untracked files. Committed searches the checked-out commit.">
+              <ComboBoxItem Content="Working copy" />
+              <ComboBoxItem Content="Committed" />
+            </ComboBox>
+          </StackPanel>
+          <CheckBox Grid.Column="1" x:Name="SearchAllBranches" AutomationProperties.AutomationId="SearchAllBranches" Classes="palette-control" Content="All branches" IsChecked="True" VerticalAlignment="Center"
+                    ToolTip.Tip="Search commits on every branch, tag and remote. Turn off to search only the current branch." />
+          <ToggleButton Grid.Column="2" x:Name="SearchPreviewToggle" AutomationProperties.AutomationId="SearchPreviewToggle" IsChecked="True" Classes="quiet icon" Width="28" Height="28"
+                        AutomationProperties.Name="Show preview" ToolTip.Tip="Show or hide the preview">
+            <Path Data="{x:Static appearance:ReviewGlyphs.Preview}" Classes="review-glyph" />
+          </ToggleButton>
+        </Grid>
+        <TextBox Grid.Row="1" x:Name="SearchEverywhereInput" AutomationProperties.AutomationId="SearchEverywhereInput" Classes="search-field palette-input"
+                 Watermark="Search files, commits, branches, tags and changes · type / for shortcuts" AutomationProperties.Name="Search everywhere">
+          <TextBox.InnerLeftContent>
+            <Path Data="{x:Static appearance:ReviewGlyphs.Search}" Classes="review-glyph search-glyph" />
+          </TextBox.InnerLeftContent>
+          <TextBox.InnerRightContent>
+            <StackPanel x:Name="SearchTextToggles" Orientation="Horizontal" Spacing="2" Margin="0,0,5,0" IsVisible="False" VerticalAlignment="Center">
+              <ToggleButton x:Name="SearchMatchCase" AutomationProperties.AutomationId="SearchMatchCase" Content="Cc" Classes="quiet search-option" AutomationProperties.Name="Match case" ToolTip.Tip="Match case" Focusable="False" />
+              <ToggleButton x:Name="SearchWholeWord" AutomationProperties.AutomationId="SearchWholeWord" Content="W" Classes="quiet search-option" AutomationProperties.Name="Whole words" ToolTip.Tip="Whole words only" Focusable="False" />
+              <ToggleButton x:Name="SearchRegex" AutomationProperties.AutomationId="SearchRegex" Content=".*" Classes="quiet search-option" AutomationProperties.Name="Regular expression" ToolTip.Tip="Regular expression" Focusable="False" />
+            </StackPanel>
+          </TextBox.InnerRightContent>
+        </TextBox>
+        <Grid Grid.Row="2" MinHeight="120">
+          <ListBox x:Name="SearchResults" AutomationProperties.AutomationId="SearchResults" Classes="search-results" Background="Transparent" BorderThickness="0" Focusable="False" Padding="0"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Search results">
+            <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+            <ListBox.DataTemplates>
+              <!-- Headings, hints and "show more" line up with the result titles: item padding 8, icon column 20, spacing 8. -->
+              <DataTemplate x:DataType="local:SearchHeaderRow">
+                <TextBlock Text="{Binding Title}" Classes="eyebrow search-heading" />
+              </DataTemplate>
+              <DataTemplate x:DataType="local:SearchHintRow">
+                <TextBlock Text="{Binding Text}" Classes="secondary search-hint" TextWrapping="Wrap" />
+              </DataTemplate>
+              <DataTemplate x:DataType="local:SearchMoreRow">
+                <TextBlock Text="{Binding Label}" Classes="search-more" />
+              </DataTemplate>
+              <DataTemplate x:DataType="local:SearchResultRow">
+                <Grid ColumnDefinitions="20,Auto,*,Auto,Auto" ColumnSpacing="8" AutomationProperties.Name="{Binding AccessibleName}">
+                  <TextBlock Text="{Binding FileIcon}" FontFamily="{Binding FileIconFont}" Classes="file-type-glyph" IsVisible="{Binding HasFileIcon}" />
+                  <Path Data="{Binding Glyph}" IsVisible="{Binding HasGlyph}" Classes="review-glyph search-result-glyph" />
+                  <local:HighlightedTextBlock Grid.Column="1" Segments="{Binding TitleSegments}" FontSize="13" TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="2" Text="{Binding Detail}" Classes="secondary" FontSize="11" TextTrimming="PrefixCharacterEllipsis" VerticalAlignment="Center" />
+                  <ContentControl Grid.Column="3" Content="{Binding Badge}" ContentTemplate="{StaticResource RecentFileBadgeTemplate}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="4" Text="{Binding Meta}" Classes="secondary" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="11" VerticalAlignment="Center" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.DataTemplates>
+          </ListBox>
+          <TextBlock x:Name="SearchNotice" Classes="secondary" FontSize="12" Margin="8,10" TextWrapping="Wrap" IsVisible="False" AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+        <Border Grid.Row="3" x:Name="SearchPreview" Classes="search-preview" Height="210">
+          <Grid>
+            <local:ReadOnlyDiffEditor x:Name="SearchPreviewCode" ShowLineNumbers="True" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="12" Background="Transparent"
+                                      Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,8" WordWrap="False" IsVisible="False" AutomationProperties.Name="File preview" />
+            <local:ReadOnlyDiffEditor x:Name="SearchPreviewDiff" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="12" Background="Transparent"
+                                      Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,8" WordWrap="False" IsVisible="False" AutomationProperties.Name="Change preview" />
+            <ScrollViewer x:Name="SearchPreviewCommit" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="14,12" Spacing="4">
+                <SelectableTextBlock x:Name="SearchPreviewTitle" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock x:Name="SearchPreviewMeta" Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+                <SelectableTextBlock x:Name="SearchPreviewBody" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+                <ItemsControl x:Name="SearchPreviewFiles" Margin="0,6,0,0">
+                  <ItemsControl.ItemTemplate><DataTemplate x:DataType="local:ChangedFileItem">
+                    <Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="8" Margin="0,2">
+                      <TextBlock Text="{Binding FileIcon}" FontFamily="{Binding FileIconFont}" Classes="file-type-glyph" />
+                      <TextBlock Grid.Column="1" Text="{Binding Path}" FontSize="12" TextTrimming="PrefixCharacterEllipsis" VerticalAlignment="Center" />
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <TextBlock Classes="line-count added" Text="{Binding AdditionsText}" IsVisible="{Binding ShowAdditions}" />
+                        <TextBlock Classes="line-count removed" Text="{Binding DeletionsText}" IsVisible="{Binding ShowDeletions}" />
+                        <TextBlock Classes="line-count binary" Text="Binary" IsVisible="{Binding IsBinary}" />
+                      </StackPanel>
+                    </Grid>
+                  </DataTemplate></ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+            <TextBlock x:Name="SearchPreviewNotice" Classes="secondary" FontSize="12" Margin="14,12" TextWrapping="Wrap" IsVisible="False" />
+          </Grid>
+        </Border>
+        <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="10" MinHeight="24">
+          <TextBlock x:Name="SearchFooterLocation" Classes="secondary" FontSize="11" Margin="8,0,0,0" TextTrimming="PrefixCharacterEllipsis" VerticalAlignment="Center" />
+          <Button Grid.Column="1" x:Name="SearchSecondaryButton" AutomationProperties.AutomationId="SearchSecondaryButton" Classes="quiet compact" IsVisible="False" />
+        </Grid>
+      </Grid>
+    </Border>
+    <Border x:Name="SettingsPanel" IsVisible="False" Width="620" Height="400" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" AutomationProperties.Name="Settings">
+      <Grid RowDefinitions="Auto,*" RowSpacing="14">
+        <TextBlock Text="Settings" FontSize="18" FontWeight="SemiBold" />
+        <Grid Grid.Row="1" ColumnDefinitions="130,1,*" ColumnSpacing="16">
+          <ListBox x:Name="SettingsGroups" Background="Transparent" BorderThickness="0" Classes="workspace-groups" SelectedIndex="0"><ListBoxItem Content="General" /><ListBoxItem Content="Graphics" /></ListBox>
+          <Border Grid.Column="1" Background="{DynamicResource Border.Default}" />
+          <Grid Grid.Column="2">
+            <StackPanel x:Name="GeneralSettings" Spacing="12"><TextBlock Text="General" FontSize="15" FontWeight="SemiBold" /><TextBlock Text="Appearance" Classes="secondary" /><ComboBox x:Name="ThemeSelector" AutomationProperties.AutomationId="ThemeSelector" HorizontalAlignment="Stretch" AutomationProperties.Name="Appearance theme" /><CheckBox x:Name="ReduceMotionToggle" AutomationProperties.AutomationId="ReduceMotionToggle" Content="Reduce motion" ToolTip.Tip="Reduce interface transitions. The jellyfish splash and loading animations remain active." FontSize="12" /><TextBlock Text="Theme and motion changes apply immediately." Classes="secondary" FontSize="11" TextWrapping="Wrap" /></StackPanel>
+            <Grid x:Name="GraphicsSettings" IsVisible="False" RowDefinitions="*,Auto" RowSpacing="12"><StackPanel Spacing="12"><TextBlock Text="Graphics" FontSize="15" FontWeight="SemiBold" /><TextBlock Text="Automatic is recommended. Use software compatibility when rendering causes display issues or high CPU use." Classes="secondary" FontSize="11" TextWrapping="Wrap" /><ComboBox x:Name="GraphicsModeSelector" AutomationProperties.AutomationId="GraphicsModeSelector" HorizontalAlignment="Stretch"><ComboBoxItem Content="Automatic (recommended)" /><ComboBoxItem Content="Software compatibility" /></ComboBox><TextBlock x:Name="GraphicsCurrentMode" Classes="secondary" FontSize="11" TextWrapping="Wrap" /><TextBlock x:Name="GraphicsRestartNotice" Text="Saved changes apply next time you open Treesi. Your open repositories remain available." Classes="secondary" FontSize="11" TextWrapping="Wrap" /><TextBlock x:Name="GraphicsSaveError" Text="Could not save the preference. Check access to your application settings and try again." IsVisible="False" Foreground="{DynamicResource Status.Warning}" FontSize="11" TextWrapping="Wrap" /></StackPanel><Button Grid.Row="1" x:Name="SaveGraphicsSettingsButton" Content="Save preference" Classes="primary" HorizontalAlignment="Right" /></Grid>
+          </Grid>
+        </Grid>
+      </Grid>
+    </Border>
+    <Border x:Name="CommitWritePanel" IsVisible="False" Width="405" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Commit staged changes">
+      <StackPanel Spacing="9">
+        <TextBlock Text="Commit staged changes" FontSize="17" FontWeight="SemiBold" />
+        <TextBlock x:Name="CommitWriteSummary" Classes="secondary" TextWrapping="Wrap" />
+        <TextBox x:Name="CommitWriteMessage" PlaceholderText="Commit message" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" MaxLength="4096" AutomationProperties.Name="Commit message" />
+        <TextBlock Text="Leave the author fields blank to use this repository’s identity." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+          <TextBox x:Name="CommitWriteName" PlaceholderText="Author name" MaxLength="254" AutomationProperties.Name="Author name" />
+          <TextBox Grid.Column="1" x:Name="CommitWriteEmail" PlaceholderText="Author email" MaxLength="254" AutomationProperties.Name="Author email" />
+        </Grid>
+        <TextBlock x:Name="CommitWriteError" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <Button x:Name="CreateCommitButton" Content="Commit staged files" Classes="primary" HorizontalAlignment="Right" IsEnabled="False" />
+      </StackPanel>
+    </Border>
+    <Border x:Name="BranchWritePanel" IsVisible="False" Width="365" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Local branch actions">
+      <StackPanel Spacing="9">
+        <TextBlock Text="Local branches" FontSize="17" FontWeight="SemiBold" />
+        <TextBlock x:Name="BranchWriteSummary" Classes="secondary" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <TextBox x:Name="CreateBranchName" PlaceholderText="New branch name" MaxLength="256" AutomationProperties.Name="New branch name" />
+          <Button Grid.Column="1" x:Name="CreateLocalBranchButton" Content="Create branch" Classes="quiet" />
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <local:SearchablePicker x:Name="SwitchBranchName" AutomationProperties.Name="Existing local branch" />
+          <Button Grid.Column="1" x:Name="SwitchLocalBranchButton" Classes="primary" AutomationProperties.Name="Switch branch" ToolTip.Tip="Changes the files in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Switch branch" /></StackPanel></Button>
+        </Grid>
+        <TextBlock x:Name="BranchWriteError" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <local:WorkingTreeConfirmation x:Name="BranchConfirmation" />
+      </StackPanel>
+    </Border>
+    <Border x:Name="StashPanel" IsVisible="False" Width="380" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Stash">
+      <StackPanel Spacing="9">
+        <TextBlock Text="Stash" FontSize="17" FontWeight="SemiBold" />
+        <TextBlock x:Name="StashTargetSummary" Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+        <TextBlock Text="Set aside staged and unstaged changes to tracked files. Untracked files stay in place." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <TextBox x:Name="StashName" PlaceholderText="Stash name (optional)" MaxLength="240" AutomationProperties.Name="Stash name" />
+          <Button Grid.Column="1" x:Name="SaveStashButton" Classes="primary" AutomationProperties.Name="Save stash" ToolTip.Tip="Changes the files in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Save stash" /></StackPanel></Button>
+        </Grid>
+        <Border Height="1" Background="{DynamicResource Border.Default}" />
+        <TextBlock Text="Apply a saved stash" FontWeight="SemiBold" FontSize="12" />
+        <local:SearchablePicker x:Name="StashPicker" AutomationProperties.Name="Saved stashes" />
+        <TextBlock x:Name="StashApplyHint" Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+        <TextBlock x:Name="StashError" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <Button x:Name="ApplyStashButton" Classes="quiet" HorizontalAlignment="Right" AutomationProperties.Name="Apply stash" ToolTip.Tip="Changes the files in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Apply stash" /></StackPanel></Button>
+        <local:WorkingTreeConfirmation x:Name="StashConfirmation" />
+      </StackPanel>
+    </Border>
+    <Border x:Name="MergePanel" IsVisible="False" Width="375" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Merge branches">
+      <StackPanel Spacing="9">
+        <TextBlock Text="Merge" FontSize="17" FontWeight="SemiBold" />
+        <TextBlock x:Name="MergeSummary" Classes="secondary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <StackPanel x:Name="MergeSetup" Spacing="7" IsVisible="False">
+          <local:SearchablePicker x:Name="MergeSourcePicker" AutomationProperties.Name="Source branch to merge" />
+          <TextBlock Text="Prepare changes for review before creating a merge commit." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+          <Button x:Name="StartMergeButton" Classes="primary" HorizontalAlignment="Right" AutomationProperties.Name="Prepare merge" ToolTip.Tip="Changes the files in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Prepare merge" /></StackPanel></Button>
+        </StackPanel>
+        <StackPanel x:Name="MergeReviewActions" Spacing="7" IsVisible="False">
+          <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+            <Button x:Name="RequestAbortMergeButton" Classes="quiet" AutomationProperties.Name="Abort merge" ToolTip.Tip="Changes the files in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Abort merge" /></StackPanel></Button>
+            <Button x:Name="CommitMergeButton" Content="Commit merge" Classes="primary" />
+          </StackPanel>
+        </StackPanel>
+        <TextBlock x:Name="MergeError" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <local:WorkingTreeConfirmation x:Name="MergeConfirmation" />
+      </StackPanel>
+    </Border>
+    <Border x:Name="ResolveConflictPanel" IsVisible="False" Width="350" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Resolve conflict">
+      <StackPanel Spacing="9">
+        <TextBlock Text="Resolve conflict" FontSize="17" FontWeight="SemiBold" />
+        <TextBlock x:Name="ConflictPath" Classes="secondary" TextWrapping="Wrap" />
+        <TextBlock Text="Replace the working file with the chosen version and stage the resolution." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+        <TextBlock x:Name="ConflictError" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+          <Button x:Name="KeepCurrentButton" Classes="quiet" AutomationProperties.Name="Keep current" ToolTip.Tip="Changes the file in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Keep current" /></StackPanel></Button>
+          <Button x:Name="TakeIncomingButton" Classes="quiet" AutomationProperties.Name="Take incoming" ToolTip.Tip="Changes the file in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Take incoming" /></StackPanel></Button>
+        </StackPanel>
+        <local:WorkingTreeConfirmation x:Name="ConflictConfirmation" />
+      </StackPanel>
+    </Border>
+    <Border x:Name="RemoteSyncPanel" IsVisible="False" Width="425" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Sync with upstream">
+      <StackPanel Spacing="9">
+        <TextBlock Text="Sync" FontSize="17" FontWeight="SemiBold" />
+        <TabStrip x:Name="SyncTabs" Classes="diff-modes" SelectedIndex="0" AutomationProperties.Name="Sync sections">
+          <TabStripItem Content="Upstream" />
+          <TabStripItem Content="Remotes" />
+        </TabStrip>
+        <StackPanel x:Name="SyncUpstreamPage" Spacing="6">
+          <TextBlock x:Name="SyncSummary" Classes="secondary" TextWrapping="Wrap" />
+          <TextBlock x:Name="SyncAddresses" Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+          <TextBlock x:Name="SyncUpstreamHint" Text="Pull requires a clean worktree and only fast-forwards." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+        </StackPanel>
+        <StackPanel x:Name="SyncRemotesPage" IsVisible="False" Spacing="7">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
+            <local:SearchablePicker x:Name="SyncRemotePicker" AutomationProperties.Name="Configured remotes" />
+            <Button Grid.Column="1" x:Name="NewRemoteButton" Classes="quiet icon" Width="30" AutomationProperties.Name="Add remote" ToolTip.Tip="Add a remote">
+              <Path Data="M2,7 H12 M7,2 V12" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.5" MaxWidth="14" MaxHeight="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+          </Grid>
+          <TextBlock x:Name="RemoteNotice" Classes="secondary" FontSize="11" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          <Grid x:Name="RemoteEditRow" ColumnDefinitions="*,Auto" ColumnSpacing="7">
+            <StackPanel Spacing="6">
+              <TextBox x:Name="RemoteName" PlaceholderText="Remote name, e.g. origin" MaxLength="128" AutomationProperties.Name="New remote name" />
+              <TextBox x:Name="RemoteAddress" PlaceholderText="HTTPS fetch address" MaxLength="2048" IsUndoEnabled="False" AutomationProperties.Name="HTTPS fetch address" />
+            </StackPanel>
+            <Button Grid.Column="1" x:Name="SaveRemoteButton" Content="Save address" Classes="quiet" VerticalAlignment="Bottom" />
+          </Grid>
+          <StackPanel x:Name="RemoteTrackFields" Spacing="7">
+            <Border Height="1" Background="{DynamicResource Border.Default}" />
+            <TextBlock x:Name="RemoteTrackLabel" FontWeight="SemiBold" FontSize="12" />
+            <local:SearchablePicker x:Name="SyncBranchPicker" AllowCustomText="True" CustomChoiceLabel="Use entered branch" AutomationProperties.Name="Branch to track" />
+            <TextBlock Text="Choose a known branch or type its exact name in the search. Fetch &amp; track sets it as upstream for the current local branch." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+          </StackPanel>
+          <StackPanel x:Name="RemotePublishFields" IsVisible="False" Spacing="5">
+            <Border Height="1" Background="{DynamicResource Border.Default}" />
+            <TextBlock x:Name="RemotePublishDestination" FontWeight="SemiBold" FontSize="12" TextWrapping="Wrap" />
+            <TextBlock x:Name="RemotePublishAddress" Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+            <TextBlock Text="Publish the current commit as a new branch and set its upstream." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+          </StackPanel>
+        </StackPanel>
+        <StackPanel x:Name="SyncCredentials" Spacing="5">
+          <TextBlock Text="For a private remote, enter an HTTPS username and access token for this operation." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+            <TextBox x:Name="SyncUser" PlaceholderText="Username" MaxLength="256" AutomationProperties.Name="Remote username" />
+            <TextBox Grid.Column="1" x:Name="SyncToken" PlaceholderText="Access token" PasswordChar="●" IsUndoEnabled="False" MaxLength="4096" AutomationProperties.Name="Remote access token" />
+          </Grid>
+        </StackPanel>
+        <TextBlock x:Name="SyncError" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <local:WorkingTreeConfirmation x:Name="SyncConfirmation" />
+        <StackPanel x:Name="SyncTransferActions" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+          <Button x:Name="FetchUpstreamButton" Content="Fetch" Classes="quiet" ToolTip.Tip="Update the upstream reference" />
+          <Button x:Name="PullUpstreamButton" Classes="quiet" AutomationProperties.Name="Pull" ToolTip.Tip="Fetch and fast-forward the checked-out branch. Changes the files in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Pull" /></StackPanel></Button>
+          <Button x:Name="PushUpstreamButton" Content="Push" Classes="quiet" ToolTip.Tip="Send the checked-out commit to the upstream branch" />
+        </StackPanel>
+        <StackPanel x:Name="RemoteBranchActions" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" IsVisible="False">
+          <Button x:Name="TrackRemoteBranchButton" Content="Fetch &amp; track" Classes="quiet" />
+          <Button x:Name="PublishRemoteBranchButton" Content="Publish branch" Classes="primary" IsVisible="False" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+    <Border x:Name="RepositoryLoading" Grid.Row="2" ZIndex="60" IsVisible="False" Background="{DynamicResource Surface.Window}" AutomationProperties.Name="Repository loading">
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="320" Margin="24">
+        <appearance:JellyfishMark x:Name="RepositoryJellyfish" Width="100" Height="116" HorizontalAlignment="Center" />
+        <TextBlock x:Name="RepositoryLoadingCaption" Text="Reading local topology…" HorizontalAlignment="Center" FontSize="12" Classes="secondary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+      </StackPanel>
+    </Border>
+    <Border x:Name="ModalOutside" Grid.RowSpan="4" ZIndex="90" Background="#16000000" IsVisible="False" />
+    <Canvas x:Name="ModalLayer" Grid.RowSpan="4" ZIndex="100" />
+    <Grid x:Name="StartupSplash" Grid.RowSpan="4" ZIndex="200" IsVisible="False" Background="{DynamicResource Surface.Window}" AutomationProperties.Name="Starting Treesi">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10">
+        <appearance:JellyfishMark x:Name="StartupJellyfish" Width="210" Height="243" HorizontalAlignment="Center" />
+        <TextBlock x:Name="StartupWordmark" Text="Treesi" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" />
+      </StackPanel>
     </Grid>
   </Grid>
 </Window>

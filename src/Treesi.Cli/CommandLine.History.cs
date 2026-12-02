@@ -6,7 +6,7 @@ namespace Treesi.Cli;
 
 public static partial class CommandLine
 {
-    private static string[] AvailableCommands(IRevisionService? revisions, IHistoryService? history, IGraphService? graphs, IWorktreeService? worktrees)
+    private static string[] AvailableCommands(IRevisionService? revisions, IHistoryService? history, IGraphService? graphs, IWorktreeService? worktrees, ICommitSearchService? commitSearch = null, ITextSearchService? textSearch = null)
     {
         var commands = new List<string> { "capabilities", "inspect", "diff" };
         if (revisions is not null) commands.AddRange(["references", "compare", "revision-diff"]);
@@ -14,6 +14,8 @@ public static partial class CommandLine
         if (history is not null && revisions is not null) commands.AddRange(["commit-files", "commit-diff"]);
         if (graphs is not null) commands.Add("graph");
         if (worktrees is not null) commands.Add("worktrees");
+        if (commitSearch is not null) commands.Add("search-commits");
+        if (textSearch is not null) commands.Add("search-text");
         return commands.ToArray();
     }
 
@@ -57,6 +59,52 @@ public static partial class CommandLine
         }
         return await service.PageAsync(repository, query, token);
     }
+
+    /// <summary>Searches commit messages, authors and IDs as literal text; <c>--scope current</c> limits it to the checked-out branch.</summary>
+    private static async Task<CommitSearchResult> SearchCommitsAsync(ICommitSearchService service, string repository, string text, string[] flags, CancellationToken token)
+    {
+        var query = new CommitSearchQuery(text); var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (flags.Length % 2 != 0) throw SearchUsage();
+        for (var index = 0; index < flags.Length; index += 2)
+        {
+            if (!seen.Add(flags[index])) throw SearchUsage();
+            var value = flags[index + 1];
+            query = flags[index] switch
+            {
+                "--scope" => query with { Scope = value switch { "all" => CommitSearchScope.AllReferences, "current" => CommitSearchScope.CurrentBranch, _ => throw SearchUsage() } },
+                "--limit" => query with { Limit = int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var limit) ? limit : throw SearchUsage() },
+                _ => throw SearchUsage()
+            };
+        }
+        return await service.SearchAsync(repository, query, token);
+    }
+
+    /// <summary>Searches file contents; text is literal unless <c>--regex</c> is given.</summary>
+    private static async Task<TextSearchResult> SearchTextAsync(ITextSearchService service, string repository, string text, string[] flags, CancellationToken token)
+    {
+        var query = new TextSearchQuery(text); var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < flags.Length; index++)
+        {
+            if (!seen.Add(flags[index])) throw TextUsage();
+            string Value() => index + 1 < flags.Length ? flags[++index] : throw TextUsage();
+            query = flags[index] switch
+            {
+                "--source" => query with { Source = Value() switch { "working" => TextSearchSource.WorkingCopy, "committed" => TextSearchSource.Committed, _ => throw TextUsage() } },
+                "--mask" => query with { FileMasks = TextSearchQuery.ParseMasks(Value()) },
+                "--limit" => query with { Limit = int.TryParse(Value(), NumberStyles.None, CultureInfo.InvariantCulture, out var limit) ? limit : throw TextUsage() },
+                "--match-case" => query with { MatchCase = true },
+                "--whole-word" => query with { WholeWord = true },
+                "--regex" => query with { Regex = true },
+                _ => throw TextUsage()
+            };
+        }
+        return await service.SearchAsync(repository, query, token);
+    }
+
+    private static InspectionException TextUsage() => new("usage",
+        "Usage: search-text <repository> <text> [--source working|committed] [--mask \"*.cs,*.md\"] [--match-case] [--whole-word] [--regex] [--limit 1..200]");
+
+    private static InspectionException SearchUsage() => new("usage", "Usage: search-commits <repository> <text> [--scope all|current] [--limit 1..50]");
 
     private static int ParseHistoryInteger(string value) => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : throw HistoryUsage();
 

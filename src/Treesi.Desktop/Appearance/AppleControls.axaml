@@ -1,0 +1,285 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Treesi.Desktop" xmlns:editing="using:AvaloniaEdit.Editing">
+  <!-- Apple-inspired desktop presentation, adapted to Treesi and native cross-platform controls. -->
+  <!-- Glyph sizes are limits, not fixed boxes: a uniformly stretched shape keeps its proportions and is centred both ways.
+       A fixed square box would paint a wide or tall glyph against its top or left edge. -->
+  <Style Selector="Path.review-glyph">
+    <Setter Property="MaxWidth" Value="14" /><Setter Property="MaxHeight" Value="14" />
+    <Setter Property="Stretch" Value="Uniform" /><Setter Property="StrokeThickness" Value="1.4" />
+    <Setter Property="Stroke" Value="{DynamicResource Text.Secondary}" /><Setter Property="StrokeLineCap" Value="Round" />
+    <Setter Property="StrokeJoin" Value="Round" /><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Path.search-glyph"><Setter Property="Margin" Value="7,0,0,0" /></Style>
+  <Style Selector="Border.picker-surface">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Picker}" />
+    <Setter Property="Padding" Value="5" />
+  </Style>
+  <Style Selector="Border.review-icon-tile">
+    <Setter Property="Width" Value="27" /><Setter Property="Height" Value="27" /><Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" /><Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.review-icon-tile Path.review-glyph"><Setter Property="Stroke" Value="{DynamicResource Accent.Primary}" /></Style>
+  <Style Selector="Path.location-check"><Setter Property="Opacity" Value="0" /><Setter Property="Stroke" Value="{DynamicResource Accent.Primary}" /></Style>
+  <Style Selector="ListBox.recent-locations ListBoxItem:selected Path.location-check"><Setter Property="Opacity" Value="1" /></Style>
+  <Style Selector="TextBlock.file-type-glyph">
+    <Setter Property="FontSize" Value="17" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" />
+    <Setter Property="VerticalAlignment" Value="Center" /><Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <!-- Larger file and folder icons for navigation trees in the left panel. -->
+  <Style Selector="TextBlock.file-type-glyph.large"><Setter Property="FontSize" Value="21" /></Style>
+  <Style Selector="Path.review-glyph.large"><Setter Property="MaxWidth" Value="16" /><Setter Property="MaxHeight" Value="16" /></Style>
+  <Style Selector="TextBox.search-field">
+    <Setter Property="Height" Value="30" /><Setter Property="MinHeight" Value="30" />
+    <Setter Property="FontSize" Value="12" /><Setter Property="Padding" Value="6,0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.search-clear">
+    <Setter Property="Width" Value="24" /><Setter Property="Height" Value="24" /><Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0,0,3,0" />
+  </Style>
+  <Style Selector="Border.review-count, Border.review-status">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Badge}" /><Setter Property="Padding" Value="5,2" />
+    <Setter Property="Background" Value="{DynamicResource Surface.Hover}" /><Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.review-count TextBlock, Border.review-status TextBlock">
+    <Setter Property="FontSize" Value="10" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+  </Style>
+  <Style Selector="Border.review-status"><Setter Property="Background" Value="{DynamicResource Accent.Soft}" /></Style>
+  <Style Selector="Border.review-status TextBlock"><Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" /></Style>
+  <Style Selector="Border.review-status.add"><Setter Property="Background" Value="{DynamicResource Diff.AddBackground}" /></Style>
+  <Style Selector="Border.review-status.add TextBlock"><Setter Property="Foreground" Value="{DynamicResource Diff.AddText}" /></Style>
+  <Style Selector="Border.review-status.remove"><Setter Property="Background" Value="{DynamicResource Diff.RemoveBackground}" /></Style>
+  <Style Selector="Border.review-status.remove TextBlock"><Setter Property="Foreground" Value="{DynamicResource Diff.RemoveText}" /></Style>
+  <Style Selector="Border.review-status.warning TextBlock"><Setter Property="Foreground" Value="{DynamicResource Status.Warning}" /></Style>
+  <Style Selector="TabStrip.diff-modes TabStripItem /template/ ContentPresenter"><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="HorizontalAlignment" Value="Center" /></Style>
+  <Style Selector="Window.workspace.motion-enabled TabStrip.review-file-order TabStripItem">
+    <Setter Property="Transitions"><Transitions><BrushTransition Property="Background" Duration="0:0:0.13" /></Transitions></Setter>
+  </Style>
+  <Style Selector="ListBox.recent-locations ListBoxItem"><Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0" /><Setter Property="MinHeight" Value="36" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
+  <Style Selector="Window.workspace.motion-enabled Border.recent-pulse"><Setter Property="Transitions"><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2" /></Transitions></Setter></Style>
+  <Style Selector=":is(Control)">
+    <Setter Property="FocusAdorner" Value="{x:Null}" />
+  </Style>
+  <Style Selector="local|SearchablePicker:focus-visible Button.picker-trigger /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" />
+  </Style>
+  <Style Selector="TabStrip.repository-tabs TextBlock.repository-tab-title">
+    <Setter Property="LineHeight" Value="16" /><Setter Property="Padding" Value="0,0,0,2" />
+  </Style>
+  <Style Selector="Window.workspace.motion-enabled TabStrip.repository-tabs TabStripItem">
+    <Setter Property="Transitions"><Transitions><BrushTransition Property="Background" Duration="0:0:0.13" /><BrushTransition Property="BorderBrush" Duration="0:0:0.13" /></Transitions></Setter>
+  </Style>
+  <Style Selector="Border.content-surface">
+    <Setter Property="Margin" Value="8,0,8,8" /><Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Background" Value="{DynamicResource Surface.Panel}" /><Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="Button.active-mode:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" /><Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" />
+  </Style>
+  <Style Selector="ListBox#GraphReferences ListBoxItem, ListBox#SettingsGroups ListBoxItem">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="Margin" Value="5,2" />
+  </Style>
+  <Style Selector="ListBox#GraphReferences ListBoxItem:selected /template/ ContentPresenter, ListBox#SettingsGroups ListBoxItem:selected /template/ ContentPresenter, ListBox#WorkspaceGroupsList ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Navigation.Selected}" /><Setter Property="Foreground" Value="{DynamicResource Navigation.Contrast}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox#GraphReferences ListBoxItem:selected TextBlock.secondary">
+    <Setter Property="Foreground" Value="{DynamicResource Navigation.Contrast}" />
+  </Style>
+  <Style Selector="ListBox#WorkspaceGroupsList ListBoxItem:selected Button.item-actions">
+    <Setter Property="Foreground" Value="{DynamicResource Navigation.Contrast}" />
+  </Style>
+  <Style Selector="GridSplitter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Template"><ControlTemplate><Grid Background="Transparent"><Border Name="GripLine" Width="1" HorizontalAlignment="Center" Background="{DynamicResource Border.Default}" /></Grid></ControlTemplate></Setter>
+  </Style>
+  <Style Selector="GridSplitter:pointerover /template/ Border#GripLine, GridSplitter:focus-visible /template/ Border#GripLine">
+    <Setter Property="Background" Value="{DynamicResource Accent.Primary}" /><Setter Property="Width" Value="2" />
+  </Style>
+  <Style Selector="Button">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
+    <Setter Property="Background" Value="{DynamicResource Surface.Control}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Padding" Value="10,4" /><Setter Property="MinHeight" Value="28" />
+  </Style>
+  <Style Selector="Button.icon"><Setter Property="Padding" Value="0" /></Style>
+  <Style Selector="Button.quiet"><Setter Property="Background" Value="Transparent" /></Style>
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{DynamicResource Accent.Primary}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent.Contrast}" />
+  </Style>
+  <Style Selector="Button:pointerover /template/ ContentPresenter, Button:pressed /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Button:focus-visible:not(.primary):not(.active-mode) /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent.Soft}" /></Style>
+  <Style Selector="Button.primary:focus-visible /template/ ContentPresenter, Button.active-mode:focus-visible /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent.Hover}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent.Contrast}" />
+  </Style>
+  <!-- Toggle buttons share the button shape; when on they use the soft accent, like a selected segment. -->
+  <Style Selector="ToggleButton">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
+    <Setter Property="Background" Value="{DynamicResource Surface.Control}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Padding" Value="10,4" /><Setter Property="MinHeight" Value="28" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ToggleButton.icon"><Setter Property="Padding" Value="0" /></Style>
+  <Style Selector="ToggleButton.quiet"><Setter Property="Background" Value="Transparent" /></Style>
+  <Style Selector="ToggleButton:pointerover /template/ ContentPresenter, ToggleButton:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface.Hover}" /><Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ToggleButton:checked /template/ ContentPresenter, ToggleButton:checked:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" /><Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ToggleButton:checked Path.review-glyph"><Setter Property="Stroke" Value="{DynamicResource Accent.Primary}" /></Style>
+  <Style Selector="ToggleButton:focus-visible:not(:checked) /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent.Soft}" /></Style>
+  <Style Selector="Button.compact">
+    <Setter Property="MinHeight" Value="24" /><Setter Property="Height" Value="24" /><Setter Property="Padding" Value="8,0" /><Setter Property="FontSize" Value="11" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="CheckBox:focus-visible /template/ Border#PART_Border">
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" />
+  </Style>
+  <Style Selector="Button.active-mode">
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" />
+  </Style>
+  <Style Selector="Button.workspace-picker">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Button.picker-disclosure">
+    <Setter Property="Width" Value="24" /><Setter Property="Height" Value="24" /><Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0,0,4,0" />
+  </Style>
+  <Style Selector="TextBox, ComboBox, AutoCompleteBox">
+    <Setter Property="Background" Value="{DynamicResource Surface.Control}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
+  </Style>
+  <Style Selector="TextBox /template/ Border#PART_BorderElement">
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Surface.Hover}" /><Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="TextBox:focus-within:not(:error) /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Surface.Control}" />
+    <Setter Property="BorderBrush" Value="Transparent" /><Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="TextBox:focus-visible:not(:error) /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" />
+  </Style>
+  <Style Selector="ComboBox:focus-visible /template/ Border#HighlightBackground">
+    <Setter Property="Background" Value="{DynamicResource Accent.Soft}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ComboBox:focus-visible:error /template/ Border#HighlightBackground">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="AutoCompleteBox /template/ Border#PART_SuggestionsContainer, ComboBox /template/ Border#PopupBorder">
+    <Setter Property="Background" Value="{DynamicResource Surface.Overlay}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" /><Setter Property="Padding" Value="6" />
+    <Setter Property="BoxShadow" Value="{DynamicResource Shadow.Overlay}" />
+  </Style>
+  <Style Selector="AutoCompleteBox /template/ ListBoxItem, ComboBoxItem, ListBox.picker-choices ListBoxItem">
+    <Setter Property="MinHeight" Value="28" /><Setter Property="Margin" Value="0,1" />
+    <Setter Property="Padding" Value="8,3" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" />
+  </Style>
+  <Style Selector="AutoCompleteBox /template/ ListBoxItem:selected /template/ ContentPresenter, ComboBoxItem:selected /template/ ContentPresenter, ListBox.picker-choices ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Navigation.Selected}" /><Setter Property="Foreground" Value="{DynamicResource Navigation.Contrast}" />
+  </Style>
+  <Style Selector="AutoCompleteBox /template/ ListBoxItem:selected TextBlock, ListBox.picker-choices ListBoxItem:selected TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Navigation.Contrast}" /><Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="ListBoxItem">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBoxItem:focus-visible:not(:selected) /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent.Soft}" /></Style>
+  <Style Selector="ListBox.graph-rows ListBoxItem">
+    <Setter Property="CornerRadius" Value="0" /><Setter Property="Margin" Value="0" /><Setter Property="Padding" Value="0" />
+  </Style>
+  <Style Selector="ListBox.workspace-groups ListBoxItem, ListBox.repository-choices ListBoxItem, Grid.history-navigation ListBoxItem">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" />
+    <Setter Property="Margin" Value="3,2" />
+  </Style>
+  <Style Selector="TreeViewItem"><Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /></Style>
+  <Style Selector="Border.graph-reference"><Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="Padding" Value="5,1" /></Style>
+  <Style Selector="TabStrip.repository-tabs TabStripItem:selected">
+    <Setter Property="Background" Value="{DynamicResource Surface.Panel}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+  </Style>
+  <Style Selector="TabStrip.diff-modes">
+    <Setter Property="Background" Value="{DynamicResource Surface.Control}" /><Setter Property="Padding" Value="3,2" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
+  </Style>
+  <Style Selector="TabStrip.diff-modes TabStripItem:selected">
+    <Setter Property="Background" Value="{DynamicResource Surface.Segment}" /><Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+  </Style>
+  <Style Selector="MenuFlyoutPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface.Overlay}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" /><Setter Property="Padding" Value="6" />
+  </Style>
+  <Style Selector="MenuItem"><Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /></Style>
+  <Style Selector="ToolTip">
+    <Setter Property="Background" Value="{DynamicResource Surface.Overlay}" /><Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" />
+    <Setter Property="Padding" Value="10,6" /><Setter Property="FontSize" Value="11" /><Setter Property="MaxWidth" Value="400" />
+  </Style>
+  <Style Selector="Border.anchored-modal">
+    <Setter Property="Background" Value="{DynamicResource Surface.Overlay}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Overlay}" /><Setter Property="Padding" Value="{DynamicResource Spacing.Overlay}" />
+    <Setter Property="BoxShadow" Value="{DynamicResource Shadow.Overlay}" />
+  </Style>
+  <!-- Editors with built-in line numbers: the numbers breathe from the edge and the code from the divider. -->
+  <Style Selector="editing|LineNumberMargin"><Setter Property="Margin" Value="10,0,8,0" /></Style>
+  <Style Selector="local|ReadOnlyDiffEditor"><Setter Property="LineNumbersForeground" Value="{DynamicResource Text.Subtle}" /></Style>
+  <Style Selector="editing|TextArea Line"><Setter Property="Margin" Value="0,0,8,0" /><Setter Property="Stroke" Value="{DynamicResource Border.Default}" /></Style>
+  <!-- The command palette (search everywhere): a compact floating surface with one spacing rhythm. -->
+  <Style Selector="Border.anchored-modal.command-palette"><Setter Property="Padding" Value="12" /></Style>
+  <Style Selector="TextBox.palette-input">
+    <Setter Property="Height" Value="34" /><Setter Property="MinHeight" Value="34" /><Setter Property="FontSize" Value="14" />
+  </Style>
+  <Style Selector="TextBox.palette-control, ComboBox.palette-control, CheckBox.palette-control">
+    <Setter Property="Height" Value="28" /><Setter Property="MinHeight" Value="28" /><Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="TextBox.palette-control"><Setter Property="Padding" Value="8,0" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
+  <Style Selector="ComboBox.palette-control"><Setter Property="Padding" Value="10,0" /><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
+  <Style Selector="CheckBox.palette-control"><Setter Property="VerticalContentAlignment" Value="Center" /></Style>
+  <Style Selector="ToggleButton.search-option">
+    <Setter Property="Height" Value="22" /><Setter Property="MinHeight" Value="22" /><Setter Property="MinWidth" Value="26" />
+    <Setter Property="Padding" Value="5,0" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.Badge}" />
+    <Setter Property="FontSize" Value="11" /><Setter Property="FontFamily" Value="Cascadia Mono,Consolas,Menlo,monospace" />
+    <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+  </Style>
+  <Style Selector="ListBox.search-results ListBoxItem">
+    <Setter Property="Padding" Value="8,0" /><Setter Property="MinHeight" Value="30" /><Setter Property="Margin" Value="0,1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <!-- Headings and hints are not choices: no hover, and less height. -->
+  <Style Selector="ListBox.search-results ListBoxItem.passive"><Setter Property="MinHeight" Value="0" /><Setter Property="IsHitTestVisible" Value="False" /></Style>
+  <Style Selector="TextBlock.search-heading"><Setter Property="FontSize" Value="10" /><Setter Property="Margin" Value="0,10,0,3" /></Style>
+  <Style Selector="TextBlock.search-hint"><Setter Property="FontSize" Value="11" /><Setter Property="Margin" Value="28,4,0,4" /></Style>
+  <Style Selector="TextBlock.search-more"><Setter Property="FontSize" Value="11" /><Setter Property="Margin" Value="28,0,0,0" /><Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" /></Style>
+  <Style Selector="Border.search-preview">
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.Card}" /><Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+    <Setter Property="Background" Value="{DynamicResource Diff.Canvas}" />
+  </Style>
+  <Style Selector="Window.workspace.motion-enabled TextBox /template/ Border#PART_BorderElement">
+    <Setter Property="Transitions"><Transitions><BrushTransition Property="Background" Duration="0:0:0.15" /><BrushTransition Property="BorderBrush" Duration="0:0:0.15" /></Transitions></Setter>
+  </Style>
+  <Style Selector="Button.view-mode">
+    <Setter Property="Width" Value="30" /><Setter Property="Height" Value="30" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+  </Style>
+</Styles>

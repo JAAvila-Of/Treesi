@@ -62,41 +62,59 @@ public sealed class GraphicsPreferenceTests
     }
 
     [AvaloniaTest, TestCase("dark"), TestCase("light")]
-    public void DialogDraftCanBeCancelledAndFailedSavesRemainVisible(string theme)
+    public void ModalDraftCanBeCancelledAndFailedSavesRemainVisible(string theme)
     {
         var store = new Store(); var preferences = new GraphicsPreferences(store);
-        var dialog = new GraphicsSettingsWindow(preferences) { RequestedThemeVariant = theme == "dark" ? ThemeVariant.Dark : ThemeVariant.Light };
+        var window = SettingsWindow(preferences, theme);
         try
         {
-            dialog.Show(); Dispatcher.UIThread.RunJobs();
-            var selector = dialog.FindControl<ComboBox>("GraphicsModeSelector")!;
+            window.Show(); OpenGraphics(window);
+            var selector = window.FindControl<ComboBox>("GraphicsModeSelector")!;
             selector.SelectedIndex = 1;
-            using var frame = dialog.CaptureRenderedFrame();
+            using var frame = window.CaptureRenderedFrame();
             store.Writes.Test().Be(0); preferences.RequiresRestart.Test().BeFalse();
             store.Writable = false;
-            dialog.FindControl<Button>("SaveGraphicsSettingsButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            dialog.IsVisible.Test().BeTrue(); dialog.FindControl<TextBlock>("GraphicsSaveError")!.IsVisible.Test().BeTrue();
-            preferences.Saved.Test().Be(GraphicsMode.Automatic); dialog.PreferenceSaved.Test().BeFalse();
-            dialog.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.None, null);
-            Dispatcher.UIThread.RunJobs();
-            dialog.IsVisible.Test().BeFalse(); preferences.Saved.Test().Be(GraphicsMode.Automatic);
+            window.FindControl<Button>("SaveGraphicsSettingsButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.FindControl<Control>("SettingsPanel")!.IsVisible.Test().BeTrue();
+            window.FindControl<Control>("GraphicsSaveError")!.IsVisible.Test().BeTrue();
+            preferences.Saved.Test().Be(GraphicsMode.Automatic);
+            ModalTestActions.Dismiss(window);
+            window.FindControl<Control>("SettingsPanel")!.IsVisible.Test().BeFalse();
+            preferences.Saved.Test().Be(GraphicsMode.Automatic);
         }
-        finally { dialog.Close(); }
+        finally { window.Close(); }
     }
 
     [AvaloniaTest]
-    public void DialogPersistsTheSelectionWithoutChangingTheActiveMode()
+    public void ModalPersistsTheSelectionWithoutChangingTheActiveMode()
     {
         var store = new Store(); var preferences = new GraphicsPreferences(store);
-        var dialog = new GraphicsSettingsWindow(preferences);
+        var window = SettingsWindow(preferences, "dark");
         try
         {
-            dialog.Show(); dialog.FindControl<ComboBox>("GraphicsModeSelector")!.SelectedIndex = 1;
-            dialog.FindControl<Button>("SaveGraphicsSettingsButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            dialog.PreferenceSaved.Test().BeTrue(); dialog.IsVisible.Test().BeFalse();
+            window.Show(); OpenGraphics(window);
+            window.FindControl<ComboBox>("GraphicsModeSelector")!.SelectedIndex = 1;
+            window.FindControl<Button>("SaveGraphicsSettingsButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.FindControl<Control>("SettingsPanel")!.IsVisible.Test().BeFalse();
             preferences.Startup.Test().Be(GraphicsMode.Automatic); preferences.RequiresRestart.Test().BeTrue();
             new GraphicsPreferences(store).Startup.Test().Be(GraphicsMode.Software);
+            OpenGraphics(window);
+            window.FindControl<ComboBox>("GraphicsModeSelector")!.SelectedIndex.Test().Be(1);
         }
-        finally { dialog.Close(); }
+        finally { window.Close(); }
+    }
+
+    private static MainWindow SettingsWindow(GraphicsPreferences preferences, string theme) => new(new EmptyInspector(), null,
+        new ThemeController(Avalonia.Application.Current!, new ThemeStore(theme)), graphics: preferences);
+    private static void OpenGraphics(MainWindow window)
+    {
+        window.FindControl<Button>("SettingsButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.FindControl<ListBox>("SettingsGroups")!.SelectedIndex = 1;
+    }
+    private sealed class ThemeStore(string theme) : IThemePreferenceStore { public string? Load() => theme; public bool Save(string value) => true; }
+    private sealed class EmptyInspector : Treesi.Application.IInspectionService
+    {
+        public Task<Treesi.Domain.RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default) => throw new InvalidOperationException();
+        public Task<Treesi.Domain.FileDiff> DiffAsync(string repository, string path, Treesi.Domain.Comparison comparison, CancellationToken cancellationToken = default, Treesi.Domain.DiffOptions? options = null) => throw new InvalidOperationException();
     }
 }

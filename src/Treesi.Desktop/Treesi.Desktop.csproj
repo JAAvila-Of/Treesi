@@ -6,11 +6,17 @@
     <NoWarn>$(NoWarn);AVLN3001</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <AvaloniaResource Include="Assets/FileIcons/Seti.ttf;Assets/FileIcons/Seti.json;Assets/FileIcons/LICENSE-Seti.txt" />
+    <EmbeddedResource Include="Assets/Syntax/*.tmLanguage.json" />
+    <InternalsVisibleTo Include="Treesi.Desktop.Tests" />
     <AvaloniaResource Include="../../assets/brand/treesi.png" Link="Assets/treesi.png" />
+    <AvaloniaResource Include="../../assets/brand/treesi-symbol-light.png" Link="Assets/treesi-symbol-light.png" />
+    <AvaloniaResource Include="../../assets/brand/treesi-symbol-dark.png" Link="Assets/treesi-symbol-dark.png" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.AvaloniaEdit" />
+    <PackageReference Include="TextMateSharp" />
     <ProjectReference Include="../Treesi.Git/Treesi.Git.csproj" />
   </ItemGroup>
 </Project>

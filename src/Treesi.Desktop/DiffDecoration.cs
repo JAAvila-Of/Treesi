@@ -14,73 +14,137 @@ public sealed class DiffDecoration : DocumentColorizingTransformer, IBackgroundR
 {
     private readonly TextEditor _editor;
     private readonly LineNumbers _numbers;
-    private readonly Dictionary<int, DiffLine> _lines = [];
+    private readonly DiffOverviewRuler? _ruler;
+    private static readonly IReadOnlyDictionary<int, DiffLine> NoLines = new Dictionary<int, DiffLine>();
+    private IReadOnlyDictionary<int, DiffLine> _lines = NoLines;
+    private HashSet<int> _separators = [];
+    private static readonly IReadOnlyDictionary<int, DiffBlockKind> NoKinds = new Dictionary<int, DiffBlockKind>();
+    private IReadOnlyDictionary<int, DiffBlockKind> _kinds = NoKinds;
+    private IReadOnlyDictionary<int, DiffBlockKind> _insertions = NoKinds;
+    private int _flashRow, _flashCount;
+    private double _flashStrength;
+    private DiffColorScheme _scheme = DiffColorScheme.Classic;
+
+    /// <summary>How changes are coloured: red and green, or block colours while reviewing a conflict.</summary>
+    public DiffColorScheme ColorScheme
+    {
+        get => _scheme;
+        set
+        {
+            if (_scheme == value) return;
+            _scheme = value; ShowRuler(); Refresh();
+        }
+    }
+
+    /// <summary>How visible the landing highlight is now, from 1 down to 0.</summary>
+    internal double FlashStrength => _flashStrength;
     private DiffPresentation? _presentation;
     private DiffViewOptions _viewOptions = new();
     private int _digits = 4;
     private readonly int _numberColumn;
     public KnownLayer Layer => KnownLayer.Background;
 
-    public DiffDecoration(TextEditor editor, int numberColumn = 0)
+    /// <param name="showNumbers">False when a <see cref="DiffConnectorGutter"/> draws the numbers between both sides.</param>
+    public DiffDecoration(TextEditor editor, int numberColumn = 0, DiffOverviewRuler? ruler = null, bool showNumbers = true)
     {
         _editor = editor;
+        _ruler = ruler;
+        ruler?.Attach(editor);
+        if (ruler is not null) ruler.Arrived = (row, count) => _ = Flash(row, count);
         _numberColumn = numberColumn;
         _numbers = new LineNumbers(this);
         editor.TextArea.TextView.LineTransformers.Add(this);
         editor.TextArea.TextView.BackgroundRenderers.Add(this);
-        editor.TextArea.LeftMargins.Add(_numbers);
+        if (showNumbers) editor.TextArea.LeftMargins.Add(_numbers);
     }
 
-    public void SetDiff(FileDiff diff, DiffPresentation? presentation = null)
+    /// <summary>Briefly highlights rows a person just moved to, fading out; nothing happens with reduced motion.</summary>
+    internal Task Flash(int row, int rowCount)
     {
-        _presentation = presentation ?? DiffPresentation.Create(diff);
-        _lines.Clear();
-        foreach (var entry in DiffSourceMap.Unified(diff)) _lines[entry.Key] = entry.Value;
-        _editor.Text = diff.Patch;
-        _digits = Math.Max(4, _lines.Values.SelectMany(line => new[] { line.OldLine ?? 0, line.NewLine ?? 0 }).DefaultIfEmpty(0).Max().ToString(CultureInfo.InvariantCulture).Length);
-        _numbers.InvalidateMeasure();
-        _editor.ScrollToHome();
-        Refresh();
+        _flashRow = row; _flashCount = Math.Max(1, rowCount);
+        return DiffMotion.FlashAsync(this, _editor, strength =>
+        {
+            _flashStrength = strength;
+            _editor.TextArea.TextView.InvalidateLayer(KnownLayer.Background);
+        });
     }
 
-    public void Clear() { _lines.Clear(); _presentation = null; _editor.Text = ""; Refresh(); }
+    /// <summary>Highlights the run of changed rows that starts at a row, or that row alone.</summary>
+    internal Task FlashRun(int row)
+    {
+        var count = 1;
+        if (_kinds.TryGetValue(row, out var kind))
+            while (_kinds.TryGetValue(row + count, out var next) && next == kind) count++;
+        return Flash(row, count);
+    }
+
+    /// <summary>The block kind of each changed row in the document shown, for the gutter and ruler.</summary>
+    internal IReadOnlyDictionary<int, DiffBlockKind> RowKinds => _kinds;
+
+    public void SetDiff(FileDiff diff, DiffPresentation? presentation = null, DiffDocument? document = null) =>
+        SetDocument(document ?? DiffSourceMap.UnifiedDocument(diff), presentation ?? DiffPresentation.Create(diff));
+
+    public void Clear()
+    {
+        _lines = NoLines; _kinds = _insertions = NoKinds; _separators = []; _presentation = null; _editor.Text = "";
+        ShowRuler(); Refresh();
+    }
+
     public void SetDocument(DiffDocument document, DiffPresentation? presentation = null)
     {
         _presentation = presentation;
-        _lines.Clear();
-        foreach (var entry in document.Lines) _lines[entry.Key] = entry.Value;
+        _lines = document.Lines;
+        _separators = [.. document.Separators ?? []];
+        _kinds = document.RowKinds ?? NoKinds;
+        _insertions = document.Insertions ?? NoKinds;
+        ShowRuler();
         _editor.Text = document.Text;
-        _digits = Math.Max(4, _lines.Values.SelectMany(line => new[] { line.OldLine ?? 0, line.NewLine ?? 0 }).DefaultIfEmpty(0).Max().ToString(CultureInfo.InvariantCulture).Length);
+        var maximum = 0;
+        foreach (var line in document.Lines.Values) maximum = Math.Max(maximum, Math.Max(line.OldLine ?? 0, line.NewLine ?? 0));
+        _digits = Math.Max(4, maximum.ToString(CultureInfo.InvariantCulture).Length);
         _numbers.InvalidateMeasure();
         _editor.ScrollToHome();
         Refresh();
     }
     public void Refresh() { _editor.TextArea.TextView.Redraw(); _numbers.InvalidateVisual(); }
+
+    private DiffTone? Tone(int row) => DiffColors.Row(_scheme, _kinds.TryGetValue(row, out var kind) ? kind : null,
+        _lines.TryGetValue(row, out var line) ? line.Kind : null);
+
+    /// <summary>Gives the overview ruler the tone of every changed row.</summary>
+    private void ShowRuler()
+    {
+        if (_ruler is null) return;
+        var tones = new Dictionary<int, DiffTone>();
+        foreach (var row in _kinds.Keys.Concat(_lines.Keys))
+            if (!tones.ContainsKey(row) && Tone(row) is { } tone) tones[row] = tone;
+        _ruler.Show(tones);
+    }
+    internal void SetPresentation(DiffPresentation presentation) { _presentation = presentation; Refresh(); }
     public void SetViewOptions(DiffViewOptions options) { _viewOptions = options; Refresh(); }
     private IBrush Brush(string name) => _editor.FindResource(_editor.ActualThemeVariant, name) as IBrush ?? _editor.Foreground ?? Brushes.Gray;
 
     protected override void ColorizeLine(DocumentLine line)
     {
-        var text = CurrentContext.Document.GetText(line);
+        var tone = Tone(line.LineNumber);
         var key = _lines.TryGetValue(line.LineNumber, out var entry) ? entry.Kind switch
         {
-            DiffLineKind.Added => "Diff.AddText",
-            DiffLineKind.Removed => "Diff.RemoveText",
             DiffLineKind.Metadata => "Text.Subtle",
+            _ when tone is { } value => DiffColors.Text(value),
             _ => "Text.Primary"
-        } : text.StartsWith("@@", StringComparison.Ordinal) ? "Diff.HunkText" : "Text.Subtle";
+        } : _separators.Contains(line.LineNumber) ? "Diff.HunkText" : "Text.Subtle";
         if (line.Length > 0) ChangeLinePart(line.Offset, line.EndOffset, element => element.TextRunProperties.SetForegroundBrush(Brush(key)));
         if (entry is null || entry.Kind == DiffLineKind.Metadata || _presentation?.ForLine(entry) is not { } style) return;
         var start = line.Offset + 1;
         if (_viewOptions.CodeColors && _presentation.Language != FragmentLanguage.Plain)
         {
             if (start < line.EndOffset) ChangeLinePart(start, line.EndOffset, element => element.TextRunProperties.SetForegroundBrush(Brush("Text.Primary")));
-            foreach (var token in style.Tokens)
+            foreach (var token in _numberColumn == 1 ? style.BeforeTokens ?? style.Tokens : style.Tokens)
                 Part(token.Start, token.Length, () => Brush("Code." + token.Kind), false);
         }
         if (_viewOptions.InlineChanges)
             foreach (var span in style.Changes)
-                Part(span.Start, span.Length, () => Brush(entry.Kind == DiffLineKind.Added ? "Diff.AddInline" : "Diff.RemoveInline"), true);
+                Part(span.Start, span.Length, () => Brush(DiffColors.Inline(tone ?? (entry.Kind == DiffLineKind.Added ? DiffTone.Added : DiffTone.Removed))), true);
         void Part(int offset, int length, Func<IBrush> brush, bool background)
         {
             if (length <= 0 || offset < 0 || start + offset + length > line.EndOffset) return;
@@ -98,14 +162,27 @@ public sealed class DiffDecoration : DocumentColorizingTransformer, IBackgroundR
         foreach (var visual in textView.VisualLines)
         {
             var line = visual.FirstDocumentLine;
-            var text = textView.Document.GetText(line);
-            var key = _lines.TryGetValue(line.LineNumber, out var entry) ? entry.Kind switch
-            {
-                DiffLineKind.Added => "Diff.AddBackground",
-                DiffLineKind.Removed => "Diff.RemoveBackground",
-                _ => null
-            } : text.StartsWith("@@", StringComparison.Ordinal) ? "Diff.HunkBackground" : null;
+            var key = Tone(line.LineNumber) is { } tone ? DiffColors.Background(tone)
+                : _separators.Contains(line.LineNumber) ? "Diff.HunkBackground" : null;
             if (key is not null) drawingContext.FillRectangle(Brush(key), new Rect(0, visual.VisualTop - textView.VerticalOffset, textView.Bounds.Width, visual.Height));
+        }
+        if (_flashStrength > 0 && textView.Document is { LineCount: > 0 } flashed && _flashRow <= flashed.LineCount)
+        {
+            var top = textView.GetVisualTopByDocumentLine(_flashRow) - textView.VerticalOffset;
+            var last = Math.Min(flashed.LineCount, _flashRow + _flashCount - 1);
+            var bottom = textView.GetVisualTopByDocumentLine(last) + textView.DefaultLineHeight - textView.VerticalOffset;
+            using (drawingContext.PushOpacity(_flashStrength))
+                drawingContext.FillRectangle(Brush("Diff.Flash"), new Rect(0, top, textView.Bounds.Width, bottom - top));
+        }
+        // Where the other side has lines this side lacks, a thin rule marks the insertion point.
+        var lineCount = textView.Document?.LineCount ?? 0;
+        foreach (var (row, kind) in _insertions)
+        {
+            if (lineCount == 0) break;
+            var top = row <= lineCount ? textView.GetVisualTopByDocumentLine(row)
+                : textView.GetVisualTopByDocumentLine(lineCount) + textView.DefaultLineHeight;
+            // Whole pixels keep the rule crisp instead of a blurred hairline.
+            drawingContext.FillRectangle(Brush(DiffColors.Marker(DiffColors.Insertion(_scheme, kind))), new Rect(0, Math.Round(top - textView.VerticalOffset) - 1, textView.Bounds.Width, 2));
         }
     }
 
@@ -115,6 +192,7 @@ public sealed class DiffDecoration : DocumentColorizingTransformer, IBackgroundR
         _editor.TextArea.TextView.BackgroundRenderers.Remove(this);
         _editor.TextArea.LeftMargins.Remove(_numbers);
     }
+
 
     private sealed class LineNumbers(DiffDecoration owner) : AbstractMargin
     {

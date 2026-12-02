@@ -57,7 +57,12 @@ public sealed record RevisionReference(string Name, string ObjectId, string Kind
     public override string ToString() => Name;
 }
 public sealed record RevisionReferences(IReadOnlyList<RevisionReference> Items, bool HasMore, int Limit = 200, string ContentTrust = "untrusted");
-public sealed record RevisionFileChange(string Path, string Status);
+/// <summary>A file changed between two revisions, with its added and removed line counts when the content is text.</summary>
+public sealed record RevisionFileChange(string Path, string Status, int? Additions = null, int? Deletions = null)
+{
+    /// <summary>True when the provider reported no line counts, as it does for binary content.</summary>
+    public bool IsBinary => Additions is null || Deletions is null;
+}
 public sealed record RevisionComparison(RevisionEndpoints Endpoints, IReadOnlyList<RevisionFileChange> Files, string ContentTrust = "untrusted");
 
 public static class RevisionPath

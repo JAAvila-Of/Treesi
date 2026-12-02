@@ -62,8 +62,27 @@ public sealed class RevisionComparisonTests
         result.Patch.Contains("unrelated", StringComparison.Ordinal).Test().BeFalse();
         SHA256.HashData(File.ReadAllBytes(Path.Combine(fixture.Root, ".git", "index"))).SequenceEqual(index).Test().BeTrue();
         var listing = await service.CompareAsync(endpoints);
-        listing.Files.Single().Test().Be(new RevisionFileChange("sample.txt", "M"));
+        listing.Files.Single().Test().Be(new RevisionFileChange("sample.txt", "M", 1, 1));
         File.Exists(Path.Combine(fixture.Root, "sample.txt")).Test().BeFalse();
+    }
+
+    [Test]
+    public async Task ComparedFilesCountTheirAddedAndRemovedLinesButNotBinaryContent()
+    {
+        using var fixture = new GitFixture(); var before = fixture.Git("rev-parse", "HEAD").Trim();
+        fixture.Write("sample.txt", "first\nnew\nextra\nlast\n");
+        fixture.Write("added file.txt", "one\ntwo\n");
+        File.WriteAllBytes(Path.Combine(fixture.Root, "image.bin"), [0, 1, 2, 0, 3]);
+        Commit(fixture);
+        var service = Service(); var endpoints = await service.ResolveAsync(fixture.Root, new(before, "HEAD"));
+        var files = (await service.CompareAsync(endpoints)).Files.ToDictionary(file => file.Path);
+        files["sample.txt"].Test().Be(new RevisionFileChange("sample.txt", "M", 2, 1));
+        files["added file.txt"].Test().Be(new RevisionFileChange("added file.txt", "A", 2, 0));
+        files["image.bin"].Test().Be(new RevisionFileChange("image.bin", "A"));
+        files["image.bin"].IsBinary.Test().BeTrue();
+        fixture.Git("rm", "-q", "--", "added file.txt"); Commit(fixture);
+        var removal = await service.ResolveAsync(fixture.Root, new("HEAD~1", "HEAD"));
+        (await service.CompareAsync(removal)).Files.Single().Test().Be(new RevisionFileChange("added file.txt", "D", 0, 2));
     }
 
     [Test]
@@ -77,7 +96,7 @@ public sealed class RevisionComparisonTests
         var common = await service.ResolveAsync(fixture.Root, new("main", "feature", RevisionComparisonMode.MergeBase));
         direct.EffectiveBaseCommitId.Test().Be(direct.BaseCommitId); common.EffectiveBaseCommitId.Test().Be(ancestor);
         var files = await service.CompareAsync(direct); files.Files.Count.Test().Be(2);
-        var changes = await service.CompareAsync(common); changes.Files.Single().Test().Be(new RevisionFileChange("feature.txt", "A"));
+        var changes = await service.CompareAsync(common); changes.Files.Single().Test().Be(new RevisionFileChange("feature.txt", "A", 1, 0));
         var swapped = await service.ResolveAsync(fixture.Root, new("feature", "main"));
         var reverse = await service.CompareAsync(swapped);
         reverse.Files.Single(item => item.Path == "feature.txt").Status.Test().Be("D");

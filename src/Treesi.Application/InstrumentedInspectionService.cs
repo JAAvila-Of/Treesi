@@ -16,6 +16,9 @@ public static class InspectionTelemetry
 // Decorates use cases without coupling observability to a provider or transport.
 public sealed class InstrumentedInspectionService(IInspectionService inner) : IInspectionService
 {
+    public Task<RepositorySnapshot> OpenForHistoryAsync(string path, CancellationToken cancellationToken = default) =>
+        MeasureAsync("repository.open", () => inner.OpenForHistoryAsync(path, cancellationToken));
+
     public Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default) =>
         MeasureAsync("inspect", () => inner.InspectAsync(path, cancellationToken));
 

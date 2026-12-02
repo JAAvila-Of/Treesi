@@ -1,0 +1,165 @@
+using System.Security.Cryptography;
+using System.Text;
+using Treesi.Application;
+using Treesi.Domain;
+
+namespace Treesi.Git;
+
+public sealed partial class GitInspector : IRepositoryMerge
+{
+    private static readonly string[] MergeHooks = ["post-merge", "post-index-change", "reference-transaction"];
+    private sealed record ConflictVersion(string Mode, string Blob);
+
+    public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) =>
+        WithWriteScopeAsync(target, [], token, root => ReadMergeDraftAsync(root, token), allowMerge: true);
+
+    public Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token) =>
+        WithWriteScopeAsync(target, MergeHooks, token, async root =>
+        {
+            var branch = "refs/heads/" + source.Name;
+            if (branch == target.Branch || !await ValidRefAsync(root, branch, token))
+                throw new InspectionException("invalid_merge_source", "Choose a different local branch.");
+            if (await ResolveCommitAsync(root, branch, token) != source.Revision)
+                throw new InspectionException("merge_source_changed", "The source branch changed. Refresh branches and review it again.");
+            await EnsureSafeMergeAsync(root, token);
+            if ((await ReadWorkingStatusAsync(root, token, includeSubmodulePointerChanges: true)).Count != 0)
+                throw new InspectionException("working_tree_dirty", "Commit or stash your local changes before preparing a merge.");
+            var result = await _git.RunAsync(root, ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false",
+                "-c", "rerere.enabled=false", "-c", "user.useConfigOnly=true", "merge", "--no-ff", "--no-commit",
+                "--no-edit", "--no-autostash", "--no-overwrite-ignore", "--no-gpg-sign", "-m", $"Merge branch '{source.Name}'", "--", source.Revision], token);
+            var incoming = await ReadMergeHeadAsync(root, token);
+            if (incoming != source.Revision)
+                throw result.ExitCode == 0
+                    ? new InspectionException("already_integrated", "This branch is already included in the current branch.")
+                    : new InspectionException("merge_failed", "Git could not prepare the merge. Check the branches, worktree and Git identity.");
+            return true;
+        });
+
+    public Task<ConflictReview> ReadConflictAsync(RepositoryWriteTarget target, string path, DiffOptions options, CancellationToken token) =>
+        WithWriteScopeAsync(target, [], token, async root =>
+        {
+            path = ValidateWritePath(root, path);
+            var (incoming, index, working, current, other) = await ReadConflictStateAsync(root, path, token);
+            var args = CreateDiffArguments(options);
+            var patch = (await RunAsync(root, ["--no-replace-objects", .. args, current.Blob, other.Blob], token)).Output;
+            var binary = patch.Contains("\nBinary files ", StringComparison.Ordinal);
+            var diff = new FileDiff(path, Comparison.WorkingTree, patch, binary, PatchParser.Parse(patch), Options: options);
+            return new ConflictReview(diff, incoming, index, working);
+        }, allowMerge: true);
+
+    public Task ResolveConflictAsync(RepositoryWriteTarget target, ConflictReview review, ConflictSide side, CancellationToken token) =>
+        WithWriteScopeAsync(target, IndexHooks, token, async root =>
+        {
+            var path = ValidateWritePath(root, review.Diff.Path);
+            var (incoming, index, working, current, other) = await ReadConflictStateAsync(root, path, token);
+            if (review.IncomingRevision != incoming || review.IndexFingerprint != index || review.WorkingFingerprint != working)
+                throw new InspectionException("conflict_changed", "The conflict or working file changed. Refresh and review the file before resolving it.");
+            await WriteAsync(root, ["restore", side == ConflictSide.Current ? "--ours" : "--theirs", "--worktree", "--", path],
+                "Git could not write the chosen version of the file.", token);
+            var chosen = side == ConflictSide.Current ? current : other;
+            await WriteAsync(root, ["update-index", "--add", "--cacheinfo", $"{chosen.Mode},{chosen.Blob},{path}"],
+                "The version was written, but Git could not mark it resolved. Review the file before trying again.", token);
+            return true;
+        }, allowMerge: true);
+
+    public Task CommitMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) =>
+        WithWriteScopeAsync(target, CommitHooks, token, async root =>
+        {
+            var current = await VerifyMergeDraftAsync(root, draft, token);
+            if (current.ConflictCount > 0) throw new InspectionException("unresolved_conflicts", "Resolve every conflict before creating the merge commit.");
+            var signing = await _git.RunAsync(root, ["config", "--type=bool", "--get", "commit.gpgSign"], token);
+            if (signing.ExitCode == 0 && signing.Output.Trim() == "true")
+                throw new InspectionException("signing_required", "This repository requires commit signing. Finish the merge in your configured Git client.");
+            await WriteAsync(root, ["-c", "user.useConfigOnly=true", "commit", "--no-edit", "--no-gpg-sign"],
+                "Git could not create the merge commit. Verify the Git identity and review the staged changes.", token);
+            return true;
+        }, allowMerge: true);
+
+    public Task AbortMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) =>
+        WithWriteScopeAsync(target, MergeHooks, token, async root =>
+        {
+            await VerifyMergeDraftAsync(root, draft, token);
+            await EnsureSafeMergeAsync(root, token);
+            var autostash = await _git.RunAsync(root, ["rev-parse", "--verify", "--quiet", "MERGE_AUTOSTASH"], token);
+            if (autostash.ExitCode != 1)
+                throw new InspectionException("merge_autostash", "This merge uses an autostash. Abort it in your configured Git client.");
+            if ((await ReadWorkingStatusAsync(root, token, includeSubmodulePointerChanges: true))
+                .Any(file => !IsUnmerged(file) && !file.IsUntracked && file.WorkingTreeStatus != "."))
+                throw new InspectionException("working_tree_dirty", "Move unstaged edits outside of conflicted files before aborting this merge.");
+            await WriteAsync(root, ["-c", "rerere.enabled=false", "merge", "--abort"],
+                "Git could not abort the merge. Review the current files before retrying.", token);
+            return true;
+        }, allowMerge: true);
+
+    private async Task<MergeDraft> VerifyMergeDraftAsync(string root, MergeDraft draft, CancellationToken token)
+    {
+        var current = await ReadMergeDraftAsync(root, token);
+        if (current != draft)
+            throw new InspectionException("merge_changed", "The merge or staging area changed. Reopen Merge to review the current state.");
+        return current;
+    }
+
+    private async Task<MergeDraft?> ReadMergeDraftAsync(string root, CancellationToken token)
+    {
+        var incoming = await ReadMergeHeadAsync(root, token);
+        if (incoming is null) return null;
+        var index = await ReadStagedIndexAsync(root, token);
+        var conflicts = await RunAsync(root, ["ls-files", "-u", "-z"], token);
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in conflicts.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var tab = entry.IndexOf('\t');
+            if (tab < 0) throw new InspectionException("invalid_git_output", "Git returned an unsupported conflict entry.");
+            paths.Add(entry[(tab + 1)..]);
+        }
+        return new(incoming, index, paths.Count, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(conflicts.Output))));
+    }
+
+    private async Task<string?> ReadMergeHeadAsync(string root, CancellationToken token)
+    {
+        var result = await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"], token);
+        var path = result.Output.TrimEnd('\r', '\n');
+        if (!File.Exists(path)) return null;
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new InspectionException("unsupported_merge", "This merge has unsupported metadata. Use your configured Git client.");
+        using var stream = File.OpenRead(path);
+        var buffer = new byte[67];
+        var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, token);
+        if (size == buffer.Length)
+            throw new InspectionException("unsupported_merge", "This merge has multiple parents or unsupported metadata. Use your configured Git client.");
+        var head = Encoding.ASCII.GetString(buffer, 0, size).Trim();
+        if (!RevisionEndpoints.IsCommitId(head))
+            throw new InspectionException("unsupported_merge", "This merge has unsupported metadata. Use your configured Git client.");
+        return head;
+    }
+
+    private async Task<(string Incoming, string Index, string Working, ConflictVersion Current, ConflictVersion Other)> ReadConflictStateAsync(
+        string root, string path, CancellationToken token)
+    {
+        var incoming = await ReadMergeHeadAsync(root, token) ??
+            throw new InspectionException("merge_changed", "There is no active merge to resolve.");
+        var entries = await RunAsync(root, ["ls-files", "-u", "-z", "--", path], token);
+        ConflictVersion? current = null, other = null;
+        foreach (var entry in entries.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var tab = entry.IndexOf('\t');
+            if (tab < 0 || entry[(tab + 1)..] != path) continue;
+            var fields = entry[..tab].Split(' ');
+            if (fields.Length != 3 || fields[0] is not ("100644" or "100755") || !RevisionEndpoints.IsCommitId(fields[1])) continue;
+            if (fields[2] == "2") current = new(fields[0], fields[1]);
+            if (fields[2] == "3") other = new(fields[0], fields[1]);
+        }
+        if (current is null || other is null || !File.Exists(Path.Combine(root, path)))
+            throw new InspectionException("unsupported_conflict", "This conflict has a missing side or special file type. Resolve it in your configured Git client.");
+        var working = (await RunAsync(root, ["hash-object", "--no-filters", "--", path], token)).Output.Trim();
+        return (incoming, entries.Output, working, current, other);
+    }
+
+    private async Task EnsureSafeMergeAsync(string root, CancellationToken token)
+    {
+        var settings = await _git.RunAsync(root, ["config", "--get-regexp", "^branch\\..*\\.mergeoptions$|^merge\\..*\\.driver$"], token);
+        var signing = await _git.RunAsync(root, ["config", "--type=bool", "--get", "merge.verifySignatures"], token);
+        if (settings.ExitCode != 1 || (signing.ExitCode != 1 && (signing.ExitCode != 0 || signing.Output.Trim() != "false")))
+            throw new InspectionException("custom_merge_configuration", "This repository uses custom merge settings or signature verification. Use your configured Git client.");
+    }
+}

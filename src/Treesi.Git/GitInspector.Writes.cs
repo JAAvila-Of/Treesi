@@ -1,0 +1,154 @@
+using System.Security.Cryptography;
+using System.Text;
+using Treesi.Application;
+using Treesi.Domain;
+
+namespace Treesi.Git;
+
+public sealed partial class GitInspector : IRepositoryWriter
+{
+    private readonly SemaphoreSlim _writeGate = new(1);
+    private static readonly string[] IndexHooks = ["post-index-change"];
+    private static readonly string[] CommitHooks =
+        ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-index-change", "reference-transaction"];
+    private static readonly string[] BranchCreateHooks = ["reference-transaction"];
+    private static readonly string[] BranchSwitchHooks = ["post-checkout", "post-index-change", "reference-transaction"];
+
+    public IndexActions DescribeIndexActions(FileChange file) => IsUnmerged(file) ? default : new(
+        file.IsUntracked || file.WorkingTreeStatus != ".", !file.IsUntracked && file.IndexStatus != ".");
+
+    public Task ChangeIndexAsync(RepositoryWriteTarget target, string path, IndexChange change, CancellationToken token) =>
+        WithWriteScopeAsync(target, IndexHooks, token, async root =>
+        {
+            path = ValidateWritePath(root, path);
+            var files = await ReadWorkingStatusAsync(root, token);
+            var file = files.FirstOrDefault(item => item.Path == path);
+            var actions = file is null ? default : DescribeIndexActions(file);
+            if (file is not null && IsUnmerged(file))
+                throw new InspectionException("unmerged_file", "Resolve this file in your configured Git client.");
+            if (file is null || !(change == IndexChange.Stage ? actions.CanStage : actions.CanUnstage))
+                throw new InspectionException("change_unavailable", "The selected file no longer has that change. Refresh and try again.");
+            if (change == IndexChange.Stage)
+                await WriteAsync(root, ["add", "-A", "--", path], "Git could not stage the selected file.", token);
+            else
+            {
+                string[] paths = file.OriginalPath is { } original ? [path, ValidateWritePath(root, original)] : [path];
+                string[] args = target.Revision is null ? ["update-index", "--force-remove", "--", .. paths] :
+                    ["restore", "--staged", "--source=HEAD", "--", .. paths];
+                await WriteAsync(root, args, "Git could not unstage the selected file.", token);
+            }
+            return true;
+        });
+
+    public Task<CommitDraft> ReadCommitDraftAsync(RepositoryWriteTarget target, CancellationToken token) =>
+        WithWriteScopeAsync(target, CommitHooks, token, root => ReadStagedIndexAsync(root, token));
+
+    public Task CommitAsync(RepositoryWriteTarget target, CommitDraft draft, string message, CommitAuthor? author, CancellationToken token) =>
+        WithWriteScopeAsync(target, CommitHooks, token, async root =>
+        {
+            if (target.Branch is null) throw new InspectionException("detached_head", "Switch to a local branch before committing.");
+            var current = await ReadStagedIndexAsync(root, token);
+            if (current != draft)
+                throw new InspectionException("index_changed", "The staging area changed. Review the staged files and reopen Commit.");
+            var signing = await _git.RunAsync(root, ["config", "--type=bool", "--get", "commit.gpgSign"], token);
+            if (signing.ExitCode == 0 && signing.Output.Trim() == "true")
+                throw new InspectionException("signing_required", "This repository requires commit signing. Use your configured Git client.");
+            var args = new List<string> { "-c", "user.useConfigOnly=true" };
+            if (author is not null)
+            {
+                args.AddRange(["-c", "user.name=" + author.Name, "-c", "user.email=" + author.Email,
+                    "-c", "author.name=" + author.Name, "-c", "author.email=" + author.Email,
+                    "-c", "committer.name=" + author.Name, "-c", "committer.email=" + author.Email]);
+            }
+            args.AddRange(["commit", "--no-gpg-sign", "--no-status", "--cleanup=verbatim", "--file=-"]);
+            await WriteAsync(root, args, "Git could not create the commit. Verify the author and email, then refresh before retrying.", token, message + "\n");
+            return true;
+        });
+
+    public Task ChangeBranchAsync(RepositoryWriteTarget target, string name, BranchChange change, CancellationToken token) =>
+        WithWriteScopeAsync(target, change == BranchChange.Create ? BranchCreateHooks : BranchSwitchHooks, token, async root =>
+        {
+            if (name.StartsWith('-') || name == "HEAD" ||
+                (await _git.RunAsync(root, ["check-ref-format", "refs/heads/" + name], token)).ExitCode != 0)
+                throw new InspectionException("invalid_branch", "Enter a valid local branch name.");
+            if (change == BranchChange.Create)
+            {
+                if (target.Revision is null)
+                    throw new InspectionException("unborn_head", "Create the first commit before creating another branch.");
+                await WriteAsync(root, ["branch", "--no-track", "--", name, target.Revision],
+                    "Git could not create this branch. Check whether it already exists.", token);
+            }
+            else
+            {
+                if ((await _git.RunAsync(root, ["show-ref", "--verify", "--quiet", "refs/heads/" + name], token)).ExitCode != 0)
+                    throw new InspectionException("branch_unavailable", "This local branch is no longer available.");
+                await WriteAsync(root, ["switch", "--no-guess", "--no-overwrite-ignore", "--no-recurse-submodules", "--", name],
+                    "Git refused the branch switch. Check local changes and linked worktrees.", token);
+            }
+            return true;
+        });
+
+    private async Task<T> WithWriteScopeAsync<T>(RepositoryWriteTarget target, string[] relevantHooks, CancellationToken token, Func<string, Task<T>> action, bool allowMerge = false)
+    {
+        await _writeGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var snapshot = await OpenForHistoryAsync(target.Root, token).ConfigureAwait(false);
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapshot.Root));
+            if (!string.Equals(root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.Root)),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new InspectionException("repository_changed", "The selected working folder changed. Reopen it before writing.");
+            var gitDirectory = (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
+            if ((!allowMerge && Path.Exists(Path.Combine(gitDirectory, "MERGE_HEAD"))) ||
+                new[] { "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer" }
+                    .Any(name => Path.Exists(Path.Combine(gitDirectory, name))))
+                throw new InspectionException("operation_in_progress", "Finish or abort the Git operation before making changes here.");
+
+            var hooks = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"], token)).Output.TrimEnd('\r', '\n');
+            if (relevantHooks.Any(name => Path.Exists(Path.Combine(hooks, name))))
+                throw new InspectionException("hooks_configured", "This repository has Git hooks for write operations. Use your configured Git client.");
+
+            await VerifyWriteHeadAsync(root, target, token);
+            return await action(root);
+        }
+        finally { _writeGate.Release(); }
+    }
+
+    private async Task VerifyWriteHeadAsync(string root, RepositoryWriteTarget target, CancellationToken token)
+    {
+        var branch = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
+        var revision = await _git.RunAsync(root, ["rev-parse", "--verify", "HEAD"], token);
+        if ((branch.ExitCode == 0 ? branch.Output.TrimEnd('\r', '\n') : null) != target.Branch ||
+            (revision.ExitCode == 0 ? revision.Output.TrimEnd('\r', '\n') : null) != target.Revision)
+            throw new InspectionException("repository_changed", "The checked-out revision changed. Refresh before trying again.");
+    }
+
+    private async Task<CommitDraft> ReadStagedIndexAsync(string root, CancellationToken token)
+    {
+        var index = await RunAsync(root, ["--no-replace-objects", "diff", "--cached", "--raw", "--no-abbrev",
+            "--no-renames", "--no-ext-diff", "--no-textconv", "-z"], token);
+        return new CommitDraft(index.Output.Count(c => c == '\0') / 2, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(index.Output))));
+    }
+
+    private async Task WriteAsync(string root, IEnumerable<string> args, string failure, CancellationToken token, string? input = null)
+    {
+        var result = await _git.RunAsync(root, ["--no-replace-objects", "-c", "core.hooksPath=/dev/null",
+            "-c", "submodule.recurse=false", .. args], token, input);
+        if (result.ExitCode != 0) throw new InspectionException("git_write_failed", failure);
+    }
+
+    private static string ValidateWritePath(string root, string path)
+    {
+        path = RevisionPath.Normalize(root, path);
+        if (path.Split('/').Any(part => part.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+            part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+            throw new InspectionException("invalid_path", "Choose a changed repository file.");
+        var full = Path.GetFullPath(Path.Combine(root, path));
+        RejectLinks(root, full);
+        if (Directory.Exists(full)) throw new InspectionException("invalid_path", "Choose a file instead of a directory.");
+        return path;
+    }
+
+    private static bool IsUnmerged(FileChange file) => file.IsConflicted || file.IndexStatus == "U" || file.WorkingTreeStatus == "U" ||
+        (file.IndexStatus == file.WorkingTreeStatus && file.IndexStatus is "A" or "D");
+}

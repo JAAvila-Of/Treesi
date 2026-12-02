@@ -1,0 +1,133 @@
+using JAAvila.FluentOperations;
+using NUnit.Framework;
+using Treesi.Application;
+using Treesi.Domain;
+using Treesi.Git;
+
+namespace Treesi.Tests;
+
+[TestFixture]
+public sealed class RecentChangesTests
+{
+    [TestCase(false), TestCase(true)]
+    public async Task CatalogAndDeltasSeparateWorktreesAndRetainOtherChangedPaths(bool sha256)
+    {
+        using var fixture = new GitFixture(sha256); using var holder = new GitFixture(); var linked = Path.Combine(holder.Root, "worktree");
+        fixture.Git("branch", "inactive"); fixture.Git("worktree", "add", "-b", "linked", linked);
+        var git = new GitInspector(); var catalog = await git.CatalogAsync(fixture.Root);
+        catalog.Targets.Count.Test().Be(3);
+        var main = catalog.Targets.Single(target => target.Branch == "refs/heads/main");
+        var other = catalog.Targets.Single(target => target.Branch == "refs/heads/linked");
+        catalog.Targets.Single(target => target.Branch == "refs/heads/inactive").WorktreeRoot.Test().BeNull();
+        other.GitDirectory!.Contains("worktrees", StringComparison.Ordinal).Test().BeTrue();
+        var initial = await git.ChangesAsync(main, null, null);
+        fixture.Write("sample.txt", "first\nchanged\nlast\n"); fixture.Write("new.txt", "new");
+        var full = await git.ChangesAsync(main, initial, new(main.Id, [], Resync: true)); full.Files.Count.Test().Be(2);
+        fixture.Git("add", "new.txt");
+        var staged = await git.ChangesAsync(main, full, new(main.Id, ["new.txt"]));
+        staged.Files.Single(file => file.Path == "new.txt").IndexStatus.Test().Be("A");
+        staged.Files.Any(file => file.Path == "sample.txt").Test().BeTrue();
+        fixture.Write("sample.txt", "first\nchanged again\nlast\n");
+        var indexPath = Path.Combine(main.GitDirectory!, "index"); var before = File.ReadAllBytes(indexPath);
+        var next = await git.ChangesAsync(main, staged, new(main.Id, ["sample.txt"]));
+        var diff = await git.DiffAsync(next, "sample.txt", Comparison.WorkingTree, DiffOptions.Default);
+        diff.Patch.Contains("+changed again", StringComparison.Ordinal).Test().BeTrue();
+        File.ReadAllBytes(indexPath).SequenceEqual(before).Test().BeTrue();
+        (await git.ChangesAsync(other, null, null)).Files.Count.Test().Be(0);
+        fixture.Git("checkout", "--", "sample.txt");
+        var reverted = await git.ChangesAsync(main, next, new(main.Id, ["sample.txt"]));
+        reverted.Files.Count.Test().Be(1); reverted.Files.Single().Path.Test().Be("new.txt");
+    }
+
+    [Test]
+    public async Task RealFileEventsIncludeAtomicReplacementAndIgnoreRepositoryObjects()
+    {
+        using var fixture = new GitFixture(); var git = new GitInspector();
+        var target = (await git.CatalogAsync(fixture.Root)).Targets.Single();
+        var received = new TaskCompletionSource<RepositoryActivity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = new FileSystemActivitySource().Subscribe(target, activity =>
+        { if (activity.Paths.Contains("sample.txt")) received.TrySetResult(activity); });
+        fixture.Write("replacement.tmp", "first\nreplacement\nlast\n");
+        File.Move(Path.Combine(fixture.Root, "replacement.tmp"), Path.Combine(fixture.Root, "sample.txt"), true);
+        var activity = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        activity.TargetId.Test().Be(target.Id);
+        (await git.ChangesAsync(target, null, activity)).Files.Any(file => file.Path == "sample.txt").Test().BeTrue();
+        fixture.Write(".gitignore", "ignored/\n"); Directory.CreateDirectory(Path.Combine(fixture.Root, "ignored")); fixture.Write("ignored/generated.txt", "noise");
+        (await git.ChangesAsync(target, null, null)).Files.Any(file => file.Path.StartsWith("ignored/", StringComparison.Ordinal)).Test().BeFalse();
+        var beforeIgnoreChange = await git.ChangesAsync(target, null, null);
+        fixture.Write(".gitignore", "");
+        (await git.ChangesAsync(target, beforeIgnoreChange, new(target.Id, [".gitignore"]))).Files.Any(file => file.Path == "ignored/generated.txt").Test().BeTrue();
+    }
+
+    [Test]
+    public async Task SnapshotDiffRetainsConfigurationChecksAndRejectsRetargetedWorktrees()
+    {
+        using var fixture = new GitFixture(); var git = new GitInspector();
+        var target = (await git.CatalogAsync(fixture.Root)).Targets.Single();
+        var snapshot = await git.ChangesAsync(target, null, null);
+        fixture.Git("config", "filter.test.clean", "unexpected-command"); var rejected = false;
+        try { await git.DiffAsync(snapshot, "sample.txt", Comparison.WorkingTree, DiffOptions.Default); }
+        catch (InspectionException error) { rejected = error.Code == "unsafe_configuration"; }
+        rejected.Test().BeTrue(); fixture.Git("config", "--unset", "filter.test.clean");
+        var child = Path.Combine(fixture.Root, "child"); Directory.CreateDirectory(child); rejected = false;
+        try { await git.ChangesAsync(target with { WorktreeRoot = child }, null, null); }
+        catch (InspectionException error) { rejected = error.Code == "repository_changed"; }
+        rejected.Test().BeTrue();
+    }
+
+    [Test]
+    public async Task BurstsAreBoundedAndSingleConsumerDoesNotLoseEventsArrivingDuringARead()
+    {
+        var source = new Signals(); var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<IReadOnlyList<RepositoryActivity>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IReadOnlyList<RepositoryActivity>? initial = null; var calls = 0;
+        using var monitor = new RecentChangesMonitor(source, [new("one", "refs/heads/main", "/repo", null, null)], async (batch, token) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1) { initial = batch; first.TrySetResult(); await release.Task.WaitAsync(token); }
+            else second.TrySetResult(batch);
+        }, TimeSpan.FromMilliseconds(30));
+        for (var i = 0; i < 2000; i++) source.Send(new("one", ["file/" + i]));
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(5)); initial!.Single().Resync.Test().BeTrue();
+        initial!.Single().Paths.Count.Test().BeLessThanOrEqualTo(256);
+        source.Send(new("one", ["late.txt"])); release.TrySetResult();
+        (await second.Task.WaitAsync(TimeSpan.FromSeconds(5))).Single().Paths.Contains("late.txt").Test().BeTrue();
+        monitor.Dispose(); await monitor.Completion.WaitAsync(TimeSpan.FromSeconds(5)); source.Disposed.Test().BeTrue();
+        var count = calls; source.Send(new("one", ["after.txt"])); calls.Test().Be(count);
+    }
+    private sealed class Signals : IRepositoryActivitySource
+    {
+        private Action<RepositoryActivity>? _send; public bool Disposed;
+        public IDisposable Subscribe(RecentChangeTarget target, Action<RepositoryActivity> changed) { _send = changed; return new Stop(() => Disposed = true); }
+        public void Send(RepositoryActivity activity) { if (!Disposed) _send?.Invoke(activity); }
+        private sealed class Stop(Action stop) : IDisposable { public void Dispose() => stop(); }
+    }
+
+    [Test]
+    public void ObserverSeesEverySourceEventImmediatelyButNotResynchronization()
+    {
+        var source = new Signals(); var seen = new List<RepositoryActivity>();
+        var monitor = new RecentChangesMonitor(source, [new("one", "refs/heads/main", "/repo", null, null)], (_, _) => Task.CompletedTask,
+            TimeSpan.FromSeconds(30), observed: activity => { lock (seen) seen.Add(activity); });
+        for (var i = 0; i < 300; i++) source.Send(new("one", ["file/" + i]));
+        seen.Count.Test().Be(300);
+        seen.SelectMany(activity => activity.Paths).Distinct().Count().Test().Be(300);
+        monitor.Resynchronize();
+        seen.Count.Test().Be(300);
+        monitor.Dispose();
+        source.Send(new("one", ["after.txt"]));
+        seen.Count.Test().Be(300);
+    }
+
+    [Test]
+    public async Task NewSubscriptionsCanReconcileWithoutWaitingForAnotherDiskEvent()
+    {
+        var source = new Signals(); var received = new TaskCompletionSource<RepositoryActivity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var monitor = new RecentChangesMonitor(source, [new("one", "refs/heads/main", "/repo", null, null)], (batch, _) =>
+        { received.TrySetResult(batch.Single()); return Task.CompletedTask; }, TimeSpan.FromMilliseconds(10));
+        monitor.Resynchronize();
+        var activity = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        activity.Resync.Test().BeTrue(); activity.Metadata.Test().BeTrue(); activity.TargetId.Test().Be("one");
+        monitor.Dispose(); await monitor.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+}

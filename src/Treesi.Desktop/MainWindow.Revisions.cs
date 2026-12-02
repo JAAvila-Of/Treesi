@@ -12,58 +12,61 @@ public sealed partial class MainWindow
     private CancellationTokenSource? _comparingRevisions, _listingReferences;
     private string? _workingSelectedPath;
     private bool _isComparingRevisions;
+    private Control? _revisionPickerAnchor;
 
     private void InitializeRevisions()
     {
-        Required<Button>("CompareRevisionsButton").Click += (_, _) => OpenRevisionPicker();
-        Required<Button>("RevisionEndpointsButton").Click += (_, _) => { if (_historyCommit is null) OpenRevisionPicker(); else OpenCommitDetails(); };
-        Required<Button>("CancelRevisionButton").Click += (_, _) => CloseRevisionPicker();
+        Required<Button>("CompareRevisionsButton").Click += (_, _) => OpenRevisionPicker(Required<Button>("CompareRevisionsButton"));
+        Required<Button>("RevisionEndpointsButton").Click += (_, _) => { if (_historyCommit is null) OpenRevisionPicker(Required<Button>("RevisionEndpointsButton")); else OpenCommitDetails(); };
         Required<Button>("BackToRevisionDraftButton").Click += (_, _) => ShowReferencePicker(false);
         Required<Button>("BrowseRevisionReferencesButton").Click += (_, _) => PendingInspection = LoadReferencesAsync();
         Required<Button>("ApplyRevisionButton").Click += (_, _) => PendingInspection = ApplyRevisionDraftAsync();
-        Required<Button>("ReturnToWorkingButton").Click += (_, _) => { if (_snapshot is not null) PendingInspection = OpenRepositoryAsync(_snapshot.Root); };
+        Required<Button>("ReturnToWorkingButton").Click += (_, _) => { if (_snapshot is not null) PendingInspection = OpenWorkingRepositoryAsync(_snapshot.Root); };
         Required<Button>("SwapRevisionsButton").Click += (_, _) =>
         {
-            var from = Required<TextBox>("BaseRevisionInput"); var to = Required<TextBox>("TargetRevisionInput");
+            var from = Required<SearchablePicker>("BaseRevisionInput"); var to = Required<SearchablePicker>("TargetRevisionInput");
             (from.Text, to.Text) = (to.Text, from.Text);
         };
         Required<Button>("UseReferenceAsBaseButton").Click += (_, _) => UseReference("BaseRevisionInput");
         Required<Button>("UseReferenceAsTargetButton").Click += (_, _) => UseReference("TargetRevisionInput");
         Required<ListBox>("RevisionReferencesList").SelectionChanged += (_, _) => UpdateReferenceActions();
+        InitializeCompareChoices();
     }
 
-    private void OpenRevisionPicker()
+    private void OpenRevisionPicker(Control? anchor = null)
     {
         if (_snapshot is null || _revisions is null) return;
+        _revisionPickerAnchor = anchor ?? Required<Button>("CompareRevisionsButton");
         Required<Control>("CommitDetailsPanel").IsVisible = false;
         CloseComparisonOptions(false);
         var current = _revisionComparison?.Endpoints;
-        Required<TextBox>("BaseRevisionInput").Text = current?.BaseName ?? "HEAD~1";
-        Required<TextBox>("TargetRevisionInput").Text = current?.TargetName ?? "HEAD";
-        Required<ComboBox>("RevisionModeSelector").SelectedIndex = (int)(current?.Mode ?? RevisionComparisonMode.Direct);
+        Required<SearchablePicker>("BaseRevisionInput").Text = current?.BaseName ?? "HEAD~1";
+        Required<SearchablePicker>("TargetRevisionInput").Text = current?.TargetName ?? "HEAD";
+        Required<SearchablePicker>("RevisionModeSelector").SelectedIndex = (int)(current?.Mode ?? RevisionComparisonMode.Direct);
         Required<Control>("RevisionError").IsVisible = false;
         Required<Control>("ReturnToWorkingButton").IsVisible = current is not null;
         ShowReferencePicker(false);
         Required<Control>("RevisionPanel").IsVisible = true;
-        var input = Required<TextBox>("BaseRevisionInput"); input.Focus(); input.SelectAll();
-        _motion.Reveal(Required<Control>("RevisionPanel"));
+        Required<Border>("RevisionPanel").Focus();
+        ApplyComparisonChoiceFilter();
+        PendingInspection = LoadComparisonChoicesAsync();
     }
 
     private void CloseRevisionPicker(bool cancel = true, bool focus = true)
     {
         if (cancel) _comparingRevisions?.Cancel();
-        _listingReferences?.Cancel();
+        _listingReferences?.Cancel(); _loadingCrossCommits?.Cancel();
+        foreach (var name in new[] { "BaseRevisionInput", "TargetRevisionInput", "RevisionModeSelector", "ComparisonTypeSelector", "ComparisonBaseBranch", "ComparisonTargetBranch", "WorkingComparisonSelector" }) Required<SearchablePicker>(name).IsDropDownOpen = false;
         Required<Control>("RevisionPanel").IsVisible = false;
         if (focus)
         {
-            if (_revisionComparison is not null) Required<Button>("RevisionEndpointsButton").Focus();
-            else Required<Button>("CompareRevisionsButton").Focus();
+            (_revisionPickerAnchor ?? Required<Button>("CompareRevisionsButton")).Focus();
         }
     }
 
     private void ShowReferencePicker(bool show)
     {
-        Required<Grid>("RevisionPanelLayout").Height = show || Required<Control>("RevisionError").IsVisible ? 400 : 320;
+        Required<Grid>("RevisionPanelLayout").Height = show ? 360 : CompareType == 3 ? 360 : CompareType == 5 ? 210 : 270;
         Required<Control>("RevisionDraft").IsVisible = !show;
         Required<Control>("RevisionDraftActions").IsVisible = !show;
         Required<Control>("RevisionReferencePicker").IsVisible = show;
@@ -72,15 +75,15 @@ public sealed partial class MainWindow
         if (Required<Control>("RevisionPanel").IsVisible)
         {
             if (show) Required<Button>("BackToRevisionDraftButton").Focus();
-            else Required<TextBox>("BaseRevisionInput").Focus();
+            else Required<SearchablePicker>("BaseRevisionInput").Focus();
         }
     }
 
     private void UseReference(string input)
     {
         if (Required<ListBox>("RevisionReferencesList").SelectedItem is not RevisionReference selected) return;
-        Required<TextBox>(input).Text = selected.Name;
-        ShowReferencePicker(false); Required<TextBox>(input).Focus();
+        Required<SearchablePicker>(input).Text = selected.Name;
+        ShowReferencePicker(false); Required<SearchablePicker>(input).Focus();
     }
 
     private void UpdateReferenceActions()
@@ -117,8 +120,9 @@ public sealed partial class MainWindow
 
     private async Task ApplyRevisionDraftAsync()
     {
-        var selection = new RevisionSelection(Required<TextBox>("BaseRevisionInput").Text ?? "", Required<TextBox>("TargetRevisionInput").Text ?? "",
-            (RevisionComparisonMode)Required<ComboBox>("RevisionModeSelector").SelectedIndex);
+        if (CompareType < 0) { ShowRevisionError("Choose a comparison type from the searchable list."); return; }
+        var selection = new RevisionSelection(Required<SearchablePicker>("BaseRevisionInput").Text ?? "", Required<SearchablePicker>("TargetRevisionInput").Text ?? "",
+            (RevisionComparisonMode)Required<SearchablePicker>("RevisionModeSelector").SelectedIndex);
         try { selection.Validate(); }
         catch (InspectionException error) { ShowRevisionError(error.Message); return; }
         await CompareRevisionsAsync(selection);
@@ -126,12 +130,13 @@ public sealed partial class MainWindow
 
     private async Task CompareRevisionsAsync(RevisionSelection selection, RevisionEndpoints? pinned = null, CommitDetail? commit = null, int parent = 1, string? preferredPath = null)
     {
+        if (!_readingRecentCommit) ExitRecentChanges();
         if (_snapshot is null || _revisions is null) return;
         Cancel(); SaveCurrentWorkspace();
         _comparingRevisions?.Dispose();
         var cancellation = _comparingRevisions = new CancellationTokenSource();
         var root = _snapshot.Root;
-        var preferred = preferredPath ?? (_files.SelectedItem as ChangedFileItem)?.Path;
+        var preferred = preferredPath ?? _files.SelectedFile?.Path;
         var working = _revisionComparison is null ? preferred : _workingSelectedPath;
         _isComparingRevisions = true; SetRevisionInputAvailability(false);
         Required<Control>("RevisionError").IsVisible = false;
@@ -143,14 +148,18 @@ public sealed partial class MainWindow
             var comparison = await _revisions.CompareAsync(endpoints, cancellation.Token);
             if (_closed || cancellation.IsCancellationRequested || _comparingRevisions != cancellation || _snapshot?.Root != root) return;
             _revisionComparison = comparison; _workingSelectedPath = working;
+            _detailCommit = null;
             _historyCommit = commit; _historyParent = parent;
+            if (commit is null) ShowHistorySidebar(false);
             _allFiles = comparison.Files.Select(file => new FileChange(file.Path, null, ".", file.Status)).ToArray();
             _updatingFiles = true; _filter.Text = ""; _updatingFiles = false;
             _fileCount.Text = comparison.Files.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
             UpdateRevisionChrome(); ShowComparison(); CloseRevisionPicker(false, false);
             _isComparingRevisions = false;
             FilterFiles(preferred);
-            await PendingInspection;
+            var diff = PendingInspection;
+            PendingComparisonCommits = LoadComparisonCommitsAsync();
+            await Task.WhenAll(diff, PendingComparisonCommits);
         }
         catch (OperationCanceledException) { if (_comparingRevisions == cancellation && !_closed) _status.Text = "Revision comparison cancelled; no new comparison was loaded."; }
         catch (Exception error)
@@ -175,7 +184,7 @@ public sealed partial class MainWindow
     private void ShowRevisionError(string message)
     {
         var error = Required<TextBlock>("RevisionError"); error.Text = message; error.IsVisible = true;
-        Required<Grid>("RevisionPanelLayout").Height = 400;
+        Required<Grid>("RevisionPanelLayout").Height = 460;
         _status.Text = "Revision comparison stopped; the previous comparison remains available.";
     }
 
@@ -191,6 +200,8 @@ public sealed partial class MainWindow
     private void ClearRevisionComparison()
     {
         _revisionComparison = null; _workingSelectedPath = null;
+        _detailCommit = null;
+        _readingComparisonCommits?.Cancel(); _comparisonCommitPage = null; RenderComparisonCommits();
         ResetHistory();
         UpdateRevisionChrome();
     }
@@ -202,7 +213,7 @@ public sealed partial class MainWindow
         var button = Required<Button>("RevisionEndpointsButton"); button.IsVisible = endpoints is not null;
         Required<TextBlock>("ChangesHeading").Text = endpoints is null ? "Changed files" : "Between commits";
         Required<TextBlock>("WorkspaceScopeHint").Text = endpoints is null ? "Local changes · read only" : "Pinned local commits";
-        Required<TextBlock>("WorkspaceContext").Text = endpoints is null ? "Changes" : "Revisions";
+        UpdateComparisonSidebar();
         if (endpoints is null) return;
         var kind = endpoints.IsRootComparison ? "Empty tree" : _historyCommit is not null ? $"Parent {_historyParent}" : endpoints.Mode == RevisionComparisonMode.MergeBase ? "Merge base" : "Direct";
         button.Content = endpoints.IsRootComparison ? $"Empty tree → {endpoints.TargetCommitId[..6]}" : $"{kind} {endpoints.EffectiveBaseCommitId[..6]} → {endpoints.TargetCommitId[..6]}";
@@ -214,8 +225,9 @@ public sealed partial class MainWindow
 
     private Task RefreshWorkspaceAsync()
     {
+        if (_recentVisible) return RefreshRecentSelectionAsync(force: true);
         if (_revisionComparison is { Endpoints: var endpoints })
             return CompareRevisionsAsync(new(endpoints.BaseName, endpoints.TargetName, endpoints.Mode), _historyCommit is null ? null : endpoints, _historyCommit, _historyParent);
-        return _snapshot is null ? Task.CompletedTask : OpenRepositoryAsync(_snapshot.Root);
+        return _snapshot is null ? Task.CompletedTask : OpenWorkingRepositoryAsync(_snapshot.Root);
     }
 }

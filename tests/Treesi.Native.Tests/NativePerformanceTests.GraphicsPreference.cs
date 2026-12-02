@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
 using OpenQA.Selenium;
@@ -36,31 +35,31 @@ public sealed partial class NativePerformanceTests
                 var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(executable)! };
                 start.ArgumentList.Add(fixture.SamplePath);
                 using var process = Process.Start(start) ?? throw new InvalidOperationException("The owned product did not start.");
-                WindowsDriver? owner = null; WindowsDriver? dialog = null;
+                WindowsDriver? owner = null;
                 try
                 {
                     await WaitForWindowAsync(process); var handle = process.MainWindowHandle;
                     owner = AttachGraphicsWindow(handle);
+                    WaitUntil(() => !owner.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+                    WaitUntil(() => Element(owner, "GraphCommits").Displayed && Element(owner, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
+                    OpenWorkingComparison(owner);
                     WaitUntil(() => Element(owner, "FileTitle").Text == "sample.txt" && Element(owner, "SettingsButton").Displayed);
+                    Element(owner, "SettingsButton").Click();
+                    owner.FindElements(By.Name("General")).First(item => item.Displayed).Click();
                     Element(owner, "ThemeSelector").Click();
                     WaitUntil(() => owner.FindElements(By.Name(theme)).Any(item => item.Displayed));
                     owner.FindElements(By.Name(theme)).First(item => item.Displayed).Click();
-                    Element(owner, "SettingsButton").Click();
-                    var popup = IntPtr.Zero;
-                    WaitUntil(() => { popup = GetWindow(handle, 6); return popup != IntPtr.Zero && popup != handle; });
-                    GetWindowThreadProcessId(popup, out var popupPid);
-                    ((int)popupPid).Test().Be(process.Id);
-                    dialog = AttachGraphicsWindow(popup);
-                    Element(dialog, "GraphicsCurrentMode").Text.Test().Be("Current session: " + active);
+                    owner.FindElements(By.Name("Graphics")).First(item => item.Displayed).Click();
+                    Element(owner, "GraphicsCurrentMode").Text.Test().Be("Current session: " + active);
                     await Task.Delay(250);
-                    dialog.GetScreenshot().SaveAsFile(Path.Combine(directory, "graphics-settings-" + sequence + "-" + theme.ToLowerInvariant() + ".png"));
-                    if (next.Length == 0) Element(dialog, "CancelGraphicsSettingsButton").Click();
+                    owner.GetScreenshot().SaveAsFile(Path.Combine(directory, "graphics-settings-" + sequence + "-" + theme.ToLowerInvariant() + ".png"));
+                    if (next.Length == 0) Element(owner, "GraphicsModeSelector").SendKeys(Keys.Escape);
                     else
                     {
-                        Element(dialog, "GraphicsModeSelector").Click();
-                        WaitUntil(() => dialog.FindElements(By.Name(next)).Any(item => item.Displayed));
-                        dialog.FindElements(By.Name(next)).First(item => item.Displayed).Click();
-                        Element(dialog, "SaveGraphicsSettingsButton").Click();
+                        Element(owner, "GraphicsModeSelector").Click();
+                        WaitUntil(() => owner.FindElements(By.Name(next)).Any(item => item.Displayed));
+                        owner.FindElements(By.Name(next)).First(item => item.Displayed).Click();
+                        Element(owner, "SaveGraphicsSettingsButton").Click();
                         WaitUntil(() => Element(owner, "OperationStatus").Text.Contains("Restart Treesi", StringComparison.Ordinal));
                     }
                     WaitUntil(() => Element(owner, "SettingsButton").GetAttribute("HasKeyboardFocus").Equals("true", StringComparison.OrdinalIgnoreCase));
@@ -68,16 +67,11 @@ public sealed partial class NativePerformanceTests
                 }
                 finally
                 {
-                    try { dialog?.Quit(); }
+                    try { owner?.Quit(); }
                     finally
                     {
-                        dialog?.Dispose();
-                        try { owner?.Quit(); }
-                        finally
-                        {
-                            owner?.Dispose();
-                            if (!process.HasExited) { process.CloseMainWindow(); if (!process.WaitForExit(5000)) { process.Kill(true); process.WaitForExit(5000); } }
-                        }
+                        owner?.Dispose();
+                        if (!process.HasExited) { process.CloseMainWindow(); if (!process.WaitForExit(5000)) { process.Kill(true); process.WaitForExit(5000); } }
                     }
                 }
             }
@@ -93,6 +87,4 @@ public sealed partial class NativePerformanceTests
         return new WindowsDriver(new Uri("http://127.0.0.1:4723"), options, TimeSpan.FromSeconds(60));
     }
 
-    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr handle, uint command);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
 }

@@ -36,15 +36,20 @@ public sealed class SourceWorkspaceTests
         {
             window.Show(); Get<CheckBox>(window, "ReduceMotionToggle").IsChecked = true; await window.OpenRepositoryAsync(Root);
             Get<TabStrip>(window, "DiffModeSelector").SelectedIndex = split ? 1 : 0;
+            await window.PendingDiffSyntax;
             Dispatcher.UIThread.RunJobs();
             SaveFrame(window, $"source-{theme}-{(split ? "split" : "unified")}.png");
             var editor = Get<TextEditor>(window, split ? "AfterEditor" : "DiffEditor");
             var elements = editor.TextArea.TextView.VisualLines.SelectMany(line => line.Elements).ToArray();
             elements.Any(element => (element.TextRunProperties.ForegroundBrush as ISolidColorBrush)?.Color == Color(window, "Code.Keyword")).Test().BeTrue();
             elements.Any(element => (element.TextRunProperties.BackgroundBrush as ISolidColorBrush)?.Color == Color(window, "Diff.AddInline")).Test().BeTrue();
+            var interpolation = editor.Text.IndexOf("512", StringComparison.Ordinal);
+            editor.TextArea.TextView.VisualLines.Any(line => line.Elements.Any(element =>
+                line.FirstDocumentLine.Offset + element.RelativeTextOffset == interpolation &&
+                (element.TextRunProperties.ForegroundBrush as ISolidColorBrush)?.Color == Color(window, "Code.Number"))).Test().BeTrue();
             (CountPixels(window, Color(window, "Diff.AddInline")) > 10).Test().BeTrue();
-            foreach (var foreground in new[] { "Text.Primary", "Code.Keyword", "Code.String", "Code.Number", "Code.Comment" })
-                foreach (var background in new[] { "Diff.Canvas", "Diff.AddBackground", "Diff.RemoveBackground", "Diff.AddInline", "Diff.RemoveInline" })
+            foreach (var foreground in Enum.GetValues<CodeTokenKind>().Select(kind => $"Code.{kind}").Prepend("Text.Primary"))
+                foreach (var background in new[] { "Diff.Canvas", "Diff.AddBackground", "Diff.RemoveBackground", "Diff.AddInline", "Diff.RemoveInline", "Diff.ModifiedBackground", "Diff.ModifiedInline", "Diff.DeletedBackground" })
                     (Contrast(Color(window, foreground), Color(window, background)) >= 4.5).Test().BeTrue();
             var body = Get<Control>(window, "WorkspaceFrame").Bounds; var canvas = Get<Control>(window, "DiffSurface").Bounds;
             (canvas.Height >= body.Height * .80 && canvas.Width * canvas.Height >= body.Width * body.Height * .60).Test().BeTrue();
@@ -66,10 +71,10 @@ public sealed class SourceWorkspaceTests
             var editor = Get<TextEditor>(window, "DiffEditor"); editor.Select(editor.Text.IndexOf("InspectAsync", StringComparison.Ordinal), 12);
             Get<TextBox>(window, "DiffSearch").Text = "InspectAsync"; var selection = editor.SelectedText; var calls = inspector.Calls;
             Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "CodeColorsToggle").IsChecked = false; Get<CheckBox>(window, "InlineChangesToggle").IsChecked = false;
-            Click(window, "CancelDiffOptionsButton"); Click(window, "DiffOptionsButton");
+            ModalTestActions.Dismiss(window); Click(window, "DiffOptionsButton");
             Get<CheckBox>(window, "CodeColorsToggle").IsChecked.Test().Be(true); Get<CheckBox>(window, "InlineChangesToggle").IsChecked.Test().Be(true);
             Get<CheckBox>(window, "CodeColorsToggle").IsChecked = false; Get<CheckBox>(window, "InlineChangesToggle").IsChecked = false;
-            foreach (var name in new[] { "CodeColorsToggle", "InlineChangesToggle", "ApplyDiffOptionsButton", "CancelDiffOptionsButton" })
+            foreach (var name in new[] { "CodeColorsToggle", "InlineChangesToggle", "ApplyDiffOptionsButton" })
             {
                 var control = Get<Control>(window, name); window.CaptureRenderedFrame()?.Dispose(); var point = control.TranslatePoint(default, window)!.Value;
                 (point.Y >= 0 && point.Y + control.Bounds.Height <= window.ClientSize.Height).Test().BeTrue();
@@ -127,7 +132,7 @@ public sealed class SourceWorkspaceTests
             Context("public sealed class RevisionInspector"); Context("{"); Context("    // Read local changes without opening an editor.");
             Context("    public async Task<Snapshot> InspectAsync(string path)"); Context("    {");
             Change("        var context = 3;", "        var context = 7;");
-            Change("        var mode = \"working\";", "        var mode = \"revisions\";");
+            Change("        var mode = \"working\";", "        var mode = $\"revisions: {512}\";");
             Context(""); Context("        return await reader.ReadAsync(path, context, mode);"); Context("    }"); Context("}");
             var header = $"@@ -1,{oldRow - 1} +1,{newRow - 1} @@";
             var patch = "diff --git a/RevisionInspector.cs b/RevisionInspector.cs\n--- a/RevisionInspector.cs\n+++ b/RevisionInspector.cs\n" + header + "\n" +

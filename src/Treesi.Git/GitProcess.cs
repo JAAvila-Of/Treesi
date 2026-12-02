@@ -6,50 +6,35 @@ using Treesi.Domain;
 namespace Treesi.Git;
 
 internal sealed record GitResult(int ExitCode, string Output);
-
-internal sealed class GitProcess(string executable, TimeSpan timeout)
+internal sealed class GitNetworkOptions(string protocol, string? authorization)
 {
-    internal const int OutputLimit = 2 * 1024 * 1024;
+    public string Protocol { get; } = protocol;
+    public string? Authorization { get; } = authorization;
+}
+
+/// <param name="userBaseline">Optional configuration file standing in for global configuration; see <see cref="GitLineEndings"/>.</param>
+internal sealed class GitProcess(string executable, TimeSpan timeout, string? userBaseline = null)
+{
+    /// <summary>Room for a full-context patch of the largest previewable file.</summary>
+    internal const int OutputLimit = 2 * TextPreview.ByteLimit;
+    public string? UserBaseline => userBaseline;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public async Task<GitResult> RunAsync(string directory, IEnumerable<string> arguments,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string? input = null, GitNetworkOptions? network = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
-        var start = new ProcessStartInfo(executable)
-        {
-            WorkingDirectory = directory,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
-            start.Environment.Remove(key);
-        start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
-        start.Environment["GIT_CONFIG_GLOBAL"] = OperatingSystem.IsWindows() ? "NUL" : "/dev/null";
-        start.Environment["GIT_TERMINAL_PROMPT"] = "0";
-        start.Environment["GIT_NO_LAZY_FETCH"] = "1";
-        start.Environment["GIT_ALLOW_PROTOCOL"] = "";
-        start.Environment["GIT_PAGER"] = "";
-        start.Environment["LC_ALL"] = "C";
-        foreach (var arg in new[] { "--no-pager", "--no-optional-locks", "--literal-pathspecs",
-                     "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
-                     "-c", "core.quotePath=false", "-c", "color.ui=false",
-                     "-c", "diff.external=", "-c", "maintenance.auto=false", "-c", "gc.auto=0" }.Concat(arguments))
-            start.ArgumentList.Add(arg);
+        var start = CreateStart(directory, arguments, network);
 
         using var process = new Process { StartInfo = start };
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!process.Start()) throw new InspectionException("git_unavailable", "Git could not be started.");
-            process.StandardInput.Close();
             var output = ReadAsync(process.StandardOutput.BaseStream, OutputLimit, process, deadline.Token);
             var error = ReadAsync(process.StandardError.BaseStream, 64 * 1024, process, deadline.Token);
-            await Task.WhenAll(output, error, process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
+            await Task.WhenAll(output, error, WriteInputAsync(process, input, deadline.Token), process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
             return new(process.ExitCode, StrictUtf8.GetString(await output.ConfigureAwait(false)));
         }
         catch (Win32Exception)
@@ -71,6 +56,95 @@ internal sealed class GitProcess(string executable, TimeSpan timeout)
         }
     }
 
+    /// <summary>
+    /// Runs Git and hands its standard output to <paramref name="consume"/> as it arrives, so a reader that needs only part
+    /// of a large output never holds all of it. When the consumer returns before the output ends, Git is stopped and the
+    /// result reports <c>Stopped</c>.
+    /// </summary>
+    public async Task<(int ExitCode, bool Stopped)> RunStreamingAsync(string directory, IEnumerable<string> arguments,
+        Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        using var process = new Process { StartInfo = CreateStart(directory, arguments, null) };
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!process.Start()) throw new InspectionException("git_unavailable", "Git could not be started.");
+            process.StandardInput.Close();
+            var error = ReadAsync(process.StandardError.BaseStream, 64 * 1024, process, deadline.Token);
+            await consume(process.StandardOutput.BaseStream, deadline.Token).ConfigureAwait(false);
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                try { await error.ConfigureAwait(false); } catch (Exception failure) when (failure is IOException or InspectionException or OperationCanceledException) { }
+                return (0, true);
+            }
+            await Task.WhenAll(error, process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
+            return (process.ExitCode, false);
+        }
+        catch (Win32Exception)
+        {
+            throw new InspectionException("git_unavailable", "Git was not found. Install Git and make it available on PATH.");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new InspectionException("timeout", "Git exceeded the inspection time limit. No complete result is available.");
+        }
+        finally
+        {
+            try { if (process.Id > 0 && !process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    private ProcessStartInfo CreateStart(string directory, IEnumerable<string> arguments, GitNetworkOptions? network)
+    {
+        var start = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            start.Environment.Remove(key);
+        start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+        start.Environment["GIT_CONFIG_GLOBAL"] = userBaseline ?? (OperatingSystem.IsWindows() ? "NUL" : "/dev/null");
+        start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        start.Environment["GIT_NO_LAZY_FETCH"] = "1";
+        start.Environment["GIT_ALLOW_PROTOCOL"] = network?.Protocol ?? "";
+        if (network is not null)
+        {
+            start.Environment.Remove("SSH_ASKPASS");
+            start.Environment["GIT_ASKPASS"] = "";
+            if (network.Authorization is not null)
+            {
+                start.Environment["GIT_CONFIG_COUNT"] = "1";
+                start.Environment["GIT_CONFIG_KEY_0"] = "http.extraHeader";
+                start.Environment["GIT_CONFIG_VALUE_0"] = network.Authorization;
+            }
+        }
+        start.Environment["GIT_PAGER"] = "";
+        start.Environment["LC_ALL"] = "C";
+        foreach (var arg in new[] { "--no-pager", "--no-optional-locks", "--literal-pathspecs",
+                     "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+                     "-c", "core.quotePath=false", "-c", "color.ui=false",
+                     "-c", "diff.external=", "-c", "maintenance.auto=false", "-c", "gc.auto=0" }.Concat(arguments))
+            start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    private static async Task WriteInputAsync(Process process, string? input, CancellationToken token)
+    {
+        using var stream = process.StandardInput.BaseStream;
+        if (input is null) return;
+        try { await stream.WriteAsync(Encoding.UTF8.GetBytes(input), token).ConfigureAwait(false); }
+        catch (IOException) when (process.HasExited) { }
+    }
+
     private static async Task<byte[]> ReadAsync(Stream stream, int limit, Process process, CancellationToken token)
     {
         using var output = new MemoryStream();
@@ -80,7 +154,7 @@ internal sealed class GitProcess(string executable, TimeSpan timeout)
             if (output.Length + count > limit)
             {
                 try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-                throw new InspectionException("output_limit", "Inspection output exceeded the 2 MiB safety limit. Narrow the selection.");
+                throw new InspectionException("output_limit", "Inspection output exceeded the 16 MiB safety limit. Narrow the selection.");
             }
             output.Write(buffer, 0, count);
         }

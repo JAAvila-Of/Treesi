@@ -42,7 +42,8 @@ public sealed partial class NativePerformanceTests
             options.AddAdditionalAppiumOption("shouldCloseApp", false);
             options.AddAdditionalAppiumOption("newCommandTimeout", 300);
             driver = new WindowsDriver(new Uri("http://127.0.0.1:4723"), options, TimeSpan.FromSeconds(60));
-            WaitUntil(() => Element(driver, "DiffSearch").Enabled && Element(driver, "FileTitle").Text == "sample.txt");
+            WaitUntil(() => !driver.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+            WaitUntil(() => Element(driver, "GraphCommits").Displayed && Element(driver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
             LoadGraph1000(driver);
             phases.Add(new("one-tab-graph", 1, await ObserveIdleAsync(process)));
             for (var index = 1; index < roots.Length; index++)
@@ -53,7 +54,7 @@ public sealed partial class NativePerformanceTests
                 FocusNative(driver, "RefreshWorktreesButton");
                 SendNativeKeys(driver, new[] { 0x09, 0x09, 0x24 }.Concat(Enumerable.Repeat(0x28, index)).ToArray());
                 Element(driver, "OpenWorktreeButton").Click();
-                WaitUntil(() => Element(driver, "RepositoryName").Text == Path.GetFileName(root) && Element(driver, "DiffSearch").Displayed && Element(driver, "DiffSearch").Enabled);
+                WaitUntil(() => Element(driver, "RepositoryName").Text == Path.GetFileName(root) && Element(driver, "GraphCommits").Displayed && Element(driver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
                 LoadGraph1000(driver);
             }
             phases.Add(new("eight-tabs-graphs", 8, await ObserveIdleAsync(process)));
@@ -62,7 +63,7 @@ public sealed partial class NativePerformanceTests
                 {
                     var expected = Path.GetFileName(roots[index]);
                     NativeShortcut(driver, 0x09);
-                    WaitUntil(() => Element(driver, "RepositoryName").Text == expected && Element(driver, "GraphReviewButton").Displayed && !Element(driver, "MoreGraphButton").Enabled);
+                    WaitUntil(() => Element(driver, "RepositoryName").Text == expected && Element(driver, "GraphCommits").Displayed && !Element(driver, "MoreGraphButton").Enabled);
                     visited.Add(expected);
                 }
             visited.Count.Test().Be(8);
@@ -72,7 +73,7 @@ public sealed partial class NativePerformanceTests
             {
                 NativeShortcut(driver, 0x57);
                 var expected = Path.GetFileName(roots[index - 1]);
-                WaitUntil(() => Element(driver, "RepositoryName").Text == expected && Element(driver, "GraphReviewButton").Displayed);
+                WaitUntil(() => Element(driver, "RepositoryName").Text == expected && Element(driver, "GraphCommits").Displayed);
             }
             FocusNative(driver, "GraphFindInput");
             phases.Add(new("one-tab-after-closing-seven-search-focus-long-idle", 1, await ObserveIdleAsync(process, 60, 1000)));
@@ -139,7 +140,7 @@ public sealed partial class NativePerformanceTests
     private static void LoadGraph1000(WindowsDriver driver)
     {
         Element(driver, "GraphViewButton").Click();
-        WaitUntil(() => Element(driver, "GraphNotice").Text.StartsWith("200 commits", StringComparison.Ordinal) && Element(driver, "GraphReviewButton").Enabled);
+        WaitUntil(() => Element(driver, "GraphNotice").Text.StartsWith("200 commits", StringComparison.Ordinal) && Element(driver, "GraphCommits").Displayed);
         foreach (var count in new[] { 400, 600, 800, 1000 })
         {
             Element(driver, "MoreGraphButton").Click();

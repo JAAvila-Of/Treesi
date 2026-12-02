@@ -53,9 +53,31 @@ public sealed class FullContextWorkspaceTests
             Click(window, "NextBlockButton"); Click(window, "NextBlockButton");
             var selected = Get<TextEditor>(window, split ? "BeforeEditor" : "DiffEditor").SelectedText;
             selected.Contains("return requested;", StringComparison.Ordinal).Test().BeTrue();
-            ApplyFull(window, false); await window.PendingInspection;
+            // Full context lives only in Options; the header keeps no duplicate switch.
+            window.FindControl<CheckBox>("WorkspaceFullContext").Test().BeNull();
+            ApplyFull(window, false);
+            await window.PendingInspection;
             Get<TextEditor>(window, split ? "BeforeEditor" : "DiffEditor").Text.Contains("using System;", StringComparison.Ordinal).Test().BeFalse();
             inspector.Options.Last().FullContext.Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FullContextShowsAFileOfSeveralHundredThousandCharacters()
+    {
+        var rows = Enumerable.Range(1, 12000).Select(row => new DiffLine(DiffLineKind.Context, row, row, $"        var value{row} = Compute({row}); // padding to a realistic width")).ToList();
+        rows[6000] = new(DiffLineKind.Added, null, 6001, "        var changed = true;");
+        var patch = "diff --git a/ReviewPreferences.cs b/ReviewPreferences.cs\n@@ -1,12000 +1,12000 @@\n" + string.Join("\n", rows.Select(line => " " + line.Text)) + "\n";
+        (patch.Length > 600_000).Test().BeTrue();
+        var inspector = new Inspector { Large = new FileDiff("ReviewPreferences.cs", Comparison.WorkingTree, patch, false, [new("@@ -1,12000 +1,12000 @@", rows)]) };
+        var window = Create(inspector);
+        try
+        {
+            window.Show(); await window.OpenRepositoryAsync(Root);
+            ApplyFull(window, true); await window.PendingInspection; Dispatcher.UIThread.RunJobs();
+            Get<TextEditor>(window, "DiffEditor").Text.Contains("var value12000 = Compute(12000);", StringComparison.Ordinal).Test().BeTrue();
+            Get<TextBlock>(window, "OperationStatus").Text!.Contains("limit", StringComparison.Ordinal).Test().BeFalse();
         }
         finally { window.Close(); }
     }
@@ -73,7 +95,7 @@ public sealed class FullContextWorkspaceTests
                 ApplyFull(window, true); await window.PendingInspection;
                 Get<TextEditor>(window, "DiffEditor").Text.Test().Be(previous); Get<TextEditor>(window, "DiffEditor").IsVisible.Test().BeTrue();
                 Get<TextBlock>(window, "OperationStatus").Text!.Contains("Previous comparison retained", StringComparison.Ordinal).Test().BeTrue();
-                Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "FullContextToggle").IsChecked.Test().Be(false); Click(window, "CancelDiffOptionsButton");
+                Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "FullContextToggle").IsChecked.Test().Be(false); ModalTestActions.Dismiss(window);
                 Get<TextBox>(window, "DiffSearch").IsEnabled.Test().BeTrue();
             }
         }
@@ -93,7 +115,7 @@ public sealed class FullContextWorkspaceTests
             Get<TextEditor>(window, "DiffEditor").Text.Test().Be(previous);
             inspector.Delayed = new(); ApplyFull(window, true); pending = window.PendingInspection;
             Click(window, "CancelButton"); inspector.Delayed.SetException(new InspectionException("output_limit", "Late limit failure.")); await pending;
-            Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "FullContextToggle").IsChecked.Test().Be(false); Click(window, "CancelDiffOptionsButton");
+            Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "FullContextToggle").IsChecked.Test().Be(false); ModalTestActions.Dismiss(window);
             inspector.Delayed = new(); ApplyFull(window, true); pending = window.PendingInspection;
             await window.OpenRepositoryAsync(Root + "-other");
             inspector.Delayed.SetResult(Inspector.Diff(new(FullContext: true))); await pending;
@@ -126,7 +148,7 @@ public sealed class FullContextWorkspaceTests
         {
             window.Show(); await window.OpenRepositoryAsync(Root); var calls = inspector.Options.Count;
             Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "FullContextToggle").IsChecked = true;
-            Get<TextBox>(window, "ContextLinesInput").IsEnabled.Test().BeFalse(); Click(window, "CancelDiffOptionsButton");
+            Get<TextBox>(window, "ContextLinesInput").IsEnabled.Test().BeFalse(); ModalTestActions.Dismiss(window);
             inspector.Options.Count.Test().Be(calls);
             Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "FullContextToggle").IsChecked.Test().Be(false);
             Get<CheckBox>(window, "FullContextToggle").IsChecked = true; Click(window, "ResetDiffOptionsButton");
@@ -174,13 +196,15 @@ public sealed class FullContextWorkspaceTests
         public List<DiffOptions> Options { get; } = [];
         public InspectionException? Error { get; set; }
         public bool Oversized { get; set; }
+        public FileDiff? Large { get; set; }
         public TaskCompletionSource<FileDiff>? Delayed { get; set; }
         public Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default) => Task.FromResult(new RepositorySnapshot(path, "ReviewPreferences.cs", [new("ReviewPreferences.cs", null, ".", "M")]));
         public Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison, CancellationToken cancellationToken = default, DiffOptions? options = null)
         {
             options ??= DiffOptions.Default; Options.Add(options);
+            if (options.FullContext && Large is not null) return Task.FromResult(Large with { Options = options });
             if (options.FullContext && Error is not null) return Task.FromException<FileDiff>(Error);
-            if (options.FullContext && Oversized) return Task.FromResult(new FileDiff(path, comparison, new string('x', 200001), false, [], Options: options));
+            if (options.FullContext && Oversized) return Task.FromResult(new FileDiff(path, comparison, new string('x', TextPreview.CharacterLimit + 1), false, [], Options: options));
             return options.FullContext && Delayed is not null ? Delayed.Task : Task.FromResult(Diff(options));
         }
         public static FileDiff Diff(DiffOptions options)

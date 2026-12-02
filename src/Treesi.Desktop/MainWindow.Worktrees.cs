@@ -13,7 +13,6 @@ public sealed partial class MainWindow
     private void InitializeWorktrees()
     {
         Required<Button>("DiscoverWorktreesButton").Click += (_, _) => OpenWorktrees();
-        Required<Button>("CloseWorktreesButton").Click += (_, _) => CloseWorktrees();
         Required<Button>("RefreshWorktreesButton").Click += (_, _) => PendingInspection = LoadWorktreesAsync();
         Required<Button>("OpenWorktreeButton").Click += (_, _) => PendingInspection = OpenSelectedWorktreeAsync();
         Required<ListBox>("RelatedWorktrees").SelectionChanged += (_, _) => UpdateWorktreeSelection();

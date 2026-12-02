@@ -38,13 +38,13 @@ public sealed class WorkspaceCatalog
         SessionOnly = store is null || !loaded.CanSave;
     }
 
-    public LocalWorkspace Create(string name)
+    public LocalWorkspace Create(string name, bool select = true)
     {
-        if (Document.Workspaces.Count == MaximumWorkspaces) throw Error("Sixteen workspaces are already defined. Remove a group before creating another.");
+        if (Document.Workspaces.Count == MaximumWorkspaces) throw Error("Sixteen workspaces are already defined. Delete a workspace before creating another.");
         name = ValidName(name);
         UniqueName(name);
         var workspace = new LocalWorkspace(Guid.NewGuid(), name, []);
-        Commit(new([.. Document.Workspaces, workspace], workspace.Id));
+        Commit(new([.. Document.Workspaces, workspace], select ? workspace.Id : Document.SelectedWorkspaceId));
         return Document.Workspaces.Single(item => item.Id == workspace.Id);
     }
 
@@ -70,7 +70,7 @@ public sealed class WorkspaceCatalog
     {
         var workspace = Find(id); root = NormalizeRoot(root);
         if (workspace.RepositoryRoots.Contains(root, RootComparer)) return false;
-        if (workspace.RepositoryRoots.Count == MaximumRepositories) throw Error("This workspace already has 32 repositories. Remove a shortcut before adding another.");
+        if (workspace.RepositoryRoots.Count == MaximumRepositories) throw Error("This workspace already has 32 repositories. Remove a repository entry before adding another.");
         Replace(workspace with { RepositoryRoots = [.. workspace.RepositoryRoots, root] });
         return true;
     }

@@ -106,22 +106,31 @@ public sealed partial class NativePerformanceTests
             var attach = Stopwatch.StartNew();
             driver = new WindowsDriver(new Uri("http://127.0.0.1:4723"), options, TimeSpan.FromSeconds(60));
             var attachMs = attach.Elapsed.TotalMilliseconds;
+            WaitUntil(() => !driver.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+            WaitUntil(() => Element(driver, "GraphCommits").Displayed && Element(driver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
+            OpenWorkingComparison(driver);
             WaitUntil(() => Element(driver, "FileTitle").Text == "sample.txt" && Element(driver, "DiffSearch").Enabled
                 && Element(driver, "UnifiedDiffText").GetAttribute("Value").Contains("changed", StringComparison.Ordinal));
             var reviewObserved = elapsed.Elapsed.TotalMilliseconds;
+            Element(driver, "SettingsButton").Click();
+            driver.FindElements(OpenQA.Selenium.By.Name("General")).First(item => item.Displayed).Click();
             var theme = (Element(driver, "ThemeSelector").Text + " " + Element(driver, "ThemeSelector").GetAttribute("Value")).Trim();
+            Element(driver, "ThemeSelector").SendKeys(OpenQA.Selenium.Keys.Escape);
+            // Restore the code focus after visiting Settings before observing idle.
+            FocusNative(driver, "UnifiedDiffText");
+            Element(driver, "UnifiedDiffText").GetAttribute("HasKeyboardFocus").Equals("true", StringComparison.OrdinalIgnoreCase).Test().BeTrue();
             var dpi = GetDpiForWindow(handle);
             var working = await ObserveIdleAsync(process);
             var interactions = new List<Interaction>(); IdleObservation? graph = null;
             if (sequence == 3)
             {
                 var action = Stopwatch.StartNew(); Element(driver, "GraphViewButton").Click();
-                WaitUntil(() => Element(driver, "GraphReviewButton").Enabled && Element(driver, "GraphNotice").Text.StartsWith("200 commits", StringComparison.Ordinal));
+                WaitUntil(() => Element(driver, "GraphCommits").Displayed && Element(driver, "GraphNotice").Text.StartsWith("200 commits", StringComparison.Ordinal));
                 interactions.Add(new("graph-200", action.Elapsed.TotalMilliseconds));
                 foreach (var count in new[] { 400, 600, 800, 1000 })
                 {
                     action.Restart(); Element(driver, "MoreGraphButton").Click();
-                    WaitUntil(() => Element(driver, "GraphNotice").Text.StartsWith(count + " commits", StringComparison.Ordinal) && Element(driver, "GraphReviewButton").Enabled);
+                    WaitUntil(() => Element(driver, "GraphNotice").Text.StartsWith(count + " commits", StringComparison.Ordinal) && Element(driver, "GraphCommits").Displayed);
                     interactions.Add(new("graph-" + count, action.Elapsed.TotalMilliseconds));
                 }
                 graph = await ObserveIdleAsync(process);
@@ -176,6 +185,13 @@ public sealed partial class NativePerformanceTests
             await Task.Delay(20);
         }
         throw new TimeoutException("The owned application window was not observed.");
+    }
+
+    private static void OpenWorkingComparison(WindowsDriver driver)
+    {
+        Element(driver, "CompareRevisionsButton").Click();
+        var picker = Element(driver, "ComparisonTypeSelector"); picker.Click(); picker.Clear(); picker.SendKeys("Working tree" + Keys.ArrowDown + Keys.Enter);
+        WaitUntil(() => Element(driver, "ChangesViewButton").Displayed); Element(driver, "ChangesViewButton").Click();
     }
 
     private static AppiumElement Element(WindowsDriver driver, string id) => driver.FindElement(new ByAccessibilityId(id));

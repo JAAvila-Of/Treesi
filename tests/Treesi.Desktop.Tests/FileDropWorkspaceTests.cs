@@ -98,7 +98,7 @@ public sealed class FileDropWorkspaceTests
                 item.Set(DataFormat.File, () => { reads++; throw new InvalidOperationException(); }); multiple.Add(item);
             }
             Drop(window, multiple); reads.Test().Be(0);
-            Get<TextBlock>(window, "HomeNotice").Text.Test().Be("Drop one file or folder at a time.");
+            Get<TextBlock>(window, "OperationStatus").Text.Test().Be("Drop one file or folder at a time.");
             using var text = new DataTransfer(); text.Add(DataTransferItem.CreateText(fixture.First));
             Drop(window, text); fixture.Inspector.Paths.Count.Test().Be(0);
             using var file = await fixture.Transfer(window, fixture.First);
@@ -142,7 +142,7 @@ public sealed class FileDropWorkspaceTests
             Drop(window, data, "ContextLinesInput");
             fixture.Inspector.Paths.Count.Test().Be(1);
             Get<Control>(window, "DiffOptionsPanel").IsVisible.Test().BeTrue(); Get<TextBox>(window, "ContextLinesInput").Text.Test().Be("12");
-            Get<Button>(window, "CancelDiffOptionsButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ModalTestActions.Dismiss(window);
             var previous = Get<TextEditor>(window, "DiffEditor").Text;
             fixture.Inspector.Failure = new InspectionException("path_not_found", "The dropped item is unavailable.");
             Drop(window, data, "DiffEditor"); await window.PendingInspection;

@@ -21,7 +21,8 @@ public sealed class WorkspaceOpeningTests
     private static T Control<T>(Window window, string name) where T : Avalonia.Controls.Control => window.FindControl<T>(name)!;
     private static void Click(Window window, string name) => Control<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static MainWindow Window(Inspector inspector, HistoryStore store, string? initial = null) => new(inspector, initial,
-        new ThemeController(Avalonia.Application.Current!, new Themes()), workspaceHistory: store);
+        new ThemeController(Avalonia.Application.Current!, new Themes()), workspaceHistory: store,
+        workspaceCatalog: new SavedWorkspaceCatalog(new[] { "treesi", "explicit", "missing", "unavailable", "slow", "newer" }.Select(Root).ToArray()));
 
     [AvaloniaTest]
     public async Task StartupDoesNotInspectRecentsAndResumeRestoresTheSavedView()
@@ -34,13 +35,15 @@ public sealed class WorkspaceOpeningTests
         {
             window.Show();
             inspector.Inspections.Count.Test().Be(0);
+            Control<Control>(window, "HomeSurface").IsVisible.Test().BeFalse();
+            Click(window, "NewRepositoryTabButton");
             Control<Control>(window, "HomeSurface").IsVisible.Test().BeTrue();
-            Control<ListBox>(window, "RecentRepositories").SelectedItem.Test().Be(entry);
+            ((WorkspaceRepositoryChoice)Control<ListBox>(window, "RecentRepositories").SelectedItem!).Entry.Test().Be(entry);
             SaveFrame(window, "home-dark.png");
             Control<ComboBox>(window, "ThemeSelector").SelectedItem = ThemeCatalog.Light;
             window.Width = 900; window.Height = 560;
             SaveFrame(window, "home-light-compact.png");
-            foreach (var name in new[] { "ResumeWorkspaceButton", "RemoveRecentButton", "ClearRecentsButton", "HomeOpenRepositoryButton", "HomeOpenFileButton" })
+            foreach (var name in new[] { "ResumeWorkspaceButton", "RemoveRecentButton", "ClearRecentsButton", "OpenFolderButton", "OpenFileButton" })
             {
                 var control = Control<Control>(window, name);
                 var point = control.TranslatePoint(default, window)!.Value;
@@ -65,7 +68,7 @@ public sealed class WorkspaceOpeningTests
         var inspector = new Inspector(); var store = new HistoryStore();
         var window = Window(inspector, store);
         window.Show(); await window.OpenRepositoryAsync(Root("treesi"));
-        Control<ListBox>(window, "ChangedFiles").SelectedIndex = 1; await window.PendingInspection;
+        Control<FileTreeView>(window, "ChangedFiles").SelectedIndex = 1; await window.PendingInspection;
         Control<ComboBox>(window, "ComparisonSelector").SelectedIndex = 1; await window.PendingInspection;
         Control<TabStrip>(window, "DiffModeSelector").SelectedIndex = 1;
         Click(window, "ToggleFilesButton");
@@ -76,9 +79,9 @@ public sealed class WorkspaceOpeningTests
         try
         {
             next.Show(); Click(next, "ResumeWorkspaceButton"); await next.PendingInspection;
-            Click(next, "RecentWorkspacesButton"); Click(next, "RemoveRecentButton");
+            Click(next, "NewRepositoryTabButton"); Click(next, "RemoveRecentButton");
             Control<Control>(next, "NoRecentWorkspaces").IsVisible.Test().BeTrue();
-            Click(next, "ReturnToWorkspaceButton");
+            ModalTestActions.Dismiss(next);
             Control<TextBlock>(next, "FileTitle").Text.Test().Be("README.md");
         }
         finally { next.Close(); }
@@ -95,11 +98,11 @@ public sealed class WorkspaceOpeningTests
             window.Show(); await window.OpenRepositoryAsync(Root("treesi"));
             var editor = Control<TextEditor>(window, "DiffEditor");
             editor.Select(editor.Text.IndexOf("new", StringComparison.Ordinal), 3);
-            var selected = Control<ListBox>(window, "ChangedFiles").SelectedItem;
+            var selected = Control<FileTreeView>(window, "ChangedFiles").SelectedItem;
             inspector.Failure = new InspectionException("path_not_found", "The selected path does not exist.");
             await window.OpenRepositoryAsync(Root("missing"));
             editor.SelectedText.Test().Be("new");
-            Control<ListBox>(window, "ChangedFiles").SelectedItem.Test().Be(selected);
+            Control<FileTreeView>(window, "ChangedFiles").SelectedItem.Test().Be(selected);
             Control<TextBlock>(window, "RepositoryName").Text.Test().Be("treesi");
             Control<Control>(window, "OpenRecoveryNotice").IsVisible.Test().BeTrue();
             Control<ComboBox>(window, "ComparisonSelector").IsEnabled.Test().BeTrue();
@@ -150,12 +153,12 @@ public sealed class WorkspaceOpeningTests
         try
         {
             window.Show(); var opening = window.OpenRepositoryAsync(Root("treesi"));
-            Click(window, "RecentWorkspacesButton");
+            Click(window, "NewRepositoryTabButton");
             store.Entries.Single().Root.Test().Be(Root("treesi"));
             delayed.SetResult(new FileDiff("src/code.cs", Comparison.WorkingTree, "+ready\n", false, []));
             await opening;
             Control<Control>(window, "HomeSurface").IsVisible.Test().BeTrue();
-            Click(window, "ReturnToWorkspaceButton");
+            ModalTestActions.Dismiss(window);
             Control<TextBlock>(window, "EmptyTitle").Text.Test().Be("Comparison cancelled.");
             Control<ProgressBar>(window, "BusyIndicator").IsVisible.Test().BeFalse();
         }
@@ -173,12 +176,12 @@ public sealed class WorkspaceOpeningTests
             try
             {
                 window.Show(); await window.PendingInspection;
-                Control<Control>(window, "HomeSurface").IsVisible.Test().BeTrue();
-                Control<TextBlock>(window, "HomeNotice").Text.Test().Be(message);
-                Control<Button>(window, "RetryOpenButton").IsVisible.Test().BeTrue();
+                Control<Control>(window, "HomeSurface").IsVisible.Test().BeFalse();
+                Control<Control>(window, "OpenRecoveryNotice").IsVisible.Test().BeTrue();
+                Control<TextBlock>(window, "OpenRecoveryMessage").Text.Test().Be(message);
                 store.Entries.Count.Test().Be(0);
                 inspector.Failure = null;
-                Click(window, "RetryOpenButton"); await window.PendingInspection;
+                Click(window, "RetryWorkspaceButton"); await window.PendingInspection;
                 Control<TextBlock>(window, "RepositoryName").Text.Test().Be("unavailable");
                 Control<Control>(window, "HomeSurface").IsVisible.Test().BeFalse();
             }
@@ -198,7 +201,7 @@ public sealed class WorkspaceOpeningTests
             Control<TextBlock>(window, "EmptyTitle").Text.Test().Be("This selection could not be inspected.");
             Control<TextBlock>(window, "RepositoryName").Text.Test().Be("treesi");
             Click(window, "ToggleFilesButton");
-            Control<ListBox>(window, "ChangedFiles").SelectedIndex = 1; await window.PendingInspection;
+            Control<FileTreeView>(window, "ChangedFiles").SelectedIndex = 1; await window.PendingInspection;
             Control<TextBlock>(window, "FileTitle").Text.Test().Be("code.cs");
             Control<TextBox>(window, "DiffSearch").IsEnabled.Test().BeTrue();
         }
@@ -216,10 +219,10 @@ public sealed class WorkspaceOpeningTests
             inspector.Inspections.Single().Test().Be(Root("explicit"));
             Control<TextBlock>(window, "RepositoryName").Text.Test().Be("explicit");
             Control<TextBlock>(window, "OperationStatus").Text!.Contains("could not be saved", StringComparison.Ordinal).Test().BeTrue();
-            Click(window, "RecentWorkspacesButton"); Click(window, "ClearRecentsButton");
+            Click(window, "NewRepositoryTabButton"); Click(window, "ClearRecentsButton");
             Control<Button>(window, "ResumeWorkspaceButton").IsEnabled.Test().BeFalse();
             Control<TextBlock>(window, "HomeNotice").Text!.Contains("could not be saved", StringComparison.Ordinal).Test().BeTrue();
-            Click(window, "ReturnToWorkspaceButton");
+            ModalTestActions.Dismiss(window);
             Control<TextEditor>(window, "DiffEditor").Text!.Contains("+new", StringComparison.Ordinal).Test().BeTrue();
         }
         finally { window.Close(); }

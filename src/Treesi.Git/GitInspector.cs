@@ -4,12 +4,18 @@ using Treesi.Domain;
 
 namespace Treesi.Git;
 
-public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan? commandTimeout = null) : IRepositoryReader, IRevisionReader
+public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan? commandTimeout = null, GitLineEndings? lineEndings = null) : IRepositoryReader, IRevisionReader
 {
-    private readonly GitProcess _git = new(gitExecutable, commandTimeout ?? TimeSpan.FromSeconds(15));
+    private readonly GitProcess _git = new(gitExecutable, commandTimeout ?? TimeSpan.FromSeconds(15), lineEndings?.WriteBaseline());
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
-    public async Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default)
+    public Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default) =>
+        Task.Run(() => InspectCoreAsync(path, readWorkingStatus: true, cancellationToken), cancellationToken);
+
+    public Task<RepositorySnapshot> OpenForHistoryAsync(string path, CancellationToken cancellationToken = default) =>
+        Task.Run(() => InspectCoreAsync(path, readWorkingStatus: false, cancellationToken), cancellationToken);
+
+    private async Task<RepositorySnapshot> InspectCoreAsync(string path, bool readWorkingStatus, CancellationToken cancellationToken)
     {
         var fullPath = Path.GetFullPath(path);
         var isFile = File.Exists(fullPath);
@@ -27,8 +33,7 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
             var prefix = await RunAsync(directory, ["rev-parse", "--show-prefix"], cancellationToken);
             selectedPath = prefix.Output.TrimEnd('\r', '\n') + Path.GetFileName(fullPath);
         }
-        var status = await RunAsync(root, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=all"], cancellationToken);
-        return new RepositorySnapshot(root, selectedPath, StatusParser.Parse(status.Output));
+        return new RepositorySnapshot(root, selectedPath, readWorkingStatus ? await ReadWorkingStatusAsync(root, cancellationToken) : []);
     }
 
     public async Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison,
@@ -37,7 +42,26 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
         if (comparison is not (Comparison.WorkingTree or Comparison.Staged or Comparison.Head)) throw new InspectionException("invalid_comparison", "Use the revision port to compare commits.");
         options ??= DiffOptions.Default;
         options.Validate();
-        var snapshot = await InspectAsync(repository, cancellationToken);
+        var snapshot = await OpenForHistoryAsync(repository, cancellationToken).ConfigureAwait(false);
+        return await DiffSnapshotCoreAsync(snapshot, path, comparison, options, cancellationToken, refreshSelectedPath: true);
+    }
+
+    public Task<FileDiff> DiffAsync(RepositorySnapshot snapshot, string path, Comparison comparison, DiffOptions options, CancellationToken cancellationToken = default) =>
+        Task.Run(() => DiffVerifiedSnapshotAsync(snapshot, path, comparison, options, cancellationToken), cancellationToken);
+
+    private async Task<FileDiff> DiffVerifiedSnapshotAsync(RepositorySnapshot snapshot, string path, Comparison comparison, DiffOptions options, CancellationToken cancellationToken)
+    {
+        options.Validate();
+        if (comparison is not (Comparison.WorkingTree or Comparison.Staged or Comparison.Head)) throw new InspectionException("invalid_comparison", "Choose a working-tree comparison.");
+        var verified = await FindRevisionRootAsync(snapshot.Root, cancellationToken);
+        if (!string.Equals(Path.GetFullPath(verified), Path.GetFullPath(snapshot.Root), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InspectionException("repository_changed", "The working tree changed location. Refresh before inspecting it.");
+        return await DiffSnapshotCoreAsync(snapshot, path, comparison, options, cancellationToken);
+    }
+
+    private async Task<FileDiff> DiffSnapshotCoreAsync(RepositorySnapshot snapshot, string path, Comparison comparison, DiffOptions options,
+        CancellationToken cancellationToken, bool refreshSelectedPath = false)
+    {
         var root = Path.GetFullPath(snapshot.Root);
         if (Path.IsPathRooted(path) || string.IsNullOrEmpty(path))
             throw new InspectionException("invalid_path", "Select a repository-relative file path.");
@@ -47,9 +71,10 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
             throw new InspectionException("invalid_path", "The file must be inside the repository.");
         var gitPath = relative.Replace('\\', '/');
         RejectLinks(root, fullPath);
-        var change = snapshot.Files.FirstOrDefault(file => file.Path == gitPath);
         if (Directory.Exists(fullPath))
             throw new InspectionException("invalid_path", "Select a file rather than a directory for this comparison.");
+        var changes = refreshSelectedPath ? await ReadWorkingStatusAsync(root, cancellationToken, gitPath) : snapshot.Files;
+        var change = changes.FirstOrDefault(file => file.Path == gitPath);
         if (!File.Exists(fullPath) && change is null)
             throw new InspectionException("path_not_found", "The selected file does not exist and has no recorded change.");
         if (comparison == Comparison.Head)
@@ -75,9 +100,19 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
         return new FileDiff(gitPath, comparison, result.Output, binary, PatchParser.Parse(result.Output), Options: options);
     }
 
+    private async Task<IReadOnlyList<FileChange>> ReadWorkingStatusAsync(string root, CancellationToken token, string? path = null,
+        bool includeSubmodulePointerChanges = false)
+    {
+        string[] args = ["status", "--porcelain=v2", "-z", "--untracked-files=all",
+            includeSubmodulePointerChanges ? "--ignore-submodules=dirty" : "--ignore-submodules=all"];
+        var result = await RunAsync(root, path is null ? args : [.. args, "--", path], token);
+        return StatusParser.Parse(result.Output);
+    }
+
     private static List<string> CreateDiffArguments(DiffOptions options)
     {
         var args = new List<string> { "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--ignore-submodules=all",
+            "--src-prefix=a/", "--dst-prefix=b/",
             "--inter-hunk-context=0", "--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= ",
             // More lines than any patch can return within the byte limit, without overflowing Git's hunk arithmetic.
             "--unified=" + (options.FullContext ? GitProcess.OutputLimit : options.ContextLines).ToString(System.Globalization.CultureInfo.InvariantCulture) };
@@ -116,25 +151,28 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
 
     private static void RejectLinks(string root, string path)
     {
-        for (var current = path; !string.Equals(current, root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal); current = Path.GetDirectoryName(current)!)
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        for (var current = path; current is not null; current = Path.GetDirectoryName(current))
         {
+            if (string.Equals(current, root, comparison)) return;
             if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                 throw new InspectionException("unsupported_link", "Link traversal is not supported by restricted file inspection.");
         }
+        throw new InspectionException("invalid_path", "The file must be inside the repository.");
     }
 
     private static async Task<FileDiff> ReadUntrackedAsync(string fullPath, string path, Comparison comparison, CancellationToken token)
     {
         await using var input = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 8192, true);
-        if (input.Length > GitProcess.OutputLimit / 2)
-            throw new InspectionException("output_limit", "This new file exceeds the 1 MiB preview limit.");
+        if (input.Length > TextPreview.ByteLimit)
+            throw new InspectionException("output_limit", "This new file exceeds the " + TextPreview.ByteLimitText + " preview limit.");
         using var output = new MemoryStream();
         var buffer = new byte[8192];
         int count;
         while ((count = await input.ReadAsync(buffer, token)) > 0)
         {
-            if (output.Length + count > GitProcess.OutputLimit / 2)
-                throw new InspectionException("output_limit", "This new file exceeds the 1 MiB preview limit.");
+            if (output.Length + count > TextPreview.ByteLimit)
+                throw new InspectionException("output_limit", "This new file exceeds the " + TextPreview.ByteLimitText + " preview limit.");
             output.Write(buffer, 0, count);
         }
         var bytes = output.ToArray();

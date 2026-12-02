@@ -14,6 +14,40 @@ namespace Treesi.Desktop.Tests;
 public sealed class WorkspaceMotionTests
 {
     [AvaloniaTest]
+    public async Task SurfaceMotionDoesNotReflowAndRestoresItsBaseStateWhenCancelled()
+    {
+        var surface = new Border { Width = 100, Height = 80, Background = Brushes.Teal };
+        var other = new Border { Width = 100, Height = 80, Background = Brushes.Blue };
+        surface.Classes.Add("anchored-modal"); other.Classes.Add("transient-surface");
+        var window = new Window { Content = new StackPanel { Children = { surface, other } }, Width = 200, Height = 220 };
+        using var motion = new WorkspaceMotion(window) { Reduced = false };
+        try
+        {
+            window.Show(); using (window.CaptureRenderedFrame()) { }
+            var bounds = surface.Bounds; var observed = false;
+            motion.Reveal(surface);
+            for (var sample = 0; sample < 20 && !motion.Pending.IsCompleted; sample++)
+            {
+                using (window.CaptureRenderedFrame()) { }
+                surface.Bounds.Test().Be(bounds);
+                if (surface.Opacity < .99 && surface.RenderTransform is { } transform && transform.Value.M11 < .999) { observed = true; break; }
+                await Task.Delay(16);
+            }
+            observed.Test().BeTrue();
+            motion.Reduced = true; await motion.Pending.WaitAsync(TimeSpan.FromSeconds(5));
+            using (window.CaptureRenderedFrame()) { }
+            surface.Opacity.Test().Be(1d); (surface.RenderTransform?.Value ?? Matrix.Identity).Test().Be(Matrix.Identity);
+            motion.Reduced = false; motion.Reveal(surface); var first = motion.Pending;
+            motion.Reveal(other); var second = motion.Pending; motion.Stop(surface);
+            second.IsCompleted.Test().BeFalse();
+            motion.Stop(other); await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+            using (window.CaptureRenderedFrame()) { }
+            other.Opacity.Test().Be(1d); (other.RenderTransform?.Value ?? Matrix.Identity).Test().Be(Matrix.Identity);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task RevealsCompleteAndCancellationRestoresTheBaseAppearance()
     {
         var content = new Border { Background = Brushes.Teal, Width = 100, Height = 80 };

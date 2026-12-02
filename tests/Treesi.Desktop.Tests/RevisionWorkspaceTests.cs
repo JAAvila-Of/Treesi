@@ -21,34 +21,34 @@ public sealed class RevisionWorkspaceTests
     private static T Get<T>(Window window, string name) where T : Control => window.FindControl<T>(name)!;
     private static void Click(Window window, string name) => Get<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static MainWindow Create(Working working, Revisions revisions, History? history = null) =>
-        new(working, null, new ThemeController(Avalonia.Application.Current!, new Preferences()), workspaceHistory: history, revisions: revisions);
+        new(working, null, new ThemeController(Avalonia.Application.Current!, new Preferences()), workspaceHistory: history, revisions: revisions, workspaceCatalog: new SavedWorkspaceCatalog(Root));
     private static void Draft(MainWindow window, string from = "main", string to = "feature", RevisionComparisonMode mode = RevisionComparisonMode.Direct)
     {
         Click(window, "CompareRevisionsButton");
-        Get<TextBox>(window, "BaseRevisionInput").Text = from; Get<TextBox>(window, "TargetRevisionInput").Text = to;
-        Get<ComboBox>(window, "RevisionModeSelector").SelectedIndex = (int)mode;
+        Get<SearchablePicker>(window, "BaseRevisionInput").Text = from; Get<SearchablePicker>(window, "TargetRevisionInput").Text = to;
+        Get<SearchablePicker>(window, "RevisionModeSelector").SelectedIndex = (int)mode;
     }
 
     [AvaloniaTest]
-    public async Task ReferenceBrowsingIsExplicitAndDraftCancellationKeepsTheWorkingDiff()
+    public async Task ReferenceChoicesLoadWhenCompareOpensAndDraftCancellationKeepsTheWorkingDiff()
     {
         var working = new Working(); var revisions = new Revisions(); var window = Create(working, revisions);
         window.Width = 900; window.Height = 560;
         try
         {
             window.Show(); await window.OpenRepositoryAsync(Root);
-            Draft(window); revisions.ReferenceCalls.Test().Be(0); revisions.ResolveCalls.Test().Be(0);
+            Draft(window); revisions.ReferenceCalls.Test().Be(1); revisions.ResolveCalls.Test().Be(0);
             SaveFrame(window, "revision-picker-dark-compact.png");
-            foreach (var name in new[] { "BaseRevisionInput", "TargetRevisionInput", "RevisionModeSelector", "ApplyRevisionButton", "CancelRevisionButton", "BrowseRevisionReferencesButton" }) AssertInside(window, Get<Control>(window, name));
+            foreach (var name in new[] { "BaseRevisionInput", "TargetRevisionInput", "RevisionModeSelector", "ApplyRevisionButton", "BrowseRevisionReferencesButton" }) AssertInside(window, Get<Control>(window, name));
             Click(window, "BrowseRevisionReferencesButton"); await window.PendingInspection;
-            revisions.ReferenceCalls.Test().Be(1);
+            revisions.ReferenceCalls.Test().Be(2);
             SaveFrame(window, "local-references-dark-compact.png");
             Get<ListBox>(window, "RevisionReferencesList").SelectedIndex = 1;
             Click(window, "UseReferenceAsBaseButton");
-            Get<TextBox>(window, "BaseRevisionInput").Text.Test().Be("refs/heads/feature");
+            Get<SearchablePicker>(window, "BaseRevisionInput").Text.Test().Be("refs/heads/feature");
             Click(window, "SwapRevisionsButton");
-            Get<TextBox>(window, "TargetRevisionInput").Text.Test().Be("refs/heads/feature");
-            Click(window, "CancelRevisionButton");
+            Get<SearchablePicker>(window, "TargetRevisionInput").Text.Test().Be("refs/heads/feature");
+            ModalTestActions.Dismiss(window);
             Get<TextEditor>(window, "DiffEditor").Text.Test().Be("working content"); working.DiffCalls.Test().Be(1);
             revisions.ResolveCalls.Test().Be(0);
         }
@@ -83,11 +83,11 @@ public sealed class RevisionWorkspaceTests
                 (canvas.Bounds.Width * canvas.Bounds.Height / (body.Bounds.Width * body.Bounds.Height) >= .60).Test().BeTrue();
                 AssertInside(window, Get<Control>(window, "RevisionEndpointsButton")); AssertInside(window, Get<Control>(window, "CompareRevisionsButton"));
             }
-            Get<ListBox>(window, "ChangedFiles").SelectedIndex = 1; await window.PendingInspection;
-            ((ChangedFileItem)Get<ListBox>(window, "ChangedFiles").SelectedItem!).State.Test().Be("Deleted between commits");
-            Click(window, "RecentWorkspacesButton");
+            Get<FileTreeView>(window, "ChangedFiles").SelectedIndex = 1; await window.PendingInspection;
+            ((ChangedFileItem)Get<FileTreeView>(window, "ChangedFiles").SelectedItem!).State.Test().Be("Deleted between commits");
+            Click(window, "NewRepositoryTabButton");
             history.Entries.Single().SelectedPath.Test().Be("sample.txt");
-            Click(window, "ReturnToWorkspaceButton"); Click(window, "RevisionEndpointsButton"); Click(window, "ReturnToWorkingButton"); await window.PendingInspection;
+            ModalTestActions.Dismiss(window); Click(window, "RevisionEndpointsButton"); Click(window, "ReturnToWorkingButton"); await window.PendingInspection;
             Get<Control>(window, "ComparisonSelector").IsVisible.Test().BeTrue();
             Get<TextBlock>(window, "FileTitle").Text.Test().Be("sample.txt");
             Get<TextEditor>(window, "DiffEditor").Text.Test().Be("working content"); working.InspectCalls.Test().Be(2);
@@ -104,10 +104,10 @@ public sealed class RevisionWorkspaceTests
             window.Show(); await window.OpenRepositoryAsync(Root);
             Draft(window, "missing"); Click(window, "ApplyRevisionButton"); await window.PendingInspection;
             Get<Control>(window, "RevisionError").IsVisible.Test().BeTrue();
-            Get<TextEditor>(window, "DiffEditor").Text.Test().Be("working content"); Get<ListBox>(window, "ChangedFiles").IsEnabled.Test().BeTrue();
+            Get<TextEditor>(window, "DiffEditor").Text.Test().Be("working content"); Get<FileTreeView>(window, "ChangedFiles").IsEnabled.Test().BeTrue();
             var delayed = new TaskCompletionSource<RevisionEndpoints>(); revisions.DelayedResolve = delayed;
-            Get<TextBox>(window, "BaseRevisionInput").Text = "slow"; Click(window, "ApplyRevisionButton"); var pending = window.PendingInspection;
-            Click(window, "CancelRevisionButton"); delayed.SetResult(Revisions.Endpoints(Root, new("slow", "feature"))); await pending;
+            Get<SearchablePicker>(window, "BaseRevisionInput").Text = "slow"; Click(window, "ApplyRevisionButton"); var pending = window.PendingInspection;
+            ModalTestActions.Dismiss(window); delayed.SetResult(Revisions.Endpoints(Root, new("slow", "feature"))); await pending;
             revisions.CompareCalls.Test().Be(0);
             Get<TextEditor>(window, "DiffEditor").Text.Test().Be("working content");
             var comparison = new TaskCompletionSource<RevisionComparison>(); revisions.DelayedCompare = comparison;

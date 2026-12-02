@@ -28,7 +28,7 @@ public sealed partial class MainWindow
     }
 
     private bool FileDropBlocked => _closed || !IsEffectivelyEnabled
-        || ActiveReviewPanel is { } panel && panel != Required<Control>("OpenRecoveryNotice");
+        || ActiveReviewPanel is { } panel && panel != Required<Control>("OpenRecoveryNotice") && panel != Required<Control>("HomeSurface");
 
     private static bool? HasFileDropFormat(DragEventArgs args)
     {

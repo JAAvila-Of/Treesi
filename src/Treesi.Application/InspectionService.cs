@@ -4,6 +4,12 @@ namespace Treesi.Application;
 
 public sealed class InspectionService(IRepositoryReader reader) : IInspectionService
 {
+    public Task<RepositorySnapshot> OpenForHistoryAsync(string path, CancellationToken cancellationToken = default)
+    {
+        ValidatePath(path);
+        return reader.OpenForHistoryAsync(path, cancellationToken);
+    }
+
     public Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default)
     {
         ValidatePath(path);

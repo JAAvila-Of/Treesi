@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><IsPackable>false</IsPackable><IsTestProject>true</IsTestProject></PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="NUnit" />
     <PackageReference Include="NUnit3TestAdapter"><PrivateAssets>all</PrivateAssets></PackageReference>
@@ -8,5 +9,6 @@
     <PackageReference Include="JAAvila.FluentOperations.Analyzers"><PrivateAssets>all</PrivateAssets></PackageReference>
     <PackageReference Include="Avalonia.Headless.NUnit" />
     <ProjectReference Include="../../src/Treesi.Desktop/Treesi.Desktop.csproj" />
+    <Compile Include="../Treesi.Tests/GitFixture.cs" Link="GitFixture.cs" />
   </ItemGroup>
 </Project>

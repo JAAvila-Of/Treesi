@@ -46,16 +46,17 @@ public sealed partial class MainWindow
 
     private static string SessionRoot(string root) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
 
-    private RepositoryTab? FindRepositoryTab(string root) => _repositoryTabs.FirstOrDefault(tab => SessionRootComparer.Equals(tab.Root, SessionRoot(root)));
+    private RepositoryTab? FindRepositoryTab(string root, bool? temporary = null) => _repositoryTabs.FirstOrDefault(tab => SessionRootComparer.Equals(tab.Root, SessionRoot(root)) && (temporary is null || tab.IsTemporary == temporary));
 
-    private void RegisterRepositoryTab(RepositorySnapshot snapshot)
+    private void RegisterRepositoryTab(RepositorySnapshot snapshot, bool temporary)
     {
-        var tab = FindRepositoryTab(snapshot.Root);
+        var tab = FindRepositoryTab(snapshot.Root, temporary);
         _updatingTabs = true;
         try
         {
-            if (tab is null) { tab = new(SessionRoot(snapshot.Root)); _repositoryTabs.Add(tab); }
+            if (tab is null) { tab = new(SessionRoot(snapshot.Root), temporary); _repositoryTabs.Add(tab); }
             _activeRepositoryTab = tab;
+            ForgetUnassociatedTemporaryRecent(tab);
             tab.State = null;
             Required<TabStrip>("RepositoryTabs").SelectedItem = tab;
             Required<Control>("RepositoryTabBar").IsVisible = true;
@@ -72,8 +73,12 @@ public sealed partial class MainWindow
         {
             Snapshot = _snapshot,
             Graph = CaptureGraph(),
+            ExpandedFileFolders = _files.ExpandedFolders,
+            ComparisonCommits = _comparisonCommitPage,
+            ComparisonTab = Required<TabStrip>("ComparisonNavigationTabs").SelectedIndex,
+            RecentTab = _recentVisible ? Required<TabStrip>("RecentNavigationTabs").SelectedIndex : null,
             Files = _allFiles,
-            SelectedPath = (_files.SelectedItem as ChangedFileItem)?.Path,
+            SelectedPath = _files.SelectedFile?.Path,
             Comparison = _comparison.SelectedIndex,
             Layout = _diffMode.SelectedIndex,
             Options = _currentDiff?.Options ?? _diffOptions,
@@ -108,7 +113,10 @@ public sealed partial class MainWindow
 
     private void InvalidateSessionRequests()
     {
+        ExitRepositoryFiles();
+        ExitRecentChanges();
         CloseWorkspacePicker(false);
+        CloseWorktrees(false);
         _sessionVersion++;
         Cancel();
         _readingGraph?.Dispose(); _readingGraph = null; _reviewingGraph?.Dispose(); _reviewingGraph = null;
@@ -150,12 +158,14 @@ public sealed partial class MainWindow
             ClearDiffWorkspace(); _decoration.Clear();
             _snapshot = saved.Snapshot; _allFiles = saved.Files;
             _revisionComparison = saved.Revisions; _workingSelectedPath = saved.WorkingSelectedPath;
+            _comparisonCommitPage = saved.ComparisonCommits; RenderComparisonCommits();
+            Required<TabStrip>("ComparisonNavigationTabs").SelectedIndex = saved.ComparisonTab;
             _diffOptions = saved.Options; _viewOptions = saved.ViewOptions;
             _historyPage = saved.History; _historyCommit = saved.Commit; _historyParent = saved.Parent;
             _filter.Text = saved.Filter; _search.Text = saved.Search;
             _comparison.SelectedIndex = saved.Comparison; _diffMode.SelectedIndex = saved.Layout;
             var files = _allFiles.Where(file => file.Path.Contains(saved.Filter ?? "", StringComparison.OrdinalIgnoreCase)).Select(file => new ChangedFileItem(file, saved.Revisions is not null)).ToArray();
-            _files.ItemsSource = files; _files.SelectedItem = files.FirstOrDefault(file => file.Path == saved.SelectedPath);
+            _files.SetFiles(files, saved.SelectedPath, saved.ExpandedFileFolders);
             var history = Required<ListBox>("HistoryCommits");
             var rows = saved.History?.Items.Select(item => new HistoryCommitItem(item)).ToArray() ?? [];
             history.ItemsSource = rows; history.SelectedItem = rows.FirstOrDefault(item => item.Commit.CommitId == saved.HistorySelection);
@@ -193,21 +203,19 @@ public sealed partial class MainWindow
             }, DispatcherPriority.Loaded);
         }
         finally { _updatingFiles = _updatingHistory = false; }
+        if (saved.RecentTab is { } recentTab) PendingInspection = RestoreRecentChangesAsync(recentTab);
     }
 
     private void RestoreEditorPositions(RepositorySessionState saved)
     {
-        _synchronizingScroll = true;
-        try
+        foreach (var (editor, position) in new[] { (_diff, saved.Unified), (_before, saved.Before), (_after, saved.After) })
         {
-            foreach (var (editor, position) in new[] { (_diff, saved.Unified), (_before, saved.Before), (_after, saved.After) })
-            {
-                var start = Math.Min(position.Start, editor.Document.TextLength);
-                editor.Select(start, Math.Min(position.Length, editor.Document.TextLength - start));
-                if (editor.FindDescendantOfType<ScrollViewer>() is { } scroll) scroll.Offset = new Vector(position.Horizontal, position.Vertical);
-            }
+            var start = Math.Min(position.Start, editor.Document.TextLength);
+            editor.Select(start, Math.Min(position.Length, editor.Document.TextLength - start));
+            if (editor.FindDescendantOfType<ScrollViewer>() is { } scroll) scroll.Offset = new Vector(position.Horizontal, position.Vertical);
         }
-        finally { _synchronizingScroll = false; }
+        // Both sides were saved together, so neither should pull the other when they report the restored offsets.
+        _scrollLink.Hold(saved.Before.Vertical, saved.After.Vertical);
     }
 
     private void CloseRepositoryTab(object? sender, RoutedEventArgs args)
@@ -240,14 +248,14 @@ public sealed partial class MainWindow
         }
         else
         {
-            _snapshot = null; _allFiles = []; _files.ItemsSource = null;
+            _snapshot = null; _allFiles = []; _files.SetFiles([]);
             RestoreGraph(null);
             ClearRevisionComparison(); ShowState("No repository open.", "Open a local repository or choose a recent shortcut.");
             _repositoryName.Text = "No repository open"; _repositoryLabel.Text = "A local view of your changes";
             _refresh.IsEnabled = _filter.IsEnabled = _comparison.IsEnabled = false;
             Required<Button>("CompareRevisionsButton").IsEnabled = Required<Button>("HistoryButton").IsEnabled = false;
             Required<Control>("RepositoryTabBar").IsVisible = true;
-            ShowRecentWorkspaces();
+            ShowRepositoryEmptyState();
         }
     }
 
@@ -270,6 +278,8 @@ public sealed partial class MainWindow
 
     private bool HandleSessionNavigation(KeyEventArgs args)
     {
+        if (Required<Control>("StartupSplash").IsVisible && !(args.Key == Key.F4 && args.KeyModifiers.HasFlag(KeyModifiers.Alt)))
+        { args.Handled = true; return true; }
         if (ActiveReviewPanel is not null || (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0) return false;
         if (args.Key == Key.Tab && _repositoryTabs.Count > 1)
         {

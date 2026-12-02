@@ -75,18 +75,21 @@ public sealed class AccessibilityTests
         try
         {
             window.Show(); await window.OpenRepositoryAsync(Root);
-            Get<Button>(window, "OpenFolderButton").Focus(NavigationMethod.Tab);
-            PressKey(window, Key.F6); Get<ListBox>(window, "ChangedFiles").IsKeyboardFocusWithin.Test().BeTrue();
+            Get<Button>(window, "NewRepositoryTabButton").Focus(NavigationMethod.Tab);
+            PressKey(window, Key.F6); Get<FileTreeView>(window, "ChangedFiles").IsKeyboardFocusWithin.Test().BeTrue();
             PressKey(window, Key.F6); Get<TextBox>(window, "DiffSearch").IsFocused.Test().BeTrue();
+            var surface = Get<Border>(window, "DiffSurface");
+            var unfocusedBorder = ((ISolidColorBrush)surface.BorderBrush!).Color;
+            var unfocusedThickness = surface.BorderThickness;
             PressKey(window, Key.F6); var editor = Get<TextEditor>(window, "DiffEditor"); editor.IsKeyboardFocusWithin.Test().BeTrue();
             using var frame = window.CaptureRenderedFrame();
-            var brush = Get<Border>(window, "DiffSurface").BorderBrush as ISolidColorBrush;
-            brush!.Color.Test().Be(((ISolidColorBrush)window.FindResource(window.ActualThemeVariant, "Accent.Primary")!).Color);
+            ((ISolidColorBrush)surface.BorderBrush!).Color.Test().Be(unfocusedBorder);
+            surface.BorderThickness.Test().Be(unfocusedThickness);
             PressKey(window, Key.Tab); editor.IsKeyboardFocusWithin.Test().BeFalse();
-            editor.TextArea.Focus(NavigationMethod.Tab); PressKey(window, Key.F6); Get<CheckBox>(window, "ReduceMotionToggle").IsFocused.Test().BeTrue();
+            editor.TextArea.Focus(NavigationMethod.Tab); PressKey(window, Key.F6); Get<Button>(window, "SettingsButton").IsFocused.Test().BeTrue();
             PressKey(window, Key.F6, KeyModifiers.Shift); editor.IsKeyboardFocusWithin.Test().BeTrue();
             PressKey(window, Key.B, KeyModifiers.Control); Get<Control>(window, "FilesPanel").IsVisible.Test().BeFalse();
-            Get<Button>(window, "OpenFolderButton").Focus(); PressKey(window, Key.F6); Get<TextBox>(window, "DiffSearch").IsFocused.Test().BeTrue();
+            Get<Button>(window, "NewRepositoryTabButton").Focus(); PressKey(window, Key.F6); Get<TextBox>(window, "DiffSearch").IsFocused.Test().BeTrue();
             inspector.Calls.Test().Be(1);
         }
         finally { window.Close(); }
@@ -109,8 +112,8 @@ public sealed class AccessibilityTests
             Get<TabStrip>(window, "DiffModeSelector").SelectedIndex = 0;
             (unified.IsKeyboardFocusWithin || Get<TabStrip>(window, "DiffModeSelector").IsKeyboardFocusWithin).Test().BeTrue();
             Get<TextEditor>(window, "AfterEditor").IsKeyboardFocusWithin.Test().BeFalse();
-            Click(window, "RecentWorkspacesButton"); Get<Button>(window, "OpenFolderButton").Focus(); PressKey(window, Key.F6);
-            Get<ListBox>(window, "RecentRepositories").IsKeyboardFocusWithin.Test().BeTrue();
+            Click(window, "NewRepositoryTabButton"); PressKey(window, Key.Tab);
+            Get<Control>(window, "HomeSurface").IsKeyboardFocusWithin.Test().BeTrue();
         }
         finally { window.Close(); }
     }
@@ -144,13 +147,18 @@ public sealed class AccessibilityTests
             window.Show(); await window.OpenRepositoryAsync(Root); Click(window, "CompareRevisionsButton");
             for (var index = 0; index < 12; index++) { PressKey(window, Key.Tab); Get<Control>(window, "RevisionPanel").IsKeyboardFocusWithin.Test().BeTrue(); }
             Click(window, "BrowseRevisionReferencesButton"); await window.PendingInspection; Dispatcher.UIThread.RunJobs(); Get<ListBox>(window, "RevisionReferencesList").IsKeyboardFocusWithin.Test().BeTrue();
-            Click(window, "BackToRevisionDraftButton"); Get<TextBox>(window, "BaseRevisionInput").IsFocused.Test().BeTrue();
+            Click(window, "BackToRevisionDraftButton"); Get<SearchablePicker>(window, "BaseRevisionInput").IsKeyboardFocusWithin.Test().BeTrue();
+            PressKey(window, Key.Down); Dispatcher.UIThread.RunJobs();
+            Get<SearchablePicker>(window, "BaseRevisionInput").IsDropDownOpen.Test().BeTrue();
+            PressKey(window, Key.Escape);
+            Get<SearchablePicker>(window, "BaseRevisionInput").IsDropDownOpen.Test().BeFalse();
+            Get<Control>(window, "RevisionPanel").IsVisible.Test().BeTrue();
             PressKey(window, Key.Escape); Get<Button>(window, "CompareRevisionsButton").IsFocused.Test().BeTrue();
             Click(window, "HistoryButton"); await window.PendingInspection; Get<ListBox>(window, "HistoryCommits").SelectedIndex = 0; await window.PendingInspection;
             Click(window, "RevisionEndpointsButton");
             for (var index = 0; index < 12; index++) { PressKey(window, Key.Tab); Get<Control>(window, "CommitDetailsPanel").IsKeyboardFocusWithin.Test().BeTrue(); }
             PressKey(window, Key.Escape); Get<Button>(window, "RevisionEndpointsButton").IsFocused.Test().BeTrue();
-            Click(window, "RevisionEndpointsButton"); Click(window, "RecentWorkspacesButton"); Get<Control>(window, "CommitDetailsPanel").IsVisible.Test().BeFalse();
+            Click(window, "RevisionEndpointsButton"); Click(window, "NewRepositoryTabButton"); Get<Control>(window, "CommitDetailsPanel").IsVisible.Test().BeFalse();
         }
         finally { window.Close(); }
     }

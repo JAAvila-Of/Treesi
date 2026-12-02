@@ -50,6 +50,8 @@ Copy-Item docs/PORTABLE.md -Destination "$legal/README.txt"
 if ($Runtime -eq 'linux-x64') { Copy-Item docs/LINUX_DESKTOP.md -Destination "$legal/LINUX-DESKTOP.txt" }
 if ($Runtime -eq 'linux-x64') { Copy-Item assets/brand/treesi.png -Destination "$legal/treesi-icon.png" }
 Invoke-Dotnet @($tool, 'notices', "$repo/.packages", "$PSScriptRoot/Treesi.Packaging/licenses", "$legal/third-party", "$locks/Treesi.Desktop.lock.json", "$locks/Treesi.Cli.lock.json")
+$syntaxNotices = New-Item -ItemType Directory -Path "$legal/third-party/syntax-grammars"
+Copy-Item src/Treesi.Desktop/Assets/Syntax/LICENSE-*.txt, src/Treesi.Desktop/Assets/Syntax/README.md -Destination $syntaxNotices
 $runtimePackage = Join-Path $repo ".packages/microsoft.netcore.app.runtime.$Runtime/11.0.0"
 if (!(Test-Path -LiteralPath $runtimePackage)) { throw 'The pinned .NET 11.0.0 runtime package is missing.' }
 $runtimeNotices = "$legal/third-party/dotnet-runtime"

@@ -2,22 +2,32 @@
 
 A workspace is a named collection of local repository shortcuts. It is separate from a Git branch, a linked worktree, a recent-location list and an open repository tab. Workspaces do not require an account or hosting-provider integration.
 
+## Start without setup
+
+Startup without a repository shows an empty canvas, never the repository chooser. If no workspace exists, an inline invitation offers **Create workspace** and **Not now**. Creation remains optional; skipping suppresses the invitation for this session. Closing the last tab returns to this canvas. Use **+** or Ctrl/Cmd+T to open the repository chooser explicitly.
+
+The **+** is a split control: its main button keeps the repository chooser, while its independently clickable arrow opens **Open temporary repository…**. That action goes directly to a folder picker and never opens the repository chooser. Cancelling it changes nothing. The chooser contains no temporary-mode toggle: with an active workspace it adds the validated repository there; without one it opens a temporary tab. Temporary tabs show only a ghost icon, with round eyes, beside the repository name, with an accessible label and tooltip. A temporary tab and an associated tab for the same root can coexist, preserving independent views. Refreshing a temporary tab preserves its mode. **Add current** explicitly associates it with a workspace. Temporary tabs never create or update recent entries, including refresh, tab switching and window close. Associating a temporary tab with a workspace explicitly makes it eligible for recents. A pre-existing recent entry from a repository that still belongs to a workspace or has a normal tab is preserved; the temporary tab does not update it. Opening an unassociated temporary removes any legacy recent entry for that root. Tabs themselves are not restored on restart.
+
+Newly opened repositories start in **Graph** at the current checkout, with its current local branch selected when available. Detached checkouts use HEAD, and a repository without commits shows an empty graph. Working-tree diffs are loaded only when **Changes** is selected. Switching existing tabs restores their retained view; refreshing Changes keeps that view.
+
 ## Use the selector
 
-Click the top-left selector to open **Workspaces**. Choose **New workspace**, enter a name and select **Create**. To rename a group, edit its name and select **Save name**. Names are trimmed, contain 1–64 UTF-16 characters without control characters, and are unique ignoring case. The built-in **Recent repositories** entry is not an editable group.
+Click the top-left selector to open the anchored **Workspaces** modal. **New workspace** inserts an editable row and focuses its name. Enter saves; Escape cancels without creating a group. Double-click an existing name to rename it inline with the same keys. Clicking outside dismisses the modal and discards any unfinished name draft. There is no separate name input or save-name button. Names are trimmed, contain 1–64 UTF-16 characters without control characters, and are unique ignoring case. The built-in **Recent repositories** entry is not an editable group. Each row shows its name, a circular repository count, and a vertical ellipsis on hover, selection or keyboard focus. The ellipsis opens actions for that exact item; it does not act on a different selected row.
 
 For a selected workspace:
 
 - **Add current** adds the already-validated active repository root without another Git request.
 - **Add folder…** lets you choose a folder, validates it through the read-only inspection port, and stores the discovered working-tree root. It does not open a tab.
 - **Replace location…** validates a replacement for the selected shortcut. This repairs a moved/unavailable location; it does not move or rename files.
-- **Remove shortcut** changes group membership only.
+- **Remove repository**, in the repository row's ellipsis menu, removes the location from this workspace only. Use it when a project no longer belongs to a group; its folder, Git history and open tabs remain intact. In Recent repositories it removes the recent entry.
 - **Open selected** explicitly opens that repository, or restores its existing tab without reading Git again. Existing tabs keep their state.
-- **Remove group** removes the metadata group; repository files, tabs and recent shortcuts remain intact.
+- **Delete workspace**, in the workspace row's ellipsis menu, deletes that group and its membership list; repository files and tabs remain intact. Tabs with no remaining membership become temporary and lose their recent entry. Shared repositories still associated elsewhere keep their normal recent entries.
 
-Changing groups changes the picker list and its caption, not the active repository. All open tabs remain available across groups. A repository may belong to several groups. The repository name/path in the context row continues to identify the actual active tab, even when it is outside the selected group. No bulk opening, checkout, fetch or background polling occurs. [Related worktrees](RELATED_WORKTREES.md) discovers registered locations on request. Open one explicitly and use Add current to keep its shortcut in a named group; discovery does not modify groups automatically.
+Browsing groups changes only the picker list. The top bar continues to name the applied workspace; it changes only after **Open selected** successfully opens or resumes the chosen repository. Creating and renaming a group do not apply it. All open tabs remain available across groups. A repository may belong to several groups. No bulk opening, checkout, fetch or background polling occurs. [Related worktrees](RELATED_WORKTREES.md) finds other working folders registered with `git worktree` for the active repository. Use it to review another branch in parallel without switching the current checkout. Discovery does not create folders, change branches or edit workspace membership.
 
-The **Recents** action and + / Ctrl/Cmd+T retain the existing Home chooser. Clearing recent shortcuts does not clear workspace membership, and removing a workspace does not clear recents.
+The **Recents** action and + / Ctrl/Cmd+T open an anchored repository chooser over the current code or graph. The + sits directly after the last tab; tabs show an avatar, repository name and close action. The chooser has no marketing section or Back to comparison action; dismiss it outside or with Escape to return. **Remove from recents** removes only that entry. Clearing recents does not clear workspace membership.
+
+Repository rows show a local avatar beside three lines: name, location and up to three technology chips. An optional application port reads bounded local manifests on a background worker when a chooser lists repositories. It does not run Git, package managers, scripts or build evaluation. Unknown projects retain the avatar and location. Technology colors and symbols belong to the desktop presentation; they are not application-port data. This metadata is not persisted with workspace membership.
 
 ## Persistence and limits
 
@@ -36,3 +46,28 @@ Opening the picker cancels unfinished inspection work and dismisses other drafts
 Tab/Shift+Tab stay inside the picker; Escape closes it and returns focus to its selector. Repository-list Enter opens the selected shortcut. Background review/session shortcuts are contained while the picker is open. Status text identifies successful metadata edits, uninspected roots, failed validation and persistence failures. Names and roots are displayed as text, never interpreted as commands or instructions. Manual assistive-technology/scaling acceptance remains separate from headless/native automation coverage.
 
 The application port is available to future tool adapters. This change does not add workspace CLI commands, MCP transport, synchronization or analyzer execution.
+
+## Graph and Compare workspace
+
+The workspace header emphasizes the repository name and selected graph branch. Its two icon actions are Graph and Compare; opening folders, files and recent locations stays in the repository + menu. The selected branch is hidden while comparing.
+
+Compare opens an anchored, outside-dismissible dialog. All comparison selectors accept search. Types include branches, commits, tags, commits across two branches, any local revision, and working changes. Cross-branch selection offers up to 50 commits from each selected branch; search matches message, author and ID. Paste a full commit ID or local reference when a bounded choice is omitted. Direct differences compare two trees; merge-base differences compare the common ancestor with target. These operations never fetch or check out a branch.
+
+Selectors keep the committed value separate from the query. Open one to search inside its floating panel; the search field stays fixed while only the compact choice list scrolls. The panel measures all supplied choices before opening, including offscreen entries, and keeps that width through filtering and scrolling. Width is bounded by the window and 720 units; exceptionally long names are ellipsized with their full text in tooltips. A click or Enter commits and closes; Escape or an outside click discards the query. Reopening shows all choices. Base/Target also offer **Use entered revision** for a pasted full ID or revision expression that is not in the bounded list. Other selectors require a listed choice.
+
+| Action | Purpose | Typical use |
+| --- | --- | --- |
+| Direct difference | Compare the exact Base and Target snapshots, equivalent to `git diff Base Target`. | Inspect what changed between two releases, tags or commits. Both endpoints may contain changes absent from the other. |
+| Merge base difference | Compare the common ancestor of Base and Target with Target, equivalent to `git diff Base...Target`. | Review what a feature branch introduces since it diverged from the base branch, as in a pull request. This computes a diff; it does not perform a merge or predict conflict resolution. |
+| Browse refs | List local branches, tags and HEAD, then assign one to Base or Target. | Inspect reference metadata or choose an endpoint from a dedicated list. The endpoint selectors additionally include remote-tracking refs already available in the loaded graph. |
+| Working changes | Leave the historical comparison and inspect uncommitted changes. | Review unstaged changes (Working tree vs index), staged changes (Index vs HEAD), or the combined tracked changes (Working tree vs HEAD). |
+
+The comparison mode and reference/working-change actions include contextual tooltips. See the [Git diff manual](https://git-scm.com/docs/git-diff) for endpoint and merge-base semantics.
+
+The left sidebar stacks Base, a swap action and Target. Committed endpoints display pinned short IDs with full identities in tooltips. Swap reuses those pinned identities, including the captured merge base. An initial commit uses the empty tree and cannot be swapped. Working changes use the local index/HEAD/working-tree modes instead.
+
+Below the separator, Commits lists commits reachable from target but not from the effective base, in pages of 50; this is a directed range, not a union of both histories. Inspect opens commit details without replacing the comparison. Files shows an expandable path tree; selecting a folder preserves the current file diff. Filtering matches full paths. Each repository tab retains its selected comparison navigation tab, loaded range and expanded folders. General history remains available through Browse history in commit details.
+
+## Live inspection
+
+[Recent changes](RECENT_CHANGES.md) follows saved changes across local branches and registered worktrees, with a header location picker, Tree/A–Z file navigation and an incremental read-only diff. It does not change workspace membership or record temporary repositories in recent locations.

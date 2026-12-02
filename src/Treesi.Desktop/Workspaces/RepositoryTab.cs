@@ -2,11 +2,17 @@ using Treesi.Domain;
 
 namespace Treesi.Desktop.Workspaces;
 
-public sealed class RepositoryTab(string root)
+public sealed class RepositoryTab(string root, bool temporary = false) : System.ComponentModel.INotifyPropertyChanged
 {
+    private bool _temporary = temporary;
+    public bool IsTemporary { get => _temporary; internal set { _temporary = value; PropertyChanged?.Invoke(this, new(null)); } }
+    public string TabHint => IsTemporary ? Root + "\nTemporary repository · not linked to a workspace" : Root;
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     public string Root { get; } = root;
     public string Name => Path.GetFileName(Path.TrimEndingDirectorySeparator(Root)) is { Length: > 0 } name ? name : Root;
     public string CloseLabel => $"Close repository tab: {Name}";
+    public string Avatar => new WorkspaceRepositoryChoice(Root, true).Avatar;
+    public Avalonia.Media.IBrush AvatarBrush => new WorkspaceRepositoryChoice(Root, true).AvatarBrush;
     internal RepositorySessionState? State { get; set; }
 }
 
@@ -41,6 +47,10 @@ internal sealed record RepositorySessionState
     public required EditorPosition After { get; init; }
     public required SessionNotice Notice { get; init; }
     public GraphSession? Graph { get; init; }
+    public IReadOnlyList<string> ExpandedFileFolders { get; init; } = [];
+    public ComparisonHistoryPage? ComparisonCommits { get; init; }
+    public int ComparisonTab { get; init; } = 1;
+    public int? RecentTab { get; init; }
 }
 
 internal sealed record EditorPosition(int Start, int Length, double Horizontal, double Vertical);

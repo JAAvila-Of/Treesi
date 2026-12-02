@@ -43,7 +43,7 @@ public sealed class RepositorySessionTests
         {
             window.Show(); Get<CheckBox>(window, "ReduceMotionToggle").IsChecked = true;
             await window.OpenRepositoryAsync(Root("first"));
-            Get<ListBox>(window, "ChangedFiles").SelectedIndex = 1; await window.PendingInspection;
+            Get<FileTreeView>(window, "ChangedFiles").SelectedIndex = 1; await window.PendingInspection;
             Get<ComboBox>(window, "ComparisonSelector").SelectedIndex = 2; await window.PendingInspection;
             Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "FullContextToggle").IsChecked = true;
             Click(window, "ApplyDiffOptionsButton"); await window.PendingInspection;
@@ -68,7 +68,7 @@ public sealed class RepositorySessionTests
             Get<ComboBox>(window, "ComparisonSelector").SelectedIndex.Test().Be(2);
             Get<TabStrip>(window, "DiffModeSelector").SelectedIndex.Test().Be(0);
             Click(window, "DiffOptionsButton"); Get<CheckBox>(window, "FullContextToggle").IsChecked.Test().Be(true);
-            Click(window, "CancelDiffOptionsButton");
+            ModalTestActions.Dismiss(window);
             Select(window, Root("second")); Frame(window);
             Get<TabStrip>(window, "DiffModeSelector").SelectedIndex.Test().Be(1);
             Get<TextBox>(window, "FileFilter").Text.Test().Be("");
@@ -89,7 +89,7 @@ public sealed class RepositorySessionTests
             window.Show(); await window.OpenRepositoryAsync(Root("first")); await window.OpenRepositoryAsync(Root("second"));
             Select(window, Root("first"));
             var pending = inspector.DelayedDiff = new();
-            Get<ListBox>(window, "ChangedFiles").SelectedIndex = 1; var loading = window.PendingInspection;
+            Get<FileTreeView>(window, "ChangedFiles").SelectedIndex = 1; var loading = window.PendingInspection;
             Select(window, Root("second"));
             Get<TextEditor>(window, "DiffEditor").Text.Contains("new-second", StringComparison.Ordinal).Test().BeTrue();
             inspector.LastDiffToken.IsCancellationRequested.Test().BeTrue();
@@ -137,8 +137,9 @@ public sealed class RepositorySessionTests
             Get<TextBlock>(window, "RepositoryName").Text.Test().Be("second");
             CloseTab(window, Root("second"));
             Get<TabStrip>(window, "RepositoryTabs").Items.Count.Test().Be(0);
-            Get<Control>(window, "HomeSurface").IsVisible.Test().BeTrue();
-            Get<Button>(window, "ReturnToWorkspaceButton").IsVisible.Test().BeFalse();
+            Get<Control>(window, "HomeSurface").IsVisible.Test().BeFalse();
+            Get<Control>(window, "RepositoryEmptyState").IsVisible.Test().BeTrue();
+            window.FindControl<Button>("ReturnToWorkspaceButton").Test().BeNull();
             Get<Control>(window, "RepositoryTabBar").IsVisible.Test().BeTrue();
             await window.OpenRepositoryAsync(Root("third"));
             Get<TextBlock>(window, "RepositoryName").Text.Test().Be("third");

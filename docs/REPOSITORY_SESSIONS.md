@@ -14,7 +14,7 @@ Opening an already-known normalized root updates its existing tab instead of add
 
 ## State and architecture
 
-One code-view control tree renders the active tab. Typed presentation snapshots retain domain inspection results and view state, rather than keeping eight full editor trees. There is no background polling or hidden reinspection on tab switching. The existing 200,000-character displayed-diff limit applies to each retained text comparison; the Git adapter's timeout/output limits remain unchanged. The tab limit bounds retained sessions but is not a measured process-memory budget.
+One code-view control tree renders the active tab. Typed presentation snapshots retain domain inspection results and view state, rather than keeping eight full editor trees. There is no background polling or hidden reinspection on tab switching. The 16,000,000-character displayed-diff limit applies to each retained text comparison; the Git adapter's timeout/output limits remain unchanged. The tab limit bounds retained sessions but is not a measured process-memory budget.
 
 Application and domain ports remain independent of Avalonia and tabs. No package, network service, account, repository mutation or automatic AI/analyzer execution is introduced. The session state exists only in memory. Existing recent shortcuts retain their small, opt-in-resume behavior; the set of open tabs and historical patches are not persisted or restored at startup.
 

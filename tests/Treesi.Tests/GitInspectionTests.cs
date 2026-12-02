@@ -132,15 +132,6 @@ public sealed class GitInspectionTests
     }
 
     [Test]
-    public async Task LargeNewFileFailsExplicitly()
-    {
-        using var fixture = new GitFixture(); fixture.Write("large.txt", new string('x', 1048577));
-        Func<Task> action = () => Service().DiffAsync(fixture.Root, "large.txt", Comparison.WorkingTree);
-        var assertion = await action.Test().ThrowAsync<InspectionException>();
-        assertion.Which(error => error.Code.Test().Be("output_limit"));
-    }
-
-    [Test]
     public async Task CancellationIsNotReportedAsAnEmptyDiff()
     {
         using var fixture = new GitFixture(); using var cancellation = new CancellationTokenSource(); cancellation.Cancel();

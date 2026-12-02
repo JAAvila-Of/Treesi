@@ -1,3 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup><InternalsVisibleTo Include="Treesi.Tests" /><InternalsVisibleTo Include="Treesi.Desktop.Tests" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../Treesi.Application/Treesi.Application.csproj" /></ItemGroup>
 </Project>

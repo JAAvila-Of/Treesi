@@ -35,10 +35,12 @@ public sealed class App : Avalonia.Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        // From here on, an unexpected failure in the interface is recorded and reported instead of closing the application.
+        Diagnostics.UnhandledErrorGuard.Install(new Diagnostics.TextErrorLog());
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var git = new GitInspector();
-            desktop.MainWindow = new MainWindow(new InstrumentedInspectionService(new InspectionService(git)), desktop.Args?.FirstOrDefault(), _appearance!, new JsonMotionPreferenceStore(), new JsonWorkspaceHistoryStore(), new InstrumentedRevisionService(new RevisionService(git)), new InstrumentedHistoryService(new HistoryService(git)), new JsonWorkspaceCatalogStore(), new InstrumentedGraphService(new GraphService(git)), new InstrumentedWorktreeService(new WorktreeService(git)), _graphics);
+            var git = new GitInspector(lineEndings: GitLineEndings.ReadUserDefaults());
+            desktop.MainWindow = new MainWindow(new InstrumentedInspectionService(new InspectionService(git)), desktop.Args?.FirstOrDefault(), _appearance!, new JsonMotionPreferenceStore(), new JsonWorkspaceHistoryStore(), new InstrumentedRevisionService(new RevisionService(git)), new InstrumentedHistoryService(new HistoryService(git)), new JsonWorkspaceCatalogStore(), new InstrumentedGraphService(new GraphService(git)), new InstrumentedWorktreeService(new WorktreeService(git)), _graphics, new LocalRepositoryProfileReader(), showStartupSplash: true, comparisonHistory: new InstrumentedComparisonHistoryService(new ComparisonHistoryService(git)), recentChanges: new InstrumentedRecentChangesReader(git), activitySource: new FileSystemActivitySource(), repositoryFiles: git, writer: new RepositoryWriteService(git, git), sync: new RepositorySyncService(git, git), merge: new RepositoryMergeService(git), commitSearch: new InstrumentedCommitSearchService(new CommitSearchService(git)), searchPreferences: new JsonSearchPreferenceStore(), textSearch: new InstrumentedTextSearchService(new TextSearchService(git)));
         }
         base.OnFrameworkInitializationCompleted();
     }

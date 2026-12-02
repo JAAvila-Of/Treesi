@@ -49,7 +49,8 @@ public sealed partial class GitInspector
     public async Task<RevisionComparison> CompareAsync(RevisionEndpoints endpoints, CancellationToken cancellationToken = default)
     {
         await CheckRevisionEndpointsAsync(endpoints, cancellationToken);
-        var args = new List<string> { endpoints.IsRootComparison ? "diff-tree" : "diff", "--name-status", "-z", "--no-renames", "--no-relative", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all" };
+        // One pass reports each file's status (raw records) followed by its line counts (numstat records), in the same order.
+        var args = new List<string> { endpoints.IsRootComparison ? "diff-tree" : "diff", "--raw", "--numstat", "-z", "--no-renames", "--no-relative", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all" };
         if (endpoints.IsRootComparison) args.AddRange(["--root", "--no-commit-id", "-r"]);
         else args.Add(endpoints.EffectiveBaseCommitId);
         args.AddRange([endpoints.TargetCommitId, "--"]);
@@ -57,13 +58,27 @@ public sealed partial class GitInspector
         var files = new List<RevisionFileChange>();
         if (result.Output.Length == 0) return new(endpoints, files);
         var fields = result.Output.Split('\0');
-        if (fields.Length % 2 != 1 || fields[^1] != "") throw new InspectionException("invalid_git_output", "Git returned an incomplete revision file list.");
-        for (var index = 0; index < fields.Length - 1; index += 2)
+        if (fields[^1] != "") throw new InspectionException("invalid_git_output", "Git returned an incomplete revision file list.");
+        var index = 0;
+        for (; index < fields.Length - 1 && fields[index].StartsWith(':'); index += 2)
         {
-            if (fields[index] is not ("A" or "D" or "M" or "T") || fields[index + 1].Length == 0)
+            var status = fields[index][(fields[index].LastIndexOf(' ') + 1)..];
+            if (status is not ("A" or "D" or "M" or "T") || index + 1 >= fields.Length - 1 || fields[index + 1].Length == 0)
                 throw new InspectionException("invalid_git_output", "Git returned an unsupported revision file record.");
-            files.Add(new(fields[index + 1], fields[index]));
+            files.Add(new(fields[index + 1], status));
             if (files.Count > RevisionFileLimit) throw new InspectionException("output_limit", "The comparison exceeds 10,000 files. Inspect a specific file with revision-diff.");
+        }
+        if (fields.Length - 1 - index != files.Count) throw new InspectionException("invalid_git_output", "Git returned an incomplete revision file list.");
+        for (var position = 0; position < files.Count; position++)
+        {
+            var counts = fields[index + position].Split('\t', 3);
+            if (counts.Length != 3 || counts[2] != files[position].Path)
+                throw new InspectionException("invalid_git_output", "Git returned mismatched revision line counts.");
+            if (counts[0] == "-" && counts[1] == "-") continue;
+            if (!int.TryParse(counts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var added)
+                || !int.TryParse(counts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var removed))
+                throw new InspectionException("invalid_git_output", "Git returned invalid revision line counts.");
+            files[position] = files[position] with { Additions = added, Deletions = removed };
         }
         return new(endpoints, files);
     }

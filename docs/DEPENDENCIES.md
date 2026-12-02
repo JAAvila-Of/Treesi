@@ -7,6 +7,8 @@ Package versions are centralized in `Directory.Packages.props`. The SDK version 
 | .NET SDK and runtime | 11.0.100 SDK | MIT and bundled third-party notices | Build and runtime |
 | Avalonia, Desktop, Fluent theme | 12.1.6 | MIT | Desktop UI |
 | Avalonia.AvaloniaEdit | 12.0.0 | MIT | Virtualized read-only diff viewer |
+| TextMateSharp | 2.0.5 | MIT | Syntax grammars in Files and Blame |
+| Onigwrap | 1.0.11 (transitive) | MIT with bundled native third-party notices | TextMateSharp regular-expression engine |
 | Avalonia.Headless.NUnit | 12.1.6 | MIT | In-memory UI verification without native windows |
 | JAAvila.FluentOperations | 1.5.2 | Apache-2.0 | Test assertions |
 | JAAvila.FluentOperations.Architecture | 1.5.0 | Apache-2.0 | Architecture scanning |
@@ -28,6 +30,8 @@ Package versions are centralized in `Directory.Packages.props`. The SDK version 
 The NuGet license metadata of the resolved graph was inspected. Managed dependencies declare MIT or Apache-2.0. ANGLE native assets supply a BSD-style license file that permits redistribution subject to preserving its notices. Native binaries can carry additional third-party notices; package metadata is not a substitute for collecting those notices for a distributed installer.
 
 The selected dependencies do not require commercial controls or a hosted service. `NuGet.config` uses nuget.org and a repository-local `.packages` cache for reproducible restores.
+
+The desktop embeds [selected TextMate grammar files](../src/Treesi.Desktop/Assets/Syntax/README.md). Their source revisions and original licenses travel with portable builds. TextMateSharp's transitive Onigwrap package lists its native notices separately.
 
 ## Update policy
 

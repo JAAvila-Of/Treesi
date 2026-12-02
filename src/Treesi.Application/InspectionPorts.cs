@@ -5,6 +5,7 @@ namespace Treesi.Application;
 // Driving port for desktop, CLI, and future tool protocol adapters.
 public interface IInspectionService
 {
+    Task<RepositorySnapshot> OpenForHistoryAsync(string path, CancellationToken cancellationToken = default) => InspectAsync(path, cancellationToken);
     Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default);
     Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison, CancellationToken cancellationToken = default, DiffOptions? options = null);
 }
@@ -12,6 +13,7 @@ public interface IInspectionService
 // Driven port implemented by a version-control provider.
 public interface IRepositoryReader
 {
+    Task<RepositorySnapshot> OpenForHistoryAsync(string path, CancellationToken cancellationToken = default) => InspectAsync(path, cancellationToken);
     Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default);
     Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison, CancellationToken cancellationToken = default, DiffOptions? options = null);
 }

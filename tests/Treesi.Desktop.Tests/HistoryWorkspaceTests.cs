@@ -44,13 +44,13 @@ public sealed class HistoryWorkspaceTests
             SaveFrame(window, $"history-{theme}-compact.png");
             Click(window, "RevisionEndpointsButton");
             Get<TextBox>(window, "CommitMessage").Text.Test().Be("merge: combine branches\n\nUntrusted message displayed as plain text.\n");
-            foreach (var name in new[] { "CommitParentSelector", "ApplyCommitParentButton", "CloseCommitDetailsButton", "CommitWorkingButton" }) AssertInside(window, Get<Control>(window, name));
+            foreach (var name in new[] { "CommitParentSelector", "ApplyCommitParentButton", "CommitWorkingButton" }) AssertInside(window, Get<Control>(window, name));
             SaveFrame(window, $"commit-details-{theme}-compact.png");
             Get<ComboBox>(window, "CommitParentSelector").SelectedIndex = 1;
             Click(window, "ApplyCommitParentButton"); await window.PendingInspection;
             revisions.Diffs.Last().BaseCommitId.Test().Be(Second);
             Get<Button>(window, "RevisionEndpointsButton").Content!.ToString()!.Contains("Parent 2", StringComparison.Ordinal).Test().BeTrue();
-            Click(window, "HistoryFilesButton"); Get<ListBox>(window, "ChangedFiles").IsVisible.Test().BeTrue();
+            Click(window, "HistoryFilesButton"); Get<FileTreeView>(window, "ChangedFiles").IsVisible.Test().BeTrue();
             Click(window, "RevisionEndpointsButton"); Click(window, "CommitWorkingButton"); await window.PendingInspection;
             Get<TextEditor>(window, "DiffEditor").Text.Test().Be("working content");
         }
@@ -76,7 +76,7 @@ public sealed class HistoryWorkspaceTests
             Get<TextBlock>(window, "BeforeLabel").Text.Test().Be("EMPTY TREE");
             Click(window, "RevisionEndpointsButton");
             Get<ComboBox>(window, "CommitParentSelector").Items.Count.Test().Be(1);
-            Click(window, "CloseCommitDetailsButton");
+            ModalTestActions.Dismiss(window);
             Get<Control>(window, "CommitDetailsPanel").IsVisible.Test().BeFalse();
         }
         finally { window.Close(); }
@@ -126,7 +126,7 @@ public sealed class HistoryWorkspaceTests
         {
             window.Show(); await window.OpenRepositoryAsync(Root); Click(window, "HistoryButton"); await window.PendingInspection;
             Get<ListBox>(window, "HistoryCommits").SelectedIndex = 0; await window.PendingInspection;
-            Get<ListBox>(window, "ChangedFiles").IsVisible.Test().BeFalse();
+            Get<FileTreeView>(window, "ChangedFiles").IsVisible.Test().BeFalse();
             Click(window, "RevisionEndpointsButton");
             var text = Get<TextBox>(window, "CommitMessage").Text!;
             (text.Length < 16500).Test().BeTrue(); text.Contains("preview limited", StringComparison.Ordinal).Test().BeTrue();

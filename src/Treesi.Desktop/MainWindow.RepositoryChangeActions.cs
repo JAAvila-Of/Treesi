@@ -1,0 +1,139 @@
+using Avalonia.Controls;
+using Treesi.Application;
+using Treesi.Domain;
+
+namespace Treesi.Desktop;
+
+public sealed partial class MainWindow
+{
+    private IReadOnlyList<StashedChanges> _stashEntries = [];
+
+    private void InitializeRepositoryChangeActions()
+    {
+        Required<Button>("ChangeBlockIndexButton").Click += (_, _) => ChangeSelectedBlock();
+        Required<Button>("OpenStashButton").Click += (_, _) => PendingWrite = OpenStashAsync();
+        Required<SearchablePicker>("StashPicker").PropertyChanged += (_, args) =>
+        {
+            if (args.Property == SearchablePicker.TextProperty) UpdateRepositoryWriteChrome();
+        };
+    }
+
+    private bool IsCurrentWritableBlockDiff(FileDiff diff) =>
+        _revisionComparison is null && _files.SelectedFile?.Change is
+        { IsUntracked: false, IndexStatus: "." or "M", WorkingTreeStatus: "." or "M" } file &&
+        diff.Path == file.Path && !diff.IsBinary &&
+        diff.Options == _diffOptions && diff.Options is { FullContext: false, Whitespace: WhitespaceMode.Exact, ContextLines: > 0 } &&
+        _comparison.SelectedIndex switch
+        {
+            0 => diff.Comparison == Comparison.WorkingTree,
+            1 => diff.Comparison == Comparison.Staged,
+            _ => false
+        };
+
+    private int SelectedWriteBlock => _currentDiff?.Hunks.Count == 1 ? 0 : _blockIndex;
+
+    private void UpdateBlockWriteChrome()
+    {
+        var button = Required<Button>("ChangeBlockIndexButton");
+        var diff = _currentDiff;
+        var visible = _snapshot?.MergeInProgress != true && _writer?.SupportsChangeActions == true && CurrentWriteTarget() is not null &&
+            diff is { Hunks.Count: > 0 } && diff.Hunks.Count == _unifiedBlocks.Count && IsCurrentWritableBlockDiff(diff);
+        button.IsVisible = visible;
+        if (!visible) return;
+        var staged = diff!.Comparison == Comparison.Staged;
+        button.Content = staged ? "Unstage block" : "Stage block";
+        button.IsEnabled = !_writeBusy && !_cancel.IsVisible && SelectedWriteBlock >= 0;
+        ToolTip.SetTip(button, SelectedWriteBlock < 0 ? "Use the arrows to select a change block."
+            : staged ? "Unstage only this change block" : "Stage only this change block");
+    }
+
+    private void ChangeSelectedBlock()
+    {
+        var block = SelectedWriteBlock;
+        if (_writer is not { } writer || CurrentWriteTarget() is not { } target || _currentDiff is not { } diff ||
+            !IsCurrentWritableBlockDiff(diff) || block < 0) return;
+        PendingWrite = RunRepositoryWriteAsync(target, () => writer.ChangeBlockAsync(target, diff, block),
+            diff.Comparison == Comparison.Staged ? "Change block unstaged." : "Change block staged.", refreshCatalog: false);
+    }
+
+    private void UpdateStashChrome(bool available, RepositoryWriteTarget? target, bool draftAvailable)
+    {
+        var open = Required<Button>("OpenStashButton");
+        open.IsVisible = _recentVisible && _writer?.SupportsChangeActions == true;
+        open.IsEnabled = available && target?.Revision is not null;
+        if (!Required<Control>("StashPanel").IsVisible) return;
+        Required<Button>("SaveStashButton").IsEnabled = draftAvailable && _allFiles.Any(file => !file.IsUntracked);
+        var selected = SelectedStash();
+        Required<Button>("ApplyStashButton").IsEnabled = draftAvailable && selected is { IncludesUntracked: false } &&
+            selected.BaseRevision == target?.Revision && _allFiles.Count == 0;
+        Required<TextBlock>("StashApplyHint").Text = selected switch
+        {
+            null => _stashEntries.Count > 0 ? "Select a stash to restore its staged and unstaged changes." : "No saved stashes.",
+            { IncludesUntracked: true } => "This stash includes untracked files. Apply it in your configured Git client.",
+            { } item when item.BaseRevision != target?.Revision => $"Check out the original commit {item.BaseRevision[..8]} to apply this stash.",
+            _ when _allFiles.Count > 0 => "A clean worktree is required to apply a stash.",
+            _ => "Applying restores the staging area and keeps the saved stash."
+        };
+    }
+
+    private StashedChanges? SelectedStash()
+    {
+        var value = Required<SearchablePicker>("StashPicker").Text;
+        return _stashEntries.FirstOrDefault(item => item.Id == value);
+    }
+
+    private async Task OpenStashAsync()
+    {
+        if (_writer is not { SupportsChangeActions: true } writer || _writeBusy ||
+            CurrentWriteTarget() is not { Revision: not null } target) return;
+        CloseRepositoryWritePanels();
+        _writeDraftTarget = target;
+        var version = _writeDraftVersion;
+        Required<TextBox>("StashName").Text = null;
+        Required<TextBlock>("StashTargetSummary").Text = WriteTargetLabel(target);
+        Required<TextBlock>("StashError").Text = null;
+        Required<Control>("StashPanel").IsVisible = true;
+        UpdateRepositoryWriteChrome();
+        Required<TextBlock>("StashApplyHint").Text = "Reading saved stashes…";
+        try
+        {
+            var entries = await writer.ReadStashesAsync(target, _recentCancellation?.Token ?? CancellationToken.None);
+            if (_closed || version != _writeDraftVersion) return;
+            _stashEntries = entries;
+            Required<SearchablePicker>("StashPicker").ItemsSource = entries.DistinctBy(item => item.Id)
+                .Select(item => new RevisionOption(item.Id, string.IsNullOrWhiteSpace(item.Summary) ? item.Id[..8] : item.Summary, item.Id[..8])).ToArray();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception exception)
+        {
+            if (!_closed && version == _writeDraftVersion) Required<TextBlock>("StashError").Text = WriteError(exception);
+        }
+        if (!_closed && version == _writeDraftVersion) UpdateRepositoryWriteChrome();
+    }
+
+    private void SaveStash()
+    {
+        if (_writer is not { } writer || CurrentWriteTarget() is not { } target || _writeDraftTarget != target) return;
+        var message = Required<TextBox>("StashName").Text ?? "";
+        PendingWrite = RunRepositoryWriteAsync(target, () => writer.SaveStashAsync(target, message),
+            "Tracked changes stashed.", Required<TextBlock>("StashError"), refreshCatalog: false);
+    }
+
+    private void ApplyStash()
+    {
+        if (_writer is not { } writer || CurrentWriteTarget() is not { } target || _writeDraftTarget != target ||
+            SelectedStash() is not { } stash) return;
+        PendingWrite = RunRepositoryWriteAsync(target, () => writer.ApplyStashAsync(target, stash.Id),
+            "Stash applied. The saved entry is still available.", Required<TextBlock>("StashError"), refreshCatalog: false);
+    }
+
+    private void CloseStashPanel()
+    {
+        Required<Control>("StashPanel").IsVisible = false;
+        _stashEntries = [];
+        var picker = Required<SearchablePicker>("StashPicker");
+        picker.IsDropDownOpen = false;
+        picker.Text = null;
+        picker.ItemsSource = Array.Empty<RevisionOption>();
+    }
+}

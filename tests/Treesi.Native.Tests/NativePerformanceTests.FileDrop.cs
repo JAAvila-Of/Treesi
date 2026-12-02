@@ -31,6 +31,9 @@ public sealed partial class NativePerformanceTests
         {
             await WaitForWindowAsync(target);
             targetDriver = AttachGraphicsWindow(target.MainWindowHandle);
+            WaitUntil(() => !targetDriver.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+            WaitUntil(() => Element(targetDriver, "GraphCommits").Displayed && Element(targetDriver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
+            OpenWorkingComparison(targetDriver);
             WaitUntil(() => Element(targetDriver, "FileTitle").Text == "sample.txt");
             source = StartDropProcess(launcher, "drag-source", path);
             await WaitForWindowAsync(source);
@@ -122,6 +125,7 @@ public sealed partial class NativePerformanceTests
     [StructLayout(LayoutKind.Sequential)] private struct DropPoint { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct DropMouseInput { public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
     [StructLayout(LayoutKind.Explicit, Size = 40)] private struct DropInput { [FieldOffset(0)] public uint Type; [FieldOffset(8)] public DropMouseInput Mouse; }
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
     [DllImport("user32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(IntPtr handle, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool ClientToScreen(IntPtr handle, ref DropPoint point);
     [DllImport("user32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetCursorPos(int x, int y);

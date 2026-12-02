@@ -1,0 +1,146 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Treesi.Desktop" xmlns:appearance="using:Treesi.Desktop.Appearance"
+             xmlns:domain="using:Treesi.Domain" x:Class="Treesi.Desktop.RepositoryFilesView">
+  <Grid ColumnDefinitions="220,1,*">
+    <Grid Background="{DynamicResource Surface.Sidebar}" RowDefinitions="Auto,Auto,Auto,Auto,*">
+      <TextBlock Text="Files" FontSize="13" FontWeight="SemiBold" Margin="14,10,12,7" />
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="12,0,8,4">
+        <Path x:Name="FilesRevisionGlyph" Classes="review-glyph" Width="14" Height="NaN" VerticalAlignment="Center" Data="{x:Static appearance:ReviewGlyphs.Eye}"
+              ToolTip.Tip="View another branch without changing the folder" />
+        <local:SearchablePicker Grid.Column="1" x:Name="FilesRevision" Text="HEAD" VerticalAlignment="Center"
+                                AutomationProperties.Name="Viewed branch (read-only)"
+                                ToolTip.Tip="View another branch without changing the folder" />
+      </Grid>
+      <TextBlock Grid.Row="2" x:Name="FilesCheckedOut" Classes="secondary" FontSize="11" TextWrapping="Wrap" IsVisible="False"
+                 Margin="32,0,8,4" AutomationProperties.LiveSetting="Polite" />
+      <appearance:SearchField Grid.Row="3" x:Name="RepositoryFileFilter" PlaceholderText="Search files…" Margin="12,2,8,6"
+                              AutomationProperties.Name="Search files by name or path" ToolTip.Tip="Type part of a file name or path. Enter opens the first match; Esc clears." />
+      <ListBox Grid.Row="4" x:Name="RepositoryFileMatches" IsVisible="False" Classes="file-matches" Background="Transparent" BorderThickness="0"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Files matching the search">
+        <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="local:RepositoryFileMatch">
+            <Grid ColumnDefinitions="20,*" ColumnSpacing="6" ToolTip.Tip="{Binding Path}">
+              <TextBlock Text="{Binding Icon}" FontFamily="{Binding IconFont}" Classes="file-type-glyph large" VerticalAlignment="Center" />
+              <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding Directory}" FontSize="10" Classes="secondary" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <TextBlock Grid.Row="4" x:Name="RepositoryFileMatchesNotice" IsVisible="False" Classes="secondary" FontSize="11" TextWrapping="Wrap"
+                 Margin="14,6,10,6" VerticalAlignment="Top" AutomationProperties.LiveSetting="Polite" />
+      <TreeView Grid.Row="4" x:Name="RepositoryFileTree" Background="Transparent" BorderThickness="0"
+                AutomationProperties.Name="Repository file tree" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <TreeView.Resources><x:Double x:Key="TreeViewItemIndent">8</x:Double></TreeView.Resources>
+        <TreeView.Styles>
+          <Style Selector="TreeViewItem"><Setter Property="IsExpanded" Value="{ReflectionBinding IsExpanded, Mode=TwoWay}" /><Setter Property="Padding" Value="2,1,5,1" /></Style>
+          <Style Selector="TreeViewItem /template/ Panel#PART_ExpandCollapseChevronContainer"><Setter Property="Margin" Value="4,0" /></Style>
+        </TreeView.Styles>
+        <TreeView.ItemTemplate>
+          <TreeDataTemplate x:DataType="local:RepositoryFileNode" ItemsSource="{Binding Children}">
+            <Grid ColumnDefinitions="20,*" ColumnSpacing="6" Height="28" ToolTip.Tip="{Binding Path}">
+              <Path IsVisible="{Binding IsDirectory}" Classes="review-glyph large" Data="{x:Static appearance:ReviewGlyphs.Folder}" />
+              <TextBlock IsVisible="{Binding !IsDirectory}" Text="{Binding Icon}" FontFamily="{Binding IconFont}" Classes="file-type-glyph large" />
+              <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </Grid>
+          </TreeDataTemplate>
+        </TreeView.ItemTemplate>
+      </TreeView>
+    </Grid>
+    <GridSplitter Grid.Column="1" Width="1" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                  Background="{DynamicResource Border.Default}" AutomationProperties.Name="Resize repository tree" />
+    <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*" Margin="8,0,7,6">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Margin="5,4,4,3">
+        <TextBlock x:Name="RepositoryFilePath" Text="Select a file" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <appearance:SearchField Grid.Column="1" x:Name="RepositoryFileSearch" Width="148" PlaceholderText="Find in file…" AutomationProperties.Name="Find in file contents" />
+        <Button Grid.Column="2" x:Name="FindRepositoryFileText" Content="Find" Classes="quiet" />
+      </Grid>
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Margin="5,2,4,5" ColumnSpacing="8">
+        <TabStrip x:Name="RepositoryFileModes" Classes="diff-modes" SelectedIndex="0" AutomationProperties.Name="File inspection mode">
+          <TabStripItem Content="Code" /><TabStripItem Content="History" /><TabStripItem Content="Blame" />
+        </TabStrip>
+        <TextBlock Grid.Column="1" x:Name="RepositoryFileStatus" Classes="secondary" FontSize="11" TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+          <Button x:Name="InspectBlamedCommit" Content="View change" Classes="quiet" IsVisible="False" IsEnabled="False" />
+          <Button x:Name="PreviousFilePage" Content="Previous" Classes="quiet" IsVisible="False" />
+          <Button x:Name="NextFilePage" Content="Next" Classes="quiet" IsVisible="False" />
+        </StackPanel>
+      </Grid>
+      <Border Grid.Row="2" Background="{DynamicResource Diff.Canvas}" BorderBrush="{DynamicResource Border.Default}"
+              BorderThickness="1" CornerRadius="{DynamicResource Radius.Small}" ClipToBounds="True">
+        <Grid>
+          <local:ReadOnlyDiffEditor x:Name="RepositoryFileCode" IsVisible="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace"
+                                    FontSize="13" ShowLineNumbers="True" Background="Transparent" Foreground="{DynamicResource Text.Primary}"
+                                    AutomationProperties.Name="Read-only repository file content" />
+          <Grid x:Name="HistoryDiffPane" IsVisible="False" RowDefinitions="Auto,*">
+            <Border Background="{DynamicResource Surface.Window}" BorderBrush="{DynamicResource Border.Default}"
+                    BorderThickness="0,0,0,1" Padding="6,3">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TabStrip x:Name="HistoryDiffLayout" Classes="diff-modes" SelectedIndex="0" IsEnabled="False"
+                          AutomationProperties.Name="History diff layout">
+                  <TabStripItem Content="Unified" />
+                  <TabStripItem Content="Side by side" />
+                </TabStrip>
+                <CheckBox x:Name="HistoryFullContext" Content="Full context" FontSize="11" IsEnabled="False"
+                          ToolTip.Tip="Show all lines in the changed file. Turn off to return to change blocks and their context." />
+              </StackPanel>
+            </Border>
+            <Grid Grid.Row="1">
+              <local:ReadOnlyDiffEditor x:Name="RepositoryFilePatch" FontFamily="Cascadia Mono,Consolas,Menlo,monospace"
+                                        FontSize="13" Background="Transparent" Foreground="{DynamicResource Text.Primary}"
+                                        AutomationProperties.Name="Read-only change in selected commit" Margin="0,0,12,0" />
+              <local:DiffOverviewRuler x:Name="RepositoryFilePatchRuler" Width="12" HorizontalAlignment="Right" />
+              <Grid x:Name="HistoryDiffSplit" IsVisible="False" ColumnDefinitions="*,Auto,*" RowDefinitions="26,*">
+                <Border Background="{DynamicResource Diff.Gutter}" Padding="12,4" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Border.Default}">
+                  <TextBlock Text="BEFORE" Classes="eyebrow" FontSize="10" />
+                </Border>
+                <Border Grid.Column="2" Background="{DynamicResource Diff.Gutter}" Padding="12,4" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Border.Default}">
+                  <TextBlock Text="AFTER" Classes="eyebrow" FontSize="10" />
+                </Border>
+                <Border Grid.Column="1" Background="{DynamicResource Diff.Gutter}" BorderThickness="1,0,1,1" BorderBrush="{DynamicResource Border.Default}" />
+                <local:DiffConnectorGutter x:Name="HistoryGutter" Grid.Row="1" Grid.Column="1" />
+                <local:ReadOnlyDiffEditor x:Name="HistoryBeforeEditor" Grid.Row="1"
+                    FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="Transparent"
+                    Foreground="{DynamicResource Text.Primary}" AutomationProperties.Name="Read-only history diff before the selected commit" Margin="0,0,12,0" />
+                <local:DiffOverviewRuler x:Name="HistoryBeforeEditorRuler" Grid.Row="1" Width="12" HorizontalAlignment="Right" />
+                <local:ReadOnlyDiffEditor x:Name="HistoryAfterEditor" Grid.Row="1" Grid.Column="2"
+                    FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="Transparent"
+                    Foreground="{DynamicResource Text.Primary}" AutomationProperties.Name="Read-only history diff at the selected commit" Margin="0,0,12,0" />
+                <local:DiffOverviewRuler x:Name="HistoryAfterEditorRuler" Grid.Row="1" Grid.Column="2" Width="12" HorizontalAlignment="Right" />
+              </Grid>
+            </Grid>
+          </Grid>
+          <Grid x:Name="BlamePane" IsVisible="False">
+            <local:ReadOnlyDiffEditor x:Name="RepositoryFileBlame" FontFamily="Cascadia Mono,Consolas,Menlo,monospace"
+                                      FontSize="13" Background="Transparent" Foreground="{DynamicResource Text.Primary}"
+                                      AutomationProperties.Name="Read-only code with commit annotations" />
+            <Border x:Name="BlameAttributionGrip" Width="9" Background="Transparent" HorizontalAlignment="Left"
+                    Cursor="SizeWestEast" Focusable="True" AutomationProperties.Name="Resize blame attribution column"
+                    ToolTip.Tip="Drag to resize attribution. Arrow keys adjust the width. Double-click or press Home to reset.">
+              <Border.Styles>
+                <Style Selector="Border#BlameAttributionGrip:pointerover &gt; Border, Border#BlameAttributionGrip:focus-visible &gt; Border">
+                  <Setter Property="Background" Value="{DynamicResource Accent.Primary}" />
+                </Style>
+              </Border.Styles>
+              <Border Width="1" HorizontalAlignment="Center" />
+            </Border>
+            <Popup x:Name="BlameTooltipPopup" Placement="BottomEdgeAlignedLeft" HorizontalOffset="12" VerticalOffset="14"
+                   ShouldUseOverlayLayer="True" IsHitTestVisible="False">
+              <Border IsHitTestVisible="False" MaxWidth="400" Padding="10,6"
+                      Background="{DynamicResource Surface.Overlay}" BorderBrush="{DynamicResource Border.Default}"
+                      BorderThickness="1" CornerRadius="{DynamicResource Radius.Small}">
+                <TextBlock x:Name="BlameTooltipText" FontSize="11" Foreground="{DynamicResource Text.Primary}" TextWrapping="Wrap" />
+              </Border>
+            </Popup>
+          </Grid>
+          <TextBlock x:Name="RepositoryFileEmpty" Text="Choose a file from the tree." Classes="secondary" TextWrapping="Wrap"
+                     MaxWidth="400" Margin="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

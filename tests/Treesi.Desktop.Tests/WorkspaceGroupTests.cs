@@ -6,6 +6,7 @@ using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
@@ -29,7 +30,26 @@ public sealed class WorkspaceGroupTests
     private static void NewGroup(Window window, string name)
     {
         if (!Get<Control>(window, "WorkspacePickerPanel").IsVisible) Click(window, "WorkspacePickerButton");
-        Click(window, "NewWorkspaceGroupButton"); Get<TextBox>(window, "WorkspaceNameInput").Text = name; Click(window, "SaveWorkspaceNameButton");
+        Click(window, "NewWorkspaceGroupButton");
+        var editor = NameEditor(window); editor.Text = name;
+        editor.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
+    }
+
+    private static TextBox NameEditor(Window window)
+    {
+        Frame(window);
+        return Get<ListBox>(window, "WorkspaceGroupsList").GetVisualDescendants().OfType<TextBox>().Single(item => item.IsEffectivelyVisible);
+    }
+
+    private static void RenameSelected(Window window, string name)
+    {
+        Frame(window);
+        var list = Get<ListBox>(window, "WorkspaceGroupsList");
+        var label = list.ContainerFromIndex(list.SelectedIndex)!.GetVisualDescendants().OfType<TextBlock>().First();
+        var point = label.TranslatePoint(new Point(4, 4), window)!.Value;
+        for (var index = 0; index < 2; index++) { window.MouseDown(point, MouseButton.Left); window.MouseUp(point, MouseButton.Left); }
+        var editor = NameEditor(window); editor.Text = name;
+        editor.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
     }
 
     [AvaloniaTest]
@@ -46,11 +66,12 @@ public sealed class WorkspaceGroupTests
             Get<ListBox>(window, "WorkspaceRepositoriesList").Items.Count.Test().Be(2);
             Group(window, "Personal"); inspector.Inspections.Test().Be(0);
             Get<Control>(window, "EmptyWorkspaceGroup").IsVisible.Test().BeTrue();
-            store.Document.SelectedWorkspaceId.Test().Be(personal.Id);
+            store.Document.SelectedWorkspaceId.Test().Be(studio.Id);
+            Get<TextBlock>(window, "WorkspacePickerCaption").Text.Test().Be("Studio");
             foreach (var theme in new[] { ThemeCatalog.Dark, ThemeCatalog.Light })
             {
                 Get<ComboBox>(window, "ThemeSelector").SelectedItem = theme; Frame(window, "workspaces-" + theme.Id + ".png");
-                foreach (var name in new[] { "WorkspacePickerPanel", "NewWorkspaceGroupButton", "WorkspaceNameInput", "SaveWorkspaceNameButton", "DeleteWorkspaceGroupButton", "WorkspaceGroupsList", "WorkspaceRepositoriesList", "AddCurrentWorkspaceRepositoryButton", "AddWorkspaceRepositoryButton", "ReplaceWorkspaceRepositoryButton", "RemoveWorkspaceRepositoryButton", "OpenWorkspaceRepositoryButton" })
+                foreach (var name in new[] { "WorkspacePickerPanel", "NewWorkspaceGroupButton", "WorkspaceGroupsList", "WorkspaceRepositoriesList", "AddCurrentWorkspaceRepositoryButton", "AddWorkspaceRepositoryButton", "ReplaceWorkspaceRepositoryButton", "OpenWorkspaceRepositoryButton" })
                 {
                     var control = Get<Control>(window, name); var point = control.TranslatePoint(default, window)!.Value;
                     (point.X >= 0 && point.Y >= 0 && point.X + control.Bounds.Width <= window.ClientSize.Width + 1 && point.Y + control.Bounds.Height <= window.ClientSize.Height + 1).Test().BeTrue();
@@ -68,22 +89,23 @@ public sealed class WorkspaceGroupTests
         {
             window.Show(); await window.OpenRepositoryAsync(Root("active"));
             var editor = Get<TextEditor>(window, "DiffEditor"); editor.Select(editor.Text.IndexOf("new", StringComparison.Ordinal), 3);
-            NewGroup(window, "Studio"); var id = store.Document.SelectedWorkspaceId;
+            NewGroup(window, "Studio"); var id = store.Document.Workspaces.Single().Id;
             var reads = inspector.Inspections; var diffs = inspector.Diffs;
             Click(window, "AddCurrentWorkspaceRepositoryButton");
             inspector.Inspections.Test().Be(reads); inspector.Diffs.Test().Be(diffs);
             store.Document.Workspaces.Single().RepositoryRoots.Single().Test().Be(Root("active"));
             Frame(window, "workspaces-membership-dark.png");
-            Get<TextBox>(window, "WorkspaceNameInput").Text = "Research"; Click(window, "SaveWorkspaceNameButton");
-            store.Document.SelectedWorkspaceId.Test().Be(id); Get<TextBlock>(window, "WorkspacePickerCaption").Text.Test().Be("Research");
+            RenameSelected(window, "Research");
+            store.Document.SelectedWorkspaceId.Test().BeNull(); Get<TextBlock>(window, "WorkspacePickerCaption").Text.Test().Be("Recent repositories");
             Click(window, "OpenWorkspaceRepositoryButton"); await window.PendingInspection;
+            store.Document.SelectedWorkspaceId.Test().Be(id); Get<TextBlock>(window, "WorkspacePickerCaption").Text.Test().Be("Research");
             editor.SelectedText.Test().Be("new"); inspector.Inspections.Test().Be(reads); inspector.Diffs.Test().Be(diffs);
-            Click(window, "RecentWorkspacesButton"); Click(window, "ClearRecentsButton");
+            Click(window, "NewRepositoryTabButton"); Click(window, "ClearRecentsButton");
             Click(window, "WorkspacePickerButton");
             Get<ListBox>(window, "WorkspaceRepositoriesList").Items.Count.Test().Be(1);
-            Click(window, "DeleteWorkspaceGroupButton");
+            ModalTestActions.ItemAction(window, "WorkspaceGroupsList");
             store.Document.Workspaces.Count.Test().Be(0); Get<TabStrip>(window, "RepositoryTabs").Items.Count.Test().Be(1);
-            Click(window, "CloseWorkspacePickerButton"); Click(window, "ReturnToWorkspaceButton");
+            ModalTestActions.Dismiss(window); ModalTestActions.Dismiss(window);
             editor.SelectedText.Test().Be("new"); Get<TextBlock>(window, "RepositoryName").Text.Test().Be("active");
         }
         finally { window.Close(); }
@@ -127,7 +149,7 @@ public sealed class WorkspaceGroupTests
             Get<TextBlock>(window, "WorkspaceGroupNotice").Text!.Contains("does not exist", StringComparison.Ordinal).Test().BeTrue();
             store.Document.Workspaces.All(item => item.RepositoryRoots.Count == 0).Test().BeTrue();
             var closing = new TaskCompletionSource<RepositorySnapshot>(); inspector.Delayed[Root("closing")] = closing;
-            loading = window.AddRepositoryToSelectedWorkspaceAsync(Root("closing")); Click(window, "CloseWorkspacePickerButton");
+            loading = window.AddRepositoryToSelectedWorkspaceAsync(Root("closing")); ModalTestActions.Dismiss(window);
             closing.SetResult(Inspector.Snapshot(Root("closing"))); await loading;
             store.Document.Workspaces.All(item => item.RepositoryRoots.Count == 0).Test().BeTrue();
             Get<TextBlock>(window, "RepositoryName").Text.Test().Be("active");
@@ -172,7 +194,7 @@ public sealed class WorkspaceGroupTests
             Get<TextBlock>(window, "WorkspaceGroupNotice").Text!.Contains("could not be saved", StringComparison.Ordinal).Test().BeTrue();
             store.Document.Workspaces.Count.Test().Be(0);
             var reads = inspector.Inspections; Frame(window);
-            Get<TextBox>(window, "WorkspaceNameInput").Focus();
+            Get<ListBox>(window, "WorkspaceGroupsList").Focus();
             for (var i = 0; i < 20; i++) { Key(window, Avalonia.Input.Key.Tab); Get<Control>(window, "WorkspacePickerPanel").IsKeyboardFocusWithin.Test().BeTrue(); }
             Key(window, Avalonia.Input.Key.R, RawInputModifiers.Control); Key(window, Avalonia.Input.Key.W, RawInputModifiers.Control); Key(window, Avalonia.Input.Key.F6);
             inspector.Inspections.Test().Be(reads); Get<TabStrip>(window, "RepositoryTabs").Items.Count.Test().Be(1);

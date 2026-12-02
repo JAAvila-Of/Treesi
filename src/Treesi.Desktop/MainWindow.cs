@@ -17,7 +17,7 @@ public sealed partial class MainWindow : Window
     private readonly IInspectionService _inspector;
     private readonly ThemeController _appearance;
     private readonly TextBlock _repositoryName, _repositoryLabel, _fileTitle, _comparisonLabel, _status, _fileCount, _added, _removed, _emptyTitle, _emptyDescription;
-    private readonly ListBox _files;
+    private readonly FileTreeView _files;
     private readonly TextBox _filter, _search;
     private readonly TextEditor _diff;
     private readonly ComboBox _comparison, _themes;
@@ -30,24 +30,29 @@ public sealed partial class MainWindow : Window
     private CancellationTokenSource? _opening, _loading;
     private bool _updatingFiles;
     private bool _closed;
+    private readonly IRepositoryFolderPicker _repositoryFolders;
     public Task PendingInspection { get; private set; } = Task.CompletedTask;
     public Task PendingMotion => _motion.Pending;
 
-    public MainWindow(IInspectionService inspector, string? initialPath, ThemeController appearance, IMotionPreferenceStore? motionPreferences = null, IWorkspaceHistoryStore? workspaceHistory = null, IRevisionService? revisions = null, IHistoryService? history = null, IWorkspaceCatalogStore? workspaceCatalog = null, IGraphService? graphs = null, IWorktreeService? worktrees = null, GraphicsPreferences? graphics = null)
+    public MainWindow(IInspectionService inspector, string? initialPath, ThemeController appearance, IMotionPreferenceStore? motionPreferences = null, IWorkspaceHistoryStore? workspaceHistory = null, IRevisionService? revisions = null, IHistoryService? history = null, IWorkspaceCatalogStore? workspaceCatalog = null, IGraphService? graphs = null, IWorktreeService? worktrees = null, GraphicsPreferences? graphics = null, IRepositoryProfileReader? profiles = null, IRepositoryFolderPicker? folderPicker = null, bool showStartupSplash = false, IComparisonHistoryService? comparisonHistory = null, IRecentChangesReader? recentChanges = null, IRepositoryActivitySource? activitySource = null, IRepositoryFilesReader? repositoryFiles = null, RepositoryWriteService? writer = null, RepositorySyncService? sync = null, RepositoryMergeService? merge = null, ICommitSearchService? commitSearch = null, ISearchPreferenceStore? searchPreferences = null, ITextSearchService? textSearch = null)
     {
         _inspector = inspector;
+        _comparisonHistory = comparisonHistory;
+        _profiles = profiles;
         _revisions = revisions;
         _history = history;
         _graphs = graphs;
         _worktrees = worktrees;
         _appearance = appearance;
         AvaloniaXamlLoader.Load(this);
+        _repositoryFolders = folderPicker ?? new RepositoryFolderPicker(() => StorageProvider);
+        Required<Image>("WorkspaceBrandImage").Source = BrandImages.Small(_appearance.Current);
         _repositoryName = Required<TextBlock>("RepositoryName"); _repositoryLabel = Required<TextBlock>("RepositoryLocation");
         _fileTitle = Required<TextBlock>("FileTitle"); _comparisonLabel = Required<TextBlock>("ComparisonDescription");
         _status = Required<TextBlock>("OperationStatus"); _fileCount = Required<TextBlock>("FileCount");
         _added = Required<TextBlock>("AddedCount"); _removed = Required<TextBlock>("RemovedCount");
         _emptyTitle = Required<TextBlock>("EmptyTitle"); _emptyDescription = Required<TextBlock>("EmptyDescription");
-        _files = Required<ListBox>("ChangedFiles"); _filter = Required<TextBox>("FileFilter");
+        _files = Required<FileTreeView>("ChangedFiles"); _filter = Required<TextBox>("FileFilter");
         _search = Required<TextBox>("DiffSearch"); _diff = Required<TextEditor>("DiffEditor");
         _comparison = Required<ComboBox>("ComparisonSelector"); _themes = Required<ComboBox>("ThemeSelector");
         _refresh = Required<Button>("RefreshButton"); _cancel = Required<Button>("CancelButton");
@@ -58,7 +63,7 @@ public sealed partial class MainWindow : Window
         _diff.Options.EnableHyperlinks = false;
         _diff.Options.EnableEmailHyperlinks = false;
         _diff.Options.AllowScrollBelowDocument = false;
-        _decoration = new DiffDecoration(_diff);
+        _decoration = new DiffDecoration(_diff, ruler: Required<DiffOverviewRuler>("DiffEditorRuler"));
         _motion = new WorkspaceMotion(this) { Reduced = motionPreferences?.Load() ?? false };
         var reduceMotion = Required<CheckBox>("ReduceMotionToggle");
         reduceMotion.IsChecked = _motion.Reduced;
@@ -70,25 +75,23 @@ public sealed partial class MainWindow : Window
             if (motionPreferences is not null && !motionPreferences.Save(_motion.Reduced))
                 _status.Text = "Motion preference changed for this session; it could not be saved.";
         };
+        InitializeModals(graphics);
         InitializeDiffWorkspace();
         InitializePresentation();
         InitializeDiffOptions();
         InitializeRevisions();
         InitializeHistory();
+        InitializeComparisonSidebar();
         InitializeGraph();
+        InitializeRecentChanges(recentChanges, activitySource);
+        InitializeRepositorySync(sync);
+        InitializeRepositoryMerge(merge);
+        InitializeRepositoryWrites(writer);
+        InitializeRepositoryFiles(repositoryFiles);
         InitializeAccessibility();
+        InitializeSearchEverywhere(commitSearch, textSearch, searchPreferences);
+        InitializeErrorNotice();
         InitializeSessions();
-        var settings = Required<Button>("SettingsButton");
-        settings.IsVisible = graphics is not null;
-        settings.Click += async (_, _) =>
-        {
-            if (graphics is null) return;
-            var dialog = new GraphicsSettingsWindow(graphics);
-            await dialog.ShowDialog(this);
-            if (dialog.PreferenceSaved)
-                _status.Text = graphics.RequiresRestart ? "Graphics preference saved. Restart Treesi when you are ready to apply it." : "Graphics preference saved; no restart is needed.";
-            if (!_closed) settings.Focus(NavigationMethod.Tab);
-        };
         _themes.ItemsSource = ThemeCatalog.All;
         _themes.SelectedItem = appearance.Current;
         _themes.SelectionChanged += (_, _) =>
@@ -97,7 +100,13 @@ public sealed partial class MainWindow : Window
                 _status.Text = "Theme changed for this session; the preference could not be saved.";
         };
         _appearance.Changed += OnThemeChanged;
-        _files.SelectionChanged += (_, _) => { if (!_updatingFiles) PendingInspection = LoadDiffAsync(); };
+        _files.FileSelected += () =>
+        {
+            UpdateRepositoryWriteChrome();
+            if (_updatingFiles) return;
+            SelectRecentFileComparison();
+            PendingInspection = LoadDiffAsync();
+        };
         _comparison.SelectionChanged += (_, _) => { if (!_updatingFiles) PendingInspection = LoadDiffAsync(); };
         _filter.PropertyChanged += (_, args) => { if (args.Property == TextBox.TextProperty) FilterFiles(); };
         Required<Button>("OpenFolderButton").Click += async (_, _) => await PickAsync(false);
@@ -115,9 +124,10 @@ public sealed partial class MainWindow : Window
             }
             if (args.Key == Key.Escape)
             {
-                if (Required<Control>("WorktreesPanel").IsVisible) CloseWorktrees();
+                if (_modals.Dismiss()) { }
+                else if (Required<Control>("WorktreesPanel").IsVisible) CloseWorktrees();
                 else if (Required<Control>("WorkspacePickerPanel").IsVisible) CloseWorkspacePicker();
-                else if (_graphVisible && _graphInspector) { _graphInspector = false; UpdateGraphInspector(); Required<Button>("GraphDetailsButton").Focus(); }
+                else if (_graphVisible && _graphInspector) CloseGraphInspector();
                 else if (Required<Control>("CommitDetailsPanel").IsVisible) CloseCommitDetails();
                 else if (Required<Control>("RevisionPanel").IsVisible) CloseRevisionPicker();
                 else if (Required<Control>("DiffOptionsPanel").IsVisible) CloseComparisonOptions();
@@ -133,7 +143,12 @@ public sealed partial class MainWindow : Window
             switch (args.Key)
             {
                 case Key.O: args.Handled = true; await PickAsync(false); break;
-                case Key.R: args.Handled = true; PendingInspection = _graphVisible ? LoadGraphAsync(reference: _graphPage?.Scope.Reference) : RefreshWorkspaceAsync(); await PendingInspection; break;
+                case Key.R:
+                    args.Handled = true;
+                    PendingInspection = RepositoryFilesVisible ? _repositoryFiles!.BrowseAsync()
+                        : _graphVisible ? RefreshGraphAsync() : RefreshWorkspaceAsync();
+                    await PendingInspection;
+                    break;
                 case Key.B:
                     if (Required<Control>("HomeSurface").IsVisible) break;
                     args.Handled = true; ToggleFilesPanel(); break;
@@ -141,6 +156,7 @@ public sealed partial class MainWindow : Window
                     if (Required<Control>("HomeSurface").IsVisible) break;
                     args.Handled = true;
                     if ((args.KeyModifiers & KeyModifiers.Shift) != 0) SetFocusMode(!_focusMode);
+                    else if (RepositoryFilesVisible) _repositoryFiles!.FocusSearch();
                     else if (_graphVisible) Required<TextBox>("GraphFindInput").Focus();
                     else _search.Focus();
                     break;
@@ -148,6 +164,8 @@ public sealed partial class MainWindow : Window
         };
         InitializeWorkspaces(workspaceHistory, initialPath);
         InitializeWorkspaceGroups(workspaceCatalog);
+        InitializeRepositoryNavigation();
+        InitializeActionIcons();
         InitializeWorktrees();
         InitializeFileDrop();
         Closed += (_, _) =>
@@ -155,27 +173,32 @@ public sealed partial class MainWindow : Window
             SaveCurrentWorkspace();
             _repositoryTabs.Clear(); _activeRepositoryTab = null;
             _closed = true;
+            _diffSyntax.Cancel();
+            ExitRepositoryFiles();
             CloseWorktrees(false);
             _readingGraph?.Cancel(); _readingGraph?.Dispose(); _readingGraph = null;
             _reviewingGraph?.Cancel(); _reviewingGraph?.Dispose(); _reviewingGraph = null;
             CancelWorkspaceRootCheck();
+            _readingProfiles?.Cancel(); _readingProfiles?.Dispose();
             Cancel(); _appearance.Changed -= OnThemeChanged;
             _opening?.Dispose(); _opening = null;
             _loading?.Dispose(); _loading = null;
             _comparingRevisions?.Dispose(); _comparingRevisions = null;
             _listingReferences?.Dispose(); _listingReferences = null;
-            _listingHistory?.Dispose(); _choosingCommit?.Dispose();
+            _listingHistory?.Dispose(); _choosingCommit?.Dispose(); _readingComparisonCommits?.Dispose(); _loadingCrossCommits?.Dispose();
             _decoration.Dispose();
             _beforeDecoration.Dispose(); _afterDecoration.Dispose();
             _motion.Dispose();
         };
-        if (initialPath is not null) Opened += async (_, _) => await OpenRepositoryAsync(initialPath);
+        Opened += (_, _) => { ApplyPresentation(); UpdateLayout(); _modals.Place(); UpdateLayout(); };
+        InitializeLoading(initialPath, showStartupSplash);
     }
 
     private T Required<T>(string name) where T : Control => this.FindControl<T>(name) ?? throw new InvalidOperationException($"Missing control: {name}");
 
     private void OnThemeChanged(ThemeDefinition theme)
     {
+        Required<Image>("WorkspaceBrandImage").Source = BrandImages.Small(theme);
         _themes.SelectedItem = theme;
         _decoration.Refresh();
         _beforeDecoration.Refresh(); _afterDecoration.Refresh();
@@ -191,16 +214,17 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            var selection = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Open a Git repository", AllowMultiple = false });
-            if (selection.FirstOrDefault()?.TryGetLocalPath() is { } path) await OpenRepositoryAsync(path);
+            if (await _repositoryFolders.PickAsync("Open a Git repository") is { } path && !_closed) await OpenRepositoryAsync(path);
         }
     }
 
-    public Task OpenRepositoryAsync(string path) => OpenWorkspaceAsync(path, null);
+    public Task OpenRepositoryAsync(string path) => OpenChosenRepositoryAsync(path, null);
 
-    private async Task OpenWorkspaceAsync(string path, WorkspaceEntry? resume)
+    private async Task OpenWorkspaceAsync(string path, WorkspaceEntry? resume, bool? temporary = null, Guid? attachToWorkspace = null, bool showGraph = true)
     {
+        ExitRecentChanges();
         CloseWorkspacePicker(false);
+        CloseWorktrees(false);
         Required<Control>("CommitDetailsPanel").IsVisible = false;
         Cancel();
         SaveRepositorySession();
@@ -209,7 +233,7 @@ public sealed partial class MainWindow : Window
         _comparingRevisions?.Dispose(); _comparingRevisions = null; _isComparingRevisions = false;
         CloseComparisonOptions(false);
         SaveCurrentWorkspace();
-        var previous = _revisionComparison is null ? (_files.SelectedItem as ChangedFileItem)?.Path : _workingSelectedPath;
+        var previous = _revisionComparison is null ? _files.SelectedFile?.Path : _workingSelectedPath;
         var previousRoot = _snapshot?.Root;
         var wasHome = Required<Control>("HomeSurface").IsVisible;
         _opening?.Dispose();
@@ -223,17 +247,23 @@ public sealed partial class MainWindow : Window
         Required<TextBlock>("HomeNotice").IsVisible = false;
         Required<Button>("RetryOpenButton").IsVisible = false;
         SetBusy(true); _status.Text = "Opening location…";
+        BeginRepositoryLoader(cancellation, "Opening repository…");
         try
         {
-            var snapshot = await _inspector.InspectAsync(path, cancellation.Token);
+            var openGraph = showGraph && _graphs is not null;
+            var snapshot = openGraph
+                ? await _inspector.OpenForHistoryAsync(path, cancellation.Token)
+                : await _inspector.InspectAsync(path, cancellation.Token);
             if (_opening != cancellation || _closed) return;
             if (cancellation.IsCancellationRequested)
             {
                 _status.Text = "Opening cancelled; no new workspace was loaded.";
                 return;
             }
-            if (FindRepositoryTab(snapshot.Root) is null && _repositoryTabs.Count >= MaximumRepositoryTabs)
+            var isTemporary = temporary ?? (attachToWorkspace is null && !RepositoryBelongsToWorkspace(snapshot.Root));
+            if (FindRepositoryTab(snapshot.Root, isTemporary) is null && _repositoryTabs.Count >= MaximumRepositoryTabs)
                 throw new InspectionException("session_limit", "Eight repository tabs are already open. Close a tab before opening another repository.");
+            if (attachToWorkspace is { } workspaceId) _workspaceCatalog.AddRepository(workspaceId, snapshot.Root);
             _updatingFiles = true;
             try
             {
@@ -247,7 +277,7 @@ public sealed partial class MainWindow : Window
                     _focusMode = false; _filesPanelVisible = true; ApplyPresentation();
                 }
                 ClearRevisionComparison();
-                _files.ItemsSource = null;
+                _files.SetFiles([]);
                 _filter.Text = "";
                 if (resume is not null)
                 {
@@ -259,7 +289,8 @@ public sealed partial class MainWindow : Window
             finally { _updatingFiles = false; }
             _snapshot = snapshot; _allFiles = snapshot.Files;
             if (!SessionRootComparer.Equals(snapshot.Root, previousRoot)) RestoreGraph(null);
-            RegisterRepositoryTab(snapshot);
+            RegisterRepositoryTab(snapshot, isTemporary);
+            UpdateRepositoryEmptyState();
             var selected = snapshot.SelectedPath ?? resume?.SelectedPath ?? (snapshot.Root == previousRoot ? previous : null);
             if (selected is not null && !_allFiles.Any(item => item.Path == selected))
                 _allFiles = [new FileChange(selected, null, ".", "."), .. _allFiles];
@@ -268,11 +299,12 @@ public sealed partial class MainWindow : Window
             ToolTip.SetTip(_repositoryLabel, snapshot.Root);
             _refresh.IsEnabled = true;
             _isOpeningWorkspace = false;
-            ShowComparison();
+            if (openGraph) { RestoreGraph(null); ShowState("Choose a file to inspect its changes.", "Open Recent changes to inspect the working tree."); ShowGraph(); }
+            else ShowComparison();
             _failedWorkspace = null;
-            FilterFiles(selected);
+            if (!openGraph || _allFiles.Count > 0) FilterFiles(selected, loadDiff: !openGraph);
             _fileCount.Text = snapshot.Files.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (_allFiles.Count == 0)
+            if (!openGraph && _allFiles.Count == 0)
             {
                 _fileTitle.Text = "Working tree is clean";
                 _comparisonLabel.Text = "No local file changes were reported.";
@@ -280,15 +312,17 @@ public sealed partial class MainWindow : Window
                 _status.Text = "Inspection complete · Submodule contents excluded";
             }
             var saved = CurrentWorkspace() is not { } current || _workspaceHistory.Remember(current);
+            if (openGraph) PendingInspection = LoadGraphAsync(reference: "HEAD", currentBranch: true);
             await PendingInspection;
-            if (wasHome && _opening == cancellation && !cancellation.IsCancellationRequested) FocusComparison();
+            if (wasHome && !openGraph && _opening == cancellation && !cancellation.IsCancellationRequested) FocusComparison();
             if (_opening == cancellation && !cancellation.IsCancellationRequested && !saved)
                 _status.Text = "Workspace opened for this session; the recent shortcut could not be saved.";
         }
         catch (OperationCanceledException) { if (_opening == cancellation) _status.Text = "Opening cancelled; no new workspace was loaded."; }
-        catch (Exception exception) { if (_opening == cancellation && !cancellation.IsCancellationRequested) ShowOpenFailure(path, resume, exception); }
+        catch (Exception exception) { if (_opening == cancellation && !cancellation.IsCancellationRequested) ShowOpenFailure(path, resume, exception, temporary, attachToWorkspace, showGraph); }
         finally
         {
+            EndRepositoryLoader(cancellation);
             if (_opening == cancellation)
             {
                 _isOpeningWorkspace = false;
@@ -302,27 +336,38 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void FilterFiles(string? preferred = null)
+    private void FilterFiles(string? preferred = null, bool loadDiff = true, bool incremental = false)
     {
         if (_updatingFiles || _closed) return;
-        preferred ??= (_files.SelectedItem as ChangedFileItem)?.Path;
-        var filtered = _allFiles.Where(file => file.Path.Contains(_filter.Text ?? "", StringComparison.OrdinalIgnoreCase)).Select(file => new ChangedFileItem(file, _revisionComparison is not null)).ToArray();
+        preferred ??= _files.SelectedFile?.Path;
+        var alphabetical = _recentVisible && Required<Avalonia.Controls.Primitives.TabStrip>("RecentNavigationTabs").SelectedIndex == 0;
+        var filtered = _allFiles.Where(file => file.Path.Contains(_filter.Text ?? "", StringComparison.OrdinalIgnoreCase))
+            .Select(file => new ChangedFileItem(file, _revisionComparison is not null, _recentVisible) { ShowDirectory = alphabetical }).ToArray();
         _updatingFiles = true;
         try
         {
-            _files.ItemsSource = filtered;
-            _files.SelectedItem = filtered.FirstOrDefault(item => item.Path == preferred) ?? filtered.FirstOrDefault();
+            _files.UseAlphabeticalLayout(alphabetical);
+            if (incremental || _recentVisible) _files.UpdateFiles(filtered, preferred);
+            else _files.SetFiles(filtered, preferred);
         }
         finally { _updatingFiles = false; }
         if (filtered.Length == 0 && _snapshot is not null)
         {
             _loading?.Cancel();
+            Required<Border>("RecentFileHeadingIcon").IsVisible = false;
             if (_revisionComparison is { Endpoints: var endpoints } && _allFiles.Count == 0)
             {
                 _fileTitle.Text = "No changed files";
                 _comparisonLabel.Text = $"{endpoints.EffectiveBaseCommitId[..8]} → {endpoints.TargetCommitId[..8]}";
                 ShowState("No changed files between these commits.", "Submodule contents are excluded. Choose another comparison or return to working changes.");
                 _status.Text = "Revision comparison complete · 0 files";
+            }
+            else if (_recentVisible && _allFiles.Count == 0)
+            {
+                _fileTitle.Text = "Working tree is clean";
+                _comparisonLabel.Text = "Recent changes";
+                ShowState("No pending changes.", "Saved changes will appear here when detected.");
+                _status.Text = "Working tree is clean";
             }
             else
             {
@@ -331,17 +376,17 @@ public sealed partial class MainWindow : Window
                 _status.Text = "No files match the current filter";
             }
         }
-        PendingInspection = LoadDiffAsync();
+        if (loadDiff) PendingInspection = LoadDiffAsync();
     }
 
-    private async Task LoadDiffAsync(DiffOptions? rollbackOptions = null)
+    private async Task LoadDiffAsync(DiffOptions? rollbackOptions = null, bool live = false, bool replaceSelectedDiff = false)
     {
         if (_closed) return;
         _loading?.Cancel(); _loading?.Dispose(); _loading = null;
-        if (_snapshot is null || _files.SelectedItem is not ChangedFileItem item) return;
+        if (_snapshot is null || _files.SelectedFile is not { } item) return;
         var cancellation = _loading = new CancellationTokenSource();
         var requestedOptions = _diffOptions;
-        var retain = rollbackOptions is not null && _currentDiff is not null;
+        var retain = (live || rollbackOptions is not null) && _currentDiff is not null;
         var comparison = _comparison.SelectedIndex switch { 1 => Comparison.Staged, 2 => Comparison.Head, _ => Comparison.WorkingTree };
         _fileTitle.Text = item.Name;
         if (!retain)
@@ -349,43 +394,80 @@ public sealed partial class MainWindow : Window
             UpdateComparisonDescription();
             ShowState("Loading differences…", "Reading the selected file and comparison.");
         }
-        else { _search.IsEnabled = _findNext.IsEnabled = false; }
-        Required<Button>("DiffOptionsButton").IsEnabled = false;
-        _status.Text = "Loading diff…"; SetBusy(true);
+        else if (!live) { _search.IsEnabled = _findNext.IsEnabled = false; }
+        if (!live)
+        {
+            Required<Button>("DiffOptionsButton").IsEnabled = false;
+        }
+        _status.Text = "Loading diff…"; if (!live) SetBusy(true);
         var start = Stopwatch.GetTimestamp();
         try
         {
             var revisions = _revisionComparison;
-            var result = revisions is not null && _revisions is not null
+            ConflictReview? reviewed = null;
+            var result = _merge is { } mergeService && _snapshot.MergeInProgress && item.Change.IsConflicted && CurrentWriteTarget() is { } mergeTarget
+                ? (reviewed = await mergeService.ReadConflictAsync(mergeTarget, item.Path, requestedOptions, cancellation.Token)).Diff
+                : revisions is not null && _revisions is not null
                 ? await _revisions.DiffAsync(revisions.Endpoints, item.Path, requestedOptions, cancellation.Token)
+                : _recentVisible && _recentReader is not null ? await _recentReader.DiffAsync(_snapshot, item.Path, comparison, requestedOptions, cancellation.Token)
                 : await _inspector.DiffAsync(_snapshot.Root, item.Path, comparison, cancellation.Token, requestedOptions);
             if (_closed || _loading != cancellation) return;
             if (cancellation.IsCancellationRequested)
             {
-                if (retain) RestoreComparisonOptions(rollbackOptions!, requestedOptions, "Reload cancelled."); else ShowCancelledDiff();
+                if (rollbackOptions is not null) RestoreComparisonOptions(rollbackOptions, requestedOptions, "Reload cancelled."); else if (!live) ShowCancelledDiff();
                 return;
             }
-            if (retain && (result.Patch.Length > 200000 || result.IsBinary))
+            if (live && ((!replaceSelectedDiff && HasRecentTextSelection()) || WindowState == WindowState.Minimized))
+            { _recentDiffPending = true; UpdateRecentChrome(); return; }
+            if (live && _currentDiff is { } current && current.Path == result.Path && current.Patch == result.Patch &&
+                current.Comparison == result.Comparison && _mergeConflict?.WorkingFingerprint == reviewed?.WorkingFingerprint &&
+                _mergeConflict?.IndexFingerprint == reviewed?.IndexFingerprint && _mergeConflict?.IncomingRevision == reviewed?.IncomingRevision)
+            { _status.Text = "Live · no new differences"; return; }
+            if (retain && !live && (result.Patch.Length > TextPreview.CharacterLimit || result.IsBinary))
             {
-                RestoreComparisonOptions(rollbackOptions!, requestedOptions, result.IsBinary ? "The new result is binary." : "The result exceeds the 200,000-character preview limit. Use narrower context or the CLI.");
+                RestoreComparisonOptions(rollbackOptions!, requestedOptions, result.IsBinary ? "The new result is binary." : $"The result exceeds the {TextPreview.CharacterLimit:N0}-character preview limit. Use narrower context or the CLI.");
                 return;
             }
-            var anchor = retain ? CaptureSourceAnchor() : null;
+            PreparedDiff? prepared = null;
+            if (!result.IsBinary && result.Patch.Length is >= 16000 and <= TextPreview.CharacterLimit)
+            {
+                var token = cancellation.Token;
+                prepared = await Task.Run(() => PreparedDiff.Create(result), token);
+                if (_closed || _loading != cancellation) return;
+                token.ThrowIfCancellationRequested();
+                if (live && ((!replaceSelectedDiff && HasRecentTextSelection()) || WindowState == WindowState.Minimized))
+                { _recentDiffPending = true; UpdateRecentChrome(); return; }
+            }
+            var anchor = retain && !live ? CaptureSourceAnchor() : null;
+            var positions = live ? new[] { CaptureEditor(_diff), CaptureEditor(_before), CaptureEditor(_after) } : null;
             UpdateComparisonDescription();
-            if (result.Patch.Length > 200000)
-                ShowState("This change is too large to preview.", "The desktop preview is limited to 200,000 characters. Narrow your selection or use the structured CLI.");
+            if (reviewed is not null) _comparisonLabel.Text = "Current branch → incoming branch";
+            if (result.Patch.Length > TextPreview.CharacterLimit)
+                ShowState("This change is too large to preview.", $"The desktop preview is limited to {TextPreview.CharacterLimit:N0} characters. Narrow your selection or use the structured CLI.");
             else if (result.IsBinary)
                 ShowState("Binary file changed.", "A text comparison is not available for this file.");
-            else if (result.Patch.Length == 0)
+            else if (result.Patch.Length == 0 && reviewed is null)
                 ShowState(_diffOptions.Whitespace == WhitespaceMode.Exact ? "No differences here." : "No differences for these options.",
                     _diffOptions.Whitespace == WhitespaceMode.Exact ? "This file has no changes for the selected comparison. Try another comparison above." :
                     "Whitespace is being ignored. Return to Exact in Options to verify all changes.");
             else
             {
-                SetWorkspaceDiff(result);
+                _mergeConflict = reviewed;
+                SetWorkspaceDiff(result, animate: !live, prepared);
                 _emptyState.IsVisible = false; _diffLabel.IsVisible = true;
                 _search.IsEnabled = true; _findNext.IsEnabled = true;
                 if (anchor is { } saved) RestoreSourceAnchor(saved, result);
+                if (positions is not null)
+                {
+                    void RestoreLivePosition()
+                    {
+                        if (_closed || !ReferenceEquals(_currentDiff, result)) return;
+                        var editors = new[] { _diff, _before, _after };
+                        for (var i = 0; i < editors.Length; i++)
+                        { editors[i].ScrollToHorizontalOffset(positions[i].Horizontal); editors[i].ScrollToVerticalOffset(positions[i].Vertical); }
+                    }
+                    RestoreLivePosition(); Avalonia.Threading.Dispatcher.UIThread.Post(RestoreLivePosition, Avalonia.Threading.DispatcherPriority.Loaded);
+                }
             }
             var added = result.Hunks.Sum(hunk => hunk.Lines.Count(line => line.Kind == DiffLineKind.Added));
             var removed = result.Hunks.Sum(hunk => hunk.Lines.Count(line => line.Kind == DiffLineKind.Removed));
@@ -397,14 +479,15 @@ public sealed partial class MainWindow : Window
         {
             if (_loading == cancellation)
             {
-                if (retain) RestoreComparisonOptions(rollbackOptions!, requestedOptions, "Reload cancelled."); else ShowCancelledDiff();
+                if (rollbackOptions is not null) RestoreComparisonOptions(rollbackOptions, requestedOptions, "Reload cancelled."); else if (!live) ShowCancelledDiff();
             }
         }
         catch (Exception exception)
         {
             if (_loading == cancellation)
             {
-                if (retain) RestoreComparisonOptions(rollbackOptions!, requestedOptions, cancellation.IsCancellationRequested ? "Reload cancelled." : exception is InspectionException known ? known.Message : "The comparison could not be reloaded.");
+                if (rollbackOptions is not null) RestoreComparisonOptions(rollbackOptions, requestedOptions, cancellation.IsCancellationRequested ? "Reload cancelled." : exception is InspectionException known ? known.Message : "The comparison could not be reloaded.");
+                else if (live) _status.Text = "Live refresh interrupted; previous diff retained. Refresh to retry.";
                 else if (cancellation.IsCancellationRequested) ShowCancelledDiff();
                 else ShowError(exception);
             }
@@ -413,6 +496,7 @@ public sealed partial class MainWindow : Window
         {
             if (_loading == cancellation)
             {
+                if (live) _search.IsEnabled = _findNext.IsEnabled = _currentDiff is not null;
                 SetBusy(false);
                 Required<Button>("DiffOptionsButton").IsEnabled = _snapshot is not null && !_isOpeningWorkspace && !_isComparingRevisions;
             }
@@ -459,8 +543,10 @@ public sealed partial class MainWindow : Window
         var progress = Required<ProgressBar>("BusyIndicator");
         progress.IsIndeterminate = value && !_motion.Reduced;
         progress.IsVisible = value;
+        UpdateBlockWriteChrome();
+        UpdateConflictChrome();
     }
-    private void Cancel() { _opening?.Cancel(); _loading?.Cancel(); _comparingRevisions?.Cancel(); _listingReferences?.Cancel(); _listingHistory?.Cancel(); _choosingCommit?.Cancel(); _addingWorkspaceRepository?.Cancel(); _readingGraph?.Cancel(); _reviewingGraph?.Cancel(); _listingWorktrees?.Cancel(); }
+    private void Cancel() { StopRepositoryLoader(); _opening?.Cancel(); _loading?.Cancel(); _comparingRevisions?.Cancel(); _listingReferences?.Cancel(); _listingHistory?.Cancel(); _choosingCommit?.Cancel(); _addingWorkspaceRepository?.Cancel(); _readingGraph?.Cancel(); _reviewingGraph?.Cancel(); _readingComparisonCommits?.Cancel(); _loadingCrossCommits?.Cancel(); _listingWorktrees?.Cancel(); }
     private void ShowCancelledDiff()
     {
         ShowState("Comparison cancelled.", "No complete result is available. Select a file or refresh to try again.");

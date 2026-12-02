@@ -8,8 +8,7 @@ namespace Treesi.Desktop;
 
 public sealed partial class MainWindow
 {
-    private Control? ActiveReviewPanel => new[] { "WorktreesPanel", "WorkspacePickerPanel", "CommitDetailsPanel", "RevisionPanel", "DiffOptionsPanel", "OpenRecoveryNotice" }
-        .Select(Required<Control>).FirstOrDefault(panel => panel.IsVisible);
+    private Control? ActiveReviewPanel => _modals.Active;
 
     private void InitializeAccessibility()
     {
@@ -34,7 +33,8 @@ public sealed partial class MainWindow
         }
         if (args.Key == Key.F3 && (args.KeyModifiers & ~KeyModifiers.Shift) == 0)
         {
-            if (_graphVisible) FindGraphCommit((args.KeyModifiers & KeyModifiers.Shift) != 0);
+            if (RepositoryFilesVisible) _repositoryFiles!.FindText((args.KeyModifiers & KeyModifiers.Shift) != 0);
+            else if (_graphVisible) FindGraphCommit((args.KeyModifiers & KeyModifiers.Shift) != 0);
             else if (_search.IsEffectivelyEnabled) FindNext((args.KeyModifiers & KeyModifiers.Shift) != 0);
             args.Handled = true; return true;
         }
@@ -50,21 +50,28 @@ public sealed partial class MainWindow
 
     private List<Control> ReviewRegions()
     {
-        var regions = new List<Control> { Required<Button>("OpenFolderButton") };
+        var regions = new List<Control> { Required<Button>("NewRepositoryTabButton") };
+        if (RepositoryFilesVisible)
+        {
+            regions.AddRange(_repositoryFiles!.FocusTargets());
+            regions.Add(Required<Button>("SettingsButton"));
+            return regions.Where(control => control.IsEffectivelyVisible && control.IsEffectivelyEnabled && control.Focusable).ToList();
+        }
         if (_graphVisible)
         {
             regions.Add(ListRegion(Required<ListBox>("GraphReferences"), Required<TextBox>("GraphReferenceFilter")));
             regions.Add(Required<TextBox>("GraphFindInput"));
             regions.Add(ListRegion(Required<ListBox>("GraphCommits"), Required<TextBox>("GraphStartInput")));
-            regions.Add(Required<CheckBox>("ReduceMotionToggle"));
+            regions.Add(Required<Button>("SettingsButton"));
             return regions.Where(control => control.IsEffectivelyVisible && control.IsEffectivelyEnabled && control.Focusable).ToList();
         }
         if (Required<Control>("HomeSurface").IsVisible)
-            regions.Add(ListRegion(_recents, Required<Button>("HomeOpenRepositoryButton")));
+            regions.Add(ListRegion(_recents, Required<Button>("OpenFolderButton")));
         else
         {
             regions.Add(Required<Control>("HistorySidebar").IsVisible
-                ? ListRegion(Required<ListBox>("HistoryCommits"), Required<Control>("HistoryStartInput")) : ListRegion(_files, _filter));
+                ? ListRegion(Required<ListBox>("HistoryCommits"), Required<Control>("HistoryStartInput"))
+                : Required<Control>("ComparisonCommitPanel").IsVisible ? ListRegion(Required<ListBox>("ComparisonCommits"), Required<Control>("ComparisonNavigationTabs")) : ListRegion(_files, _filter));
             regions.Add(_search);
             if (_currentDiff is not null)
             {
@@ -72,11 +79,12 @@ public sealed partial class MainWindow
                 else regions.Add(_diff.TextArea);
             }
         }
-        regions.Add(Required<CheckBox>("ReduceMotionToggle"));
+        regions.Add(Required<Button>("SettingsButton"));
         return regions.Where(control => control.IsEffectivelyVisible && control.IsEffectivelyEnabled && control.Focusable).ToList();
     }
 
     private static Control ListRegion(ListBox list, Control fallback) => list.ContainerFromIndex(Math.Max(0, list.SelectedIndex)) ?? fallback;
+    private static Control ListRegion(FileTreeView tree, Control fallback) => tree.IsEffectivelyVisible ? tree : fallback;
 
     private void FocusReferencesAfterLayout()
     {

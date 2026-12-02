@@ -7,7 +7,7 @@ internal sealed class GitFixture : IDisposable
 {
     public string Root { get; } = Path.Combine(Path.GetTempPath(), "treesi-tests-" + Guid.NewGuid().ToString("N"));
 
-    public GitFixture(bool sha256 = false)
+    public GitFixture(bool sha256 = false, bool initialCommit = true)
     {
         Directory.CreateDirectory(Root);
         if (sha256) Git("init", "--initial-branch=main", "--object-format=sha256");
@@ -16,6 +16,7 @@ internal sealed class GitFixture : IDisposable
         Git("config", "user.email", "tests@example.invalid");
         Git("config", "core.autocrlf", "false");
         Write("sample.txt", "first\nold\nlast\n");
+        if (!initialCommit) return;
         Git("add", "--", "sample.txt");
         Git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "commit", "-m", "test: create fixture");
     }

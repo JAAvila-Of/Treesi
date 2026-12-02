@@ -14,7 +14,7 @@ public static partial class CommandLine
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
-    public static async Task<int> RunAsync(string[] args, TextWriter output, IInspectionService inspector, CancellationToken token = default, IRevisionService? revisions = null, IHistoryService? history = null, IGraphService? graphs = null, IWorktreeService? worktrees = null)
+    public static async Task<int> RunAsync(string[] args, TextWriter output, IInspectionService inspector, CancellationToken token = default, IRevisionService? revisions = null, IHistoryService? history = null, IGraphService? graphs = null, IWorktreeService? worktrees = null, ICommitSearchService? commitSearch = null, ITextSearchService? textSearch = null)
     {
         var requestId = Guid.NewGuid().ToString("N");
         var start = Stopwatch.GetTimestamp();
@@ -32,7 +32,9 @@ public static partial class CommandLine
                     version = typeof(CommandLine).Assembly.GetCustomAttributes(false).OfType<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion,
                     provider = "git",
                     readOnly = true,
-                    commands = AvailableCommands(revisions, history, graphs, worktrees),
+                    commands = AvailableCommands(revisions, history, graphs, worktrees, commitSearch, textSearch),
+                    textSearch = new { available = textSearch is not null, minimumLength = TextSearchQuery.MinimumLength, maximumLength = TextSearchQuery.MaximumLength, maximumMatches = TextSearchQuery.MaximumLimit, matchesPerFile = TextSearchQuery.MatchesPerFile, sources = new[] { "working", "committed" } },
+                    commitSearch = new { available = commitSearch is not null, maximumLength = CommitSearchQuery.MaximumLength, maximumResults = CommitSearchQuery.MaximumLimit, literal = true, scopes = new[] { "all", "current" } },
                     worktrees = new { available = worktrees is not null, maximumEntries = RepositoryWorktrees.MaximumEntries },
                     graph = new { available = graphs is not null, maximumCommits = GraphQuery.MaximumCommits, maximumReferences = GraphQuery.MaximumReferences, maximumParents = GraphQuery.MaximumParents },
                     comparisons = new[] { "working", "staged", "head" },
@@ -57,6 +59,8 @@ public static partial class CommandLine
                 ["revision-diff", var repository, var from, var to, var path, .. var flags] => await ReadRevisionDiffAsync(RequireRevisions(revisions), repository, from, to, path, flags, token),
                 ["history", var repository, .. var flags] => await ReadHistoryAsync(RequireHistory(history), repository, flags, token),
                 ["graph", var repository, .. var flags] => await ReadGraphAsync(graphs ?? throw new InspectionException("capability_unavailable", "This host has no graph service."), repository, flags, token),
+                ["search-text", var repository, var text, .. var flags] => await SearchTextAsync(textSearch ?? throw new InspectionException("capability_unavailable", "This host has no text search service."), repository, text, flags, token),
+                ["search-commits", var repository, var text, .. var flags] => await SearchCommitsAsync(commitSearch ?? throw new InspectionException("capability_unavailable", "This host has no commit search service."), repository, text, flags, token),
                 ["commit", var repository, var revision] => await RequireHistory(history).CommitAsync(repository, revision, token),
                 ["commit-files", var repository, var revision, .. var flags] => await ReadCommitFilesAsync(RequireHistory(history), RequireRevisions(revisions), repository, revision, flags, token),
                 ["commit-diff", var repository, var revision, var path, .. var flags] => await ReadCommitDiffAsync(RequireHistory(history), RequireRevisions(revisions), repository, revision, path, flags, token),

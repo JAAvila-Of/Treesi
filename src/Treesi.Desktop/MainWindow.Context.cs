@@ -51,7 +51,14 @@ public sealed partial class MainWindow
 
     private void UpdateComparisonDescription()
     {
-        if (_files.SelectedItem is not ChangedFileItem item) return;
+        if (_files.SelectedFile is not { } item) return;
+        if (_recentVisible)
+        {
+            var icon = Required<TextBlock>("RecentFileHeadingGlyph");
+            icon.FontFamily = item.FileIconFont;
+            icon.Text = item.FileIcon;
+            Required<Border>("RecentFileHeadingIcon").IsVisible = true;
+        }
         var context = _diffOptions.FullContext ? "Full file context" : $"Context {_diffOptions.ContextLines}";
         _comparisonLabel.Text = $"{item.Path} · {context}";
         ToolTip.SetTip(_comparisonLabel, item.Path + " · " + context);
