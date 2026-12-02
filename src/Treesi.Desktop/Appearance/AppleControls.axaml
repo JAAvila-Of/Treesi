@@ -51,6 +51,26 @@
   <Style Selector="Border.review-status.remove"><Setter Property="Background" Value="{DynamicResource Diff.RemoveBackground}" /></Style>
   <Style Selector="Border.review-status.remove TextBlock"><Setter Property="Foreground" Value="{DynamicResource Diff.RemoveText}" /></Style>
   <Style Selector="Border.review-status.warning TextBlock"><Setter Property="Foreground" Value="{DynamicResource Status.Warning}" /></Style>
+  <!-- Operation or conflict notice: one tinted line under the header, never taller than 30 px. -->
+  <Style Selector="Border.conflict-banner">
+    <Setter Property="Height" Value="30" /><Setter Property="Padding" Value="14,0,8,0" />
+    <Setter Property="Background" Value="{DynamicResource Status.WarningSoft}" />
+  </Style>
+  <Style Selector="Path.conflict-banner-glyph"><Setter Property="Stroke" Value="{DynamicResource Status.Warning}" /></Style>
+  <Style Selector="TextBlock.conflict-banner-text">
+    <Setter Property="FontSize" Value="12" /><Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Foreground" Value="{DynamicResource Status.Warning}" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="TextWrapping" Value="NoWrap" /><Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="Button.conflict-banner-action">
+    <Setter Property="Height" Value="22" /><Setter Property="MinHeight" Value="22" /><Setter Property="Padding" Value="10,0" />
+    <Setter Property="FontSize" Value="11" /><Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.conflict-banner-step">
+    <Setter Property="Width" Value="24" /><Setter Property="Height" Value="22" /><Setter Property="MinHeight" Value="22" />
+    <Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="{DynamicResource Status.Warning}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
   <Style Selector="TabStrip.diff-modes TabStripItem /template/ ContentPresenter"><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="HorizontalAlignment" Value="Center" /></Style>
   <Style Selector="Window.workspace.motion-enabled TabStrip.review-file-order TabStripItem">
     <Setter Property="Transitions"><Transitions><BrushTransition Property="Background" Duration="0:0:0.13" /></Transitions></Setter>
@@ -135,6 +155,16 @@
   </Style>
   <Style Selector="ToggleButton:checked Path.review-glyph"><Setter Property="Stroke" Value="{DynamicResource Accent.Primary}" /></Style>
   <Style Selector="ToggleButton:focus-visible:not(:checked) /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource Accent.Soft}" /></Style>
+  <!-- Conflict filter chip: a warning badge beside the file count; on, it takes the tint of the conflict banner. -->
+  <Style Selector="ToggleButton.conflict-filter">
+    <Setter Property="Height" Value="20" /><Setter Property="MinHeight" Value="20" /><Setter Property="Padding" Value="7,0" />
+    <Setter Property="FontSize" Value="10" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.Badge}" />
+    <Setter Property="Background" Value="{DynamicResource Surface.Hover}" /><Setter Property="Foreground" Value="{DynamicResource Status.Warning}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ToggleButton.conflict-filter:checked /template/ ContentPresenter, ToggleButton.conflict-filter:checked:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Status.WarningSoft}" /><Setter Property="Foreground" Value="{DynamicResource Status.Warning}" />
+  </Style>
   <Style Selector="Button.compact">
     <Setter Property="MinHeight" Value="24" /><Setter Property="Height" Value="24" /><Setter Property="Padding" Value="8,0" /><Setter Property="FontSize" Value="11" />
     <Setter Property="VerticalContentAlignment" Value="Center" />

@@ -12,14 +12,16 @@ Local history, commit metadata and parent-specific diffs are also available thro
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `capabilities` | None | Version, provider, read-only capability, command and comparison names, diff-option defaults and bounds, limits, exclusions, transports |
-| `inspect` | Existing folder or file | Repository root, optional selected relative file, changed file records |
+| `capabilities` | None | Version, provider, read-only capability, command and comparison names, operation detection, diff-option defaults and bounds, limits, exclusions, transports |
+| `inspect` | Existing folder or file | Repository root, optional selected relative file, changed file records, `operation { kind, conflictCount }` where `kind` is `none`, `merge`, `rebase`, `cherryPick` or `revert` |
 | `diff` | Repository path, literal repository-relative file, optional `--comparison working\|staged\|head`, `--context 0..50`, `--whitespace <mode>` | Patch text, binary flag, structured hunks, line numbers and effective options |
 | `references` | Repository path | Up to 200 local reference records, limit and `hasMore` |
 | `compare` | Repository, base revision, target revision, optional `--mode direct\|merge-base` | Resolved endpoints and unfiltered changed-file records |
 | `revision-diff` | Repository, base revision, target revision, relative file, optional mode/context/whitespace flags | Diff with `comparison: revisions`, resolved endpoints and effective options |
 | `search-text` | Repository, text, optional `--source working\|committed`, `--mask "*.cs,*.md"`, `--match-case`, `--whole-word`, `--regex`, `--limit 1..200` | Matching lines with path, line, column and text, at most 20 per file, with `hasMore` and the searched commit for `committed`. Text is literal unless `--regex` (extended syntax); binary and ignored files are skipped. `capabilities.textSearch` exposes the bounds. |
 | `search-commits` | Repository, text, optional `--scope all\|current`, `--limit 1..50` | Commits whose message or author contains the text (literal, ignoring case) or whose ID starts with it, newest first, with `hasMore`. `all` covers branches, tags and remote-tracking branches; `current` covers the checked-out branch. `capabilities.commitSearch` exposes the bounds. |
+
+`operation` reports the merge, rebase, cherry-pick or revert in progress in the repository, detected by the provider adapter, and `conflictCount` counts its conflicted (unmerged) files. Conflicts without an operation, such as those left by applying a stash, report `kind: none` with a nonzero count. `capabilities.operations` declares the detection: `available`, the `commands` that report it, the `kinds` values and `conflictCount`.
 
 The default comparison is `working`: current worktree relative to the index. `staged` compares the index relative to HEAD. `head` compares the worktree relative to HEAD and fails with `unborn_head` when no HEAD exists. Untracked files are presented as additions without staging them; their staged comparison is empty. These three modes describe live local state. Revision commands use committed trees instead.
 

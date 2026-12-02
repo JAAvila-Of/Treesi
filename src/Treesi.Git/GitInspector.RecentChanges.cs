@@ -72,10 +72,11 @@ public sealed partial class GitInspector : IRecentChangesReader
         if (paths.Length > 0) { args.Add("--"); args.AddRange(paths); }
         var output = await RunAsync(root, args, cancellationToken);
         var changed = StatusParser.Parse(output.Output);
-        var merging = target.GitDirectory is { } directory && File.Exists(Path.Combine(directory, "MERGE_HEAD"));
-        if (paths.Length == 0) return new(root, null, changed) { MergeInProgress = merging };
+        var kind = target.GitDirectory is { } directory ? ReadOperationKind(directory) : RepositoryOperationKind.None;
+        if (paths.Length == 0) return new(root, null, changed) { Operation = new(kind, changed.Count(file => file.IsConflicted)) };
         var retained = previous!.Files.Where(file => !paths.Any(path => Affects(path, file.Path) || file.OriginalPath is { } old && Affects(path, old)));
-        return new(root, null, retained.Concat(changed).DistinctBy(file => file.Path, StringComparer.Ordinal).ToArray()) { MergeInProgress = merging };
+        var files = retained.Concat(changed).DistinctBy(file => file.Path, StringComparer.Ordinal).ToArray();
+        return new(root, null, files) { Operation = new(kind, files.Count(file => file.IsConflicted)) };
     }
     private static bool ValidRecentPath(string path) => path.Length is > 0 and <= 4096 && !Path.IsPathRooted(path) && !path.Contains('\0') && !path.Split('/').Any(part => part is "." or ".." or ".git");
     private static bool Affects(string parent, string path) => path == parent || path.StartsWith(parent.TrimEnd('/') + "/", StringComparison.Ordinal);

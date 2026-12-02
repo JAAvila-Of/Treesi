@@ -21,7 +21,7 @@
       </Border>
     </DataTemplate>
   </Window.Resources>
-  <Grid RowDefinitions="Auto,Auto,*,26">
+  <Grid RowDefinitions="Auto,Auto,Auto,*,26">
     <Grid x:Name="RepositoryTabBar" ColumnDefinitions="190,*,Auto" Background="{DynamicResource Surface.Chrome}" Height="36">
       <Button x:Name="WorkspacePickerButton" AutomationProperties.AutomationId="WorkspacePickerButton" Classes="quiet workspace-picker" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" ToolTip.Tip="Choose a workspace. Open selected applies your choice.">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
@@ -134,13 +134,29 @@
       </StackPanel>
     </Grid>
     <ProgressBar x:Name="BusyIndicator" Grid.Row="1" IsVisible="False" IsIndeterminate="False" Value="100" Height="2" VerticalAlignment="Bottom" Margin="12,0" Foreground="{DynamicResource Accent.Primary}" Background="Transparent" AutomationProperties.Name="Inspection in progress" />
-    <Border x:Name="WorkspaceFrame" Grid.Row="2" Margin="0" CornerRadius="0" ClipToBounds="True" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}">
+    <!-- One line in every repository view: an operation or conflicts need attention. Kept to 30 px so the code stays dominant. -->
+    <Border x:Name="ConflictBanner" Grid.Row="2" IsVisible="False" Classes="conflict-banner" AutomationProperties.LiveSetting="Polite"
+            AutomationProperties.Name="Repository operation in progress">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+        <Path Classes="review-glyph conflict-banner-glyph" Data="{x:Static appearance:ReviewGlyphs.Attention}" />
+        <TextBlock Grid.Column="1" x:Name="ConflictBannerText" Classes="conflict-banner-text" />
+        <Button Grid.Column="2" x:Name="PreviousConflictButton" Classes="quiet icon conflict-banner-step" Content="↑" IsVisible="False"
+                ToolTip.Tip="Previous conflict (Shift+F7)" AutomationProperties.Name="Previous conflict" />
+        <Button Grid.Column="3" x:Name="NextConflictButton" Classes="quiet icon conflict-banner-step" Content="↓" IsVisible="False"
+                ToolTip.Tip="Next conflict (F7)" AutomationProperties.Name="Next conflict" />
+        <Button Grid.Column="4" x:Name="ReviewConflictsButton" Classes="conflict-banner-action" Content="Review conflicts"
+                ToolTip.Tip="Open Recent changes at the first conflicted file" />
+      </Grid>
+    </Border>
+    <Border x:Name="WorkspaceFrame" Grid.Row="3" Margin="0" CornerRadius="0" ClipToBounds="True" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}">
       <Grid x:Name="WorkspaceColumns" ColumnDefinitions="190,1,*">
         <Grid x:Name="FilesPanel" Grid.Column="0" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Background="{DynamicResource Surface.Sidebar}">
           <Grid x:Name="RecentHeader" Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="14,10,8,6" IsVisible="False">
-            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-              <TextBlock Text="Files" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
-              <Border Classes="review-count"><TextBlock Text="{Binding #FileCount.Text}" /></Border>
+            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" ClipToBounds="True">
+              <TextBlock x:Name="RecentFilesHeading" Text="Files" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Border x:Name="RecentFileCountBadge" Classes="review-count"><TextBlock Text="{Binding #FileCount.Text}" /></Border>
+              <ToggleButton x:Name="ConflictFilterChip" Classes="conflict-filter" Content="Conflicts (0)" IsVisible="False"
+                            ToolTip.Tip="Show only conflicted files" AutomationProperties.Name="Show only conflicted files" />
             </StackPanel>
             <Button Grid.Column="1" x:Name="RecentRefreshButton" Classes="quiet icon" Content="↻" Width="28" AutomationProperties.Name="Refresh recent changes" ToolTip.Tip="Refresh branches, worktrees and live monitoring" />
             <Button Grid.Column="2" x:Name="OpenStashButton" Classes="quiet icon" Width="28" IsVisible="False" AutomationProperties.Name="Stash" ToolTip.Tip="Save or restore tracked changes">
@@ -344,9 +360,9 @@
         </Border>
       </Grid>
     </Border>
-    <ContentControl x:Name="RepositoryFilesHost" Grid.Row="2" IsVisible="False"
+    <ContentControl x:Name="RepositoryFilesHost" Grid.Row="3" IsVisible="False"
                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-    <Border x:Name="GraphFrame" Grid.Row="2" IsVisible="False" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}" Background="{DynamicResource Surface.Window}">
+    <Border x:Name="GraphFrame" Grid.Row="3" IsVisible="False" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}" Background="{DynamicResource Surface.Window}">
       <Grid x:Name="GraphColumns" ColumnDefinitions="180,1,*">
         <Grid x:Name="GraphSidebar" RowDefinitions="Auto,Auto,*" Background="{DynamicResource Surface.Sidebar}">
           <TextBlock Text="References" FontSize="11" Classes="secondary" Margin="14,12,10,10" />
@@ -521,7 +537,7 @@
         </Border>
       </Grid>
     </Border>
-    <Border x:Name="RepositoryEmptyState" Grid.Row="2" ZIndex="40" Background="{DynamicResource Surface.Window}">
+    <Border x:Name="RepositoryEmptyState" Grid.Row="3" ZIndex="40" Background="{DynamicResource Surface.Window}">
       <StackPanel MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" Margin="32">
         <Path Data="M4,2 L10,2 L12,5 L20,5 L20,18 L4,18 Z M8,10 L16,10 M12,7 L12,14" MaxWidth="40" MaxHeight="40" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.3" HorizontalAlignment="Left" VerticalAlignment="Center" />
         <TextBlock Text="Your next change starts here." FontSize="25" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -562,7 +578,7 @@
         </Grid>
       </Grid>
     </Border>
-    <Border x:Name="WorktreesPanel" Grid.Row="2" IsVisible="False" ZIndex="35" Width="650" Height="400" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 12 32 0 #30000000" AutomationProperties.Name="Related local worktrees">
+    <Border x:Name="WorktreesPanel" Grid.Row="3" IsVisible="False" ZIndex="35" Width="650" Height="400" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 12 32 0 #30000000" AutomationProperties.Name="Related local worktrees">
       <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="10">
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8"><TextBlock Text="Related worktrees" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="RefreshWorktreesButton" AutomationProperties.AutomationId="RefreshWorktreesButton" Content="Refresh" Classes="quiet" /></Grid>
         <TextBlock Grid.Row="1" Text="Other folders of this Git repository, registered with git worktree. Use one to review another branch in parallel without switching this checkout." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
@@ -620,7 +636,7 @@
         <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8"><ProgressBar Grid.Column="1" x:Name="WorkspaceValidationIndicator" IsVisible="False" Value="100" Width="30" Height="2" VerticalAlignment="Center" /><Button Grid.Column="3" x:Name="CancelWorkspaceValidationButton" Content="Cancel validation" Classes="quiet" IsVisible="False" /><Button Grid.Column="4" x:Name="OpenWorkspaceRepositoryButton" Content="Open selected" Classes="primary" /></Grid>
       </Grid>
     </Border>
-    <Border x:Name="ErrorNotice" Grid.Row="2" IsVisible="False" ZIndex="60" Width="380" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16" Padding="14,12"
+    <Border x:Name="ErrorNotice" Grid.Row="3" IsVisible="False" ZIndex="60" Width="380" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16" Padding="14,12"
             Classes="transient-surface" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Status.Warning}" BorderThickness="1"
             BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Unexpected error">
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
@@ -631,7 +647,7 @@
                 HorizontalAlignment="Left" ToolTip.Tip="Copy the error details to share them" />
       </Grid>
     </Border>
-    <Border x:Name="OpenRecoveryNotice" Grid.Row="2" IsVisible="False" ZIndex="10" Width="400" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Status.Warning}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
+    <Border x:Name="OpenRecoveryNotice" Grid.Row="3" IsVisible="False" ZIndex="10" Width="400" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Status.Warning}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
       <StackPanel Spacing="10">
         <TextBlock Text="The location could not be opened." FontWeight="SemiBold" />
         <TextBlock x:Name="OpenRecoveryMessage" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="OpenRecoveryMessage" TextWrapping="Wrap" Classes="secondary" />
@@ -643,7 +659,7 @@
         </StackPanel>
       </StackPanel>
     </Border>
-    <Border x:Name="DiffOptionsPanel" Grid.Row="2" IsVisible="False" ZIndex="20" Width="368" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="18" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Comparison options">
+    <Border x:Name="DiffOptionsPanel" Grid.Row="3" IsVisible="False" ZIndex="20" Width="368" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="18" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Comparison options">
       <StackPanel Spacing="12">
         <TextBlock Text="Comparison options" FontSize="18" FontWeight="SemiBold" />
         <TextBlock Text="Apply to the current comparison. Repository files remain unchanged." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
@@ -670,7 +686,7 @@
         </Grid>
       </StackPanel>
     </Border>
-    <Border x:Name="RevisionPanel" Grid.Row="2" IsVisible="False" Focusable="True" ZIndex="25" Width="590" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Compare">
+    <Border x:Name="RevisionPanel" Grid.Row="3" IsVisible="False" Focusable="True" ZIndex="25" Width="590" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000" AutomationProperties.Name="Compare">
       <Grid x:Name="RevisionPanelLayout" RowDefinitions="Auto,*,Auto" Height="460" RowSpacing="12">
         <TextBlock Text="Compare" FontSize="18" FontWeight="SemiBold" />
         <ScrollViewer x:Name="RevisionDraft" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
@@ -708,7 +724,7 @@
         </Grid>
       </Grid>
     </Border>
-    <Border x:Name="CommitDetailsPanel" Grid.Row="2" IsVisible="False" ZIndex="26" Width="430" MaxHeight="410" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
+    <Border x:Name="CommitDetailsPanel" Grid.Row="3" IsVisible="False" ZIndex="26" Width="430" MaxHeight="410" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 8 24 0 #30000000">
       <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="10">
         <TextBlock Text="Commit details" FontSize="16" FontWeight="SemiBold" />
         <TextBlock Grid.Row="1" x:Name="CommitIdentity" AutomationProperties.AutomationId="CommitIdentity" FontFamily="monospace" FontSize="10" TextWrapping="Wrap" />
@@ -723,7 +739,7 @@
         </Grid>
       </Grid>
     </Border>
-    <Border x:Name="FileDropIndicator" AutomationProperties.AutomationId="FileDropIndicator" Grid.Row="2" ZIndex="50"
+    <Border x:Name="FileDropIndicator" AutomationProperties.AutomationId="FileDropIndicator" Grid.Row="3" ZIndex="50"
             IsVisible="False" IsHitTestVisible="False" Margin="10" CornerRadius="{DynamicResource Radius.Card}" BorderThickness="2"
             BorderBrush="{DynamicResource Accent.Primary}" Background="Transparent">
       <Grid>
@@ -739,7 +755,7 @@
       </Border>
       </Grid>
     </Border>
-    <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="12,0">
+    <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="12,0">
       <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
         <Path x:Name="RepositoryReadOnlyGlyph" Data="M3,10 L3,6 A5,5 0 0 1 13,6 L13,10 M1,10 L15,10 L15,21 L1,21 Z" MaxWidth="10" MaxHeight="12" Stretch="Uniform" Stroke="{DynamicResource Text.Secondary}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
         <TextBlock x:Name="RepositoryAccessLabel" Text="Read-only" Classes="secondary" FontSize="10" />
@@ -1011,15 +1027,15 @@
         </StackPanel>
       </StackPanel>
     </Border>
-    <Border x:Name="RepositoryLoading" Grid.Row="2" ZIndex="60" IsVisible="False" Background="{DynamicResource Surface.Window}" AutomationProperties.Name="Repository loading">
+    <Border x:Name="RepositoryLoading" Grid.Row="3" ZIndex="60" IsVisible="False" Background="{DynamicResource Surface.Window}" AutomationProperties.Name="Repository loading">
       <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="320" Margin="24">
         <appearance:JellyfishMark x:Name="RepositoryJellyfish" Width="100" Height="116" HorizontalAlignment="Center" />
         <TextBlock x:Name="RepositoryLoadingCaption" Text="Reading local topology…" HorizontalAlignment="Center" FontSize="12" Classes="secondary" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
       </StackPanel>
     </Border>
-    <Border x:Name="ModalOutside" Grid.RowSpan="4" ZIndex="90" Background="#16000000" IsVisible="False" />
-    <Canvas x:Name="ModalLayer" Grid.RowSpan="4" ZIndex="100" />
-    <Grid x:Name="StartupSplash" Grid.RowSpan="4" ZIndex="200" IsVisible="False" Background="{DynamicResource Surface.Window}" AutomationProperties.Name="Starting Treesi">
+    <Border x:Name="ModalOutside" Grid.RowSpan="5" ZIndex="90" Background="#16000000" IsVisible="False" />
+    <Canvas x:Name="ModalLayer" Grid.RowSpan="5" ZIndex="100" />
+    <Grid x:Name="StartupSplash" Grid.RowSpan="5" ZIndex="200" IsVisible="False" Background="{DynamicResource Surface.Window}" AutomationProperties.Name="Starting Treesi">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10">
         <appearance:JellyfishMark x:Name="StartupJellyfish" Width="210" Height="243" HorizontalAlignment="Center" />
         <TextBlock x:Name="StartupWordmark" Text="Treesi" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" />

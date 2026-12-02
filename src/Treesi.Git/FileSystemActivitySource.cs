@@ -22,8 +22,8 @@ public sealed class FileSystemActivitySource : IRepositoryActivitySource
                 {
                     if (catalog) { changed(new(target.Id, [], Metadata: true, References: true, Resync: true, WatchTopology: true)); return; }
                     var relative = Path.GetRelativePath(directory, path).Replace('\\', '/');
-                    if (relative is "HEAD" or "index" or "MERGE_HEAD" && !string.Equals(directory, target.GitDirectory, comparison)) return;
-                    if (recursive || relative is "HEAD" or "index" or "MERGE_HEAD" or "config" or "config.worktree" or "packed-refs" or "exclude" or "refs" or "reftable" or "worktrees")
+                    if (relative is "HEAD" or "index" or "MERGE_HEAD" or "CHERRY_PICK_HEAD" or "REVERT_HEAD" or "REBASE_HEAD" or "rebase-merge" or "rebase-apply" && !string.Equals(directory, target.GitDirectory, comparison)) return;
+                    if (recursive || relative is "HEAD" or "index" or "MERGE_HEAD" or "CHERRY_PICK_HEAD" or "REVERT_HEAD" or "REBASE_HEAD" or "rebase-merge" or "rebase-apply" or "config" or "config.worktree" or "packed-refs" or "exclude" or "refs" or "reftable" or "worktrees")
                         changed(new(target.Id, [], Metadata: !recursive && relative is not "packed-refs", Resync: relative is "refs" or "reftable" or "worktrees", References: recursive || relative is "HEAD" or "packed-refs" or "refs" or "reftable" or "worktrees", WatchTopology: relative is "refs" or "reftable" or "worktrees"));
                 }
                 else

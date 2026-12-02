@@ -336,11 +336,13 @@ public sealed partial class MainWindow
                 { _recentDiffPending = true; UpdateRecentChrome(); return; }
 
                 _recentDiffPending = false;
+                var shown = _files.SelectedFile?.Path;
                 if (changed || previous is null || !ReferenceEquals(_snapshot, previous))
                     ApplyRecentSnapshot(next, loadDiff: false);
                 else
-                    _snapshot = next;
-                if (refreshDiff) await LoadDiffAsync(live: true);
+                { _snapshot = next; UpdateConflictBanner(); }
+                var moved = _files.SelectedFile is { } now && now.Path != shown;
+                if (refreshDiff || moved) await LoadDiffAsync(live: !moved);
                 UpdateRecentChrome();
             }
         }
@@ -425,7 +427,10 @@ public sealed partial class MainWindow
             var next = await _recentReader!.ChangesAsync(item.Target, null, null, token);
             if (!RecentRequestCurrent(version, token) || _recentSelected != item || item.ReadVersion != readVersion) return;
             item.Snapshot = next; item.Notify(); _recentDiffPending = false;
-            ApplyRecentSnapshot(next, loadDiff: false); await LoadDiffAsync(live: true, replaceSelectedDiff: force); UpdateRecentChrome();
+            var shown = _files.SelectedFile?.Path;
+            ApplyRecentSnapshot(next, loadDiff: false);
+            // A resolved conflict hands the selection to the next one, which loads like a newly chosen file.
+            await LoadDiffAsync(live: _files.SelectedFile?.Path == shown, replaceSelectedDiff: force); UpdateRecentChrome();
         }
         catch (OperationCanceledException) { }
         catch (Exception) { if (RecentRequestCurrent(version, token)) Required<TextBlock>("RecentNotice").Text = "Refresh failed. Previous state retained; try again."; }
@@ -454,10 +459,23 @@ public sealed partial class MainWindow
     private void ApplyRecentSnapshot(RepositorySnapshot next, bool loadDiff)
     {
         var selected = SessionRootComparer.Equals(_snapshot?.Root, next.Root) ? _files.SelectedFile?.Path : null;
+        // A selected conflict that this snapshot no longer reports as conflicted was resolved, whether it is still listed
+        // (Take incoming) or left the list because it now matches HEAD (Keep current). Its successor comes from the list
+        // as it was shown before this update, since the resolved file may be gone from the new one.
+        var resolved = _recentVisible && selected is not null && _allFiles.Any(file => file.Path == selected && file.IsConflicted) &&
+            !next.Files.Any(file => file.Path == selected && file.IsConflicted);
+        var preferred = resolved ? ResolvedSuccessor(_files.FileItems, selected!, next.Files) ?? selected : selected;
         _snapshot = next; _allFiles = next.Files;
+        // The conflict filter turns itself off once the listed working tree has no conflicts left.
+        if (!next.Files.Any(file => file.IsConflicted)) _conflictsOnly = false;
+        KeepConflictsVisibleForReview();
+        UpdateConflictBanner();
         if (_revisionComparison is not null) ClearRevisionComparison();
-        FilterFiles(selected, loadDiff, incremental: true); _fileCount.Text = next.Files.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (selected is not null && !next.Files.Any(file => file.Path == selected))
+        FilterFiles(preferred, loadDiff, incremental: true); _fileCount.Text = next.Files.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // A resolution never ends on an empty selection while files are still listed.
+        if (resolved && _files.SelectedFile is null && _files.FileItems.Count > 0)
+            FilterFiles(_files.FileItems[0].Path, loadDiff, incremental: true);
+        else if (!resolved && selected is not null && !next.Files.Any(file => file.Path == selected))
         { _files.SelectedIndex = -1; ShowState("This file has no pending changes.", "Select another changed file to continue reviewing."); }
         SelectRecentFileComparison();
         UpdateRepositoryWriteChrome();
@@ -527,5 +545,6 @@ public sealed partial class MainWindow
         UpdateRecentDiffModeVisibility();
         if (_recentVisible) _comparison.IsVisible = false;
         Required<Control>("ApplyRecentUpdatesButton").IsVisible = _recentVisible && _recentDiffPending;
+        UpdateConflictNavigation();
     }
 }

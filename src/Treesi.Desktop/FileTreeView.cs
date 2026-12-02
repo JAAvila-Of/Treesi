@@ -83,11 +83,14 @@ public sealed class FileTreeView : TreeView
         SelectedItem = file;
     }
 
+    /// <summary>Orders files as <see cref="UpdateFiles"/> lists them: by name in the alphabetical layout, by path in the tree.</summary>
+    public static ChangedFileItem[] Arrange(IEnumerable<ChangedFileItem> files, bool alphabetical) => alphabetical
+        ? files.OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ThenBy(file => file.Path, StringComparer.Ordinal).ToArray()
+        : files.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray();
+
     public void UpdateFiles(IReadOnlyList<ChangedFileItem> files, string? selected)
     {
-        files = _alphabetical
-            ? files.OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ThenBy(file => file.Path, StringComparer.Ordinal).ToArray()
-            : files.OrderBy(file => file.Path, StringComparer.Ordinal).ToArray();
+        files = Arrange(files, _alphabetical);
         var selectedFolder = SelectedItem as ChangedFileItem;
         var layoutChanged = _renderedAlphabetical != _alphabetical;
         void RestoreSelection(IReadOnlyList<ChangedFileItem> rows)

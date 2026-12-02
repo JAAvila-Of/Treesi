@@ -26,7 +26,7 @@ public sealed partial class MainWindow
     {
         if (ActiveReviewPanel is not null)
         {
-            if (args.Key != Key.Escape && (args.Key is Key.F6 or Key.F3 || (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 && args.Key is Key.O or Key.R or Key.B or Key.F
+            if (args.Key != Key.Escape && (args.Key is Key.F6 or Key.F3 or Key.F7 || (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 && args.Key is Key.O or Key.R or Key.B or Key.F
                 || (args.KeyModifiers & KeyModifiers.Alt) != 0 && args.Key is Key.Up or Key.Down))
             { args.Handled = true; return true; }
             return false;
@@ -36,6 +36,13 @@ public sealed partial class MainWindow
             if (RepositoryFilesVisible) _repositoryFiles!.FindText((args.KeyModifiers & KeyModifiers.Shift) != 0);
             else if (_graphVisible) FindGraphCommit((args.KeyModifiers & KeyModifiers.Shift) != 0);
             else if (_search.IsEffectivelyEnabled) FindNext((args.KeyModifiers & KeyModifiers.Shift) != 0);
+            args.Handled = true; return true;
+        }
+        if (args.Key == Key.F7 && (args.KeyModifiers & ~KeyModifiers.Shift) == 0)
+        {
+            // Conflict navigation belongs to Recent changes; a focused text box keeps the key.
+            if (!_recentVisible || Required<Control>("HomeSurface").IsVisible || FocusManager?.GetFocusedElement() is TextBox) return false;
+            SelectAdjacentConflict((args.KeyModifiers & KeyModifiers.Shift) != 0 ? -1 : 1);
             args.Handled = true; return true;
         }
         if (args.Key != Key.F6 || (args.KeyModifiers & ~KeyModifiers.Shift) != 0) return false;

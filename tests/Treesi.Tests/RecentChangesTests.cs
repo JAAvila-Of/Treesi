@@ -9,6 +9,19 @@ namespace Treesi.Tests;
 [TestFixture]
 public sealed class RecentChangesTests
 {
+    [Test]
+    public async Task RecentSnapshotCarriesTheOperationState()
+    {
+        using var fixture = new GitFixture();
+        fixture.Git("checkout", "-b", "topic"); fixture.Write("sample.txt", "first\ntopic\nlast\n");
+        fixture.Git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "commit", "-a", "-m", "test: topic edit");
+        fixture.Git("checkout", "main"); fixture.Write("sample.txt", "first\nmain\nlast\n");
+        fixture.Git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "commit", "-a", "-m", "test: main edit");
+        fixture.GitAllowingFailure("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "merge", "topic");
+        var git = new GitInspector(); var target = (await git.CatalogAsync(fixture.Root)).Targets.Single(item => item.Branch == "refs/heads/main");
+        (await git.ChangesAsync(target, null, null)).Operation.Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1));
+    }
+
     [TestCase(false), TestCase(true)]
     public async Task CatalogAndDeltasSeparateWorktreesAndRetainOtherChangedPaths(bool sha256)
     {
@@ -57,6 +70,27 @@ public sealed class RecentChangesTests
         var beforeIgnoreChange = await git.ChangesAsync(target, null, null);
         fixture.Write(".gitignore", "");
         (await git.ChangesAsync(target, beforeIgnoreChange, new(target.Id, [".gitignore"]))).Files.Any(file => file.Path == "ignored/generated.txt").Test().BeTrue();
+    }
+
+    [TestCase("CHERRY_PICK_HEAD", false), TestCase("REVERT_HEAD", false), TestCase("REBASE_HEAD", false), TestCase("rebase-merge", true), TestCase("rebase-apply", true)]
+    public async Task MonitorReportsOperationMarkers(string marker, bool directory)
+    {
+        using var fixture = new GitFixture(); var git = new GitInspector();
+        var target = (await git.CatalogAsync(fixture.Root)).Targets.Single();
+        var path = Path.Combine(target.GitDirectory!, marker);
+        var created = new TaskCompletionSource<RepositoryActivity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deleted = new TaskCompletionSource<RepositoryActivity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = new FileSystemActivitySource().Subscribe(target, activity =>
+        {
+            if (!activity.Metadata) return;
+            var exists = directory ? Directory.Exists(path) : File.Exists(path);
+            (exists ? created : deleted).TrySetResult(activity);
+        });
+        if (directory) Directory.CreateDirectory(path); else File.WriteAllText(path, "0000000000000000000000000000000000000000\n");
+        (await created.Task.WaitAsync(TimeSpan.FromSeconds(10))).Metadata.Test().BeTrue();
+        if (directory) Directory.Delete(path); else File.Delete(path);
+        var removal = await deleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        removal.Metadata.Test().BeTrue(); removal.References.Test().BeFalse(); removal.Resync.Test().BeFalse();
     }
 
     [Test]

@@ -26,6 +26,12 @@ public sealed class InspectionService(IRepositoryReader reader) : IInspectionSer
         return reader.DiffAsync(repository, path, comparison, cancellationToken, options);
     }
 
+    public Task<RepositoryOperationState> ReadOperationAsync(string root, CancellationToken cancellationToken = default)
+    {
+        ValidatePath(root);
+        return reader.ReadOperationAsync(root, cancellationToken);
+    }
+
     private static void ValidatePath(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))

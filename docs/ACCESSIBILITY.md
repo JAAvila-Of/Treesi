@@ -16,6 +16,7 @@ Treesi provides keyboard review and read-only automation values on its existing 
 | Enter / Shift+Enter in search | Next / previous search match |
 | Escape | Close the active panel and return focus, or use the existing workspace cancellation/focus behavior |
 | Alt+Up / Alt+Down | Previous / next change block when no review panel is open |
+| F7 / Shift+F7 | Next / previous conflicted file in [Recent changes](RECENT_CHANGES.md#review-conflicts) when no text field has focus |
 
 Hidden or disabled regions are skipped. Split mode exposes both code panes as separate F6 stops. List navigation focuses an available item, with an enabled input/action as fallback when containers or entries are unavailable. F6 does not open a repository picker. Code text is read-only and does not consume Tab as an indentation command.
 

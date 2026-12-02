@@ -86,6 +86,7 @@ public sealed partial class MainWindow : Window
         InitializeRecentChanges(recentChanges, activitySource);
         InitializeRepositorySync(sync);
         InitializeRepositoryMerge(merge);
+        InitializeConflictBanner();
         InitializeRepositoryWrites(writer);
         InitializeRepositoryFiles(repositoryFiles);
         InitializeAccessibility();
@@ -228,7 +229,7 @@ public sealed partial class MainWindow : Window
         Required<Control>("CommitDetailsPanel").IsVisible = false;
         Cancel();
         SaveRepositorySession();
-        _sessionVersion++;
+        _sessionVersion++; _conflictsOnly = _reviewingConflicts = false; // The conflict filter belongs to the repository being reviewed.
         CloseRevisionPicker(true, false);
         _comparingRevisions?.Dispose(); _comparingRevisions = null; _isComparingRevisions = false;
         CloseComparisonOptions(false);
@@ -252,7 +253,7 @@ public sealed partial class MainWindow : Window
         {
             var openGraph = showGraph && _graphs is not null;
             var snapshot = openGraph
-                ? await _inspector.OpenForHistoryAsync(path, cancellation.Token)
+                ? await OpenForHistoryWithOperationAsync(path, cancellation.Token)
                 : await _inspector.InspectAsync(path, cancellation.Token);
             if (_opening != cancellation || _closed) return;
             if (cancellation.IsCancellationRequested)
@@ -288,6 +289,7 @@ public sealed partial class MainWindow : Window
             }
             finally { _updatingFiles = false; }
             _snapshot = snapshot; _allFiles = snapshot.Files;
+            UpdateConflictBanner();
             if (!SessionRootComparer.Equals(snapshot.Root, previousRoot)) RestoreGraph(null);
             RegisterRepositoryTab(snapshot, isTemporary);
             UpdateRepositoryEmptyState();
@@ -343,6 +345,7 @@ public sealed partial class MainWindow : Window
         var alphabetical = _recentVisible && Required<Avalonia.Controls.Primitives.TabStrip>("RecentNavigationTabs").SelectedIndex == 0;
         var filtered = _allFiles.Where(file => file.Path.Contains(_filter.Text ?? "", StringComparison.OrdinalIgnoreCase))
             .Select(file => new ChangedFileItem(file, _revisionComparison is not null, _recentVisible) { ShowDirectory = alphabetical }).ToArray();
+        (filtered, preferred) = ApplyConflictView(filtered, preferred, alphabetical);
         _updatingFiles = true;
         try
         {
@@ -351,6 +354,7 @@ public sealed partial class MainWindow : Window
             else _files.SetFiles(filtered, preferred);
         }
         finally { _updatingFiles = false; }
+        UpdateConflictNavigation();
         if (filtered.Length == 0 && _snapshot is not null)
         {
             _loading?.Cancel();

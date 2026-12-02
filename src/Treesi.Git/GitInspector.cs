@@ -21,9 +21,10 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
         var isFile = File.Exists(fullPath);
         var directory = isFile ? Path.GetDirectoryName(fullPath)! : fullPath;
         if (!Directory.Exists(directory)) throw new InspectionException("path_not_found", "The selected path does not exist.");
-        var rootResult = await RunAsync(directory, ["rev-parse", "--show-toplevel"], cancellationToken);
-        var root = rootResult.Output.TrimEnd('\r', '\n');
-        if (root.Length == 0) throw new InspectionException("not_repository", "Open a Git working tree or a file inside one.");
+        var rootResult = await RunAsync(directory, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], cancellationToken);
+        var rootLines = rootResult.Output.TrimEnd('\r', '\n').Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+        var root = rootLines[0];
+        if (root.Length == 0 || rootLines.Length < 2) throw new InspectionException("not_repository", "Open a Git working tree or a file inside one.");
         await CheckConfigurationAsync(root, cancellationToken);
         string? selectedPath = null;
         if (isFile)
@@ -33,8 +34,36 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
             var prefix = await RunAsync(directory, ["rev-parse", "--show-prefix"], cancellationToken);
             selectedPath = prefix.Output.TrimEnd('\r', '\n') + Path.GetFileName(fullPath);
         }
-        return new RepositorySnapshot(root, selectedPath, readWorkingStatus ? await ReadWorkingStatusAsync(root, cancellationToken) : []);
+        var files = readWorkingStatus ? await ReadWorkingStatusAsync(root, cancellationToken) : [];
+        var operation = new RepositoryOperationState(ReadOperationKind(rootLines[1]), files.Count(file => file.IsConflicted));
+        return new RepositorySnapshot(root, selectedPath, files) { Operation = operation };
     }
+
+    public async Task<RepositoryOperationState> ReadOperationAsync(string root, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(root) || root.Contains('\0')) throw new InspectionException("invalid_path", "A non-empty path without NUL characters is required.");
+        var directory = Path.GetFullPath(root);
+        if (!Directory.Exists(directory)) throw new InspectionException("path_not_found", "The selected path does not exist.");
+        var paths = (await RunAsync(directory, ["rev-parse", "--show-toplevel", "--absolute-git-dir"], cancellationToken)).Output
+            .TrimEnd('\r', '\n').Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+        if (paths.Length != 2 || paths[0].Length == 0) throw new InspectionException("not_repository", "Open a Git working tree or a file inside one.");
+        // Index-only read, run from the top level so the count is repository-wide. Unlike a worktree diff it cannot run configured
+        // content filters. Records are "<mode> <object> <stage>\t<path>".
+        var unmerged = await RunAsync(paths[0], ["ls-files", "-u", "-z"], cancellationToken);
+        var conflicts = unmerged.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(record =>
+        {
+            var tab = record.IndexOf('\t');
+            return tab < 0 ? throw new InspectionException("invalid_git_output", "Git returned unsupported conflict metadata.") : record[(tab + 1)..];
+        }).Distinct(StringComparer.Ordinal).Count();
+        return new RepositoryOperationState(ReadOperationKind(paths[1]), conflicts);
+    }
+
+    private static RepositoryOperationKind ReadOperationKind(string gitDirectory) =>
+        Directory.Exists(Path.Combine(gitDirectory, "rebase-merge")) || Directory.Exists(Path.Combine(gitDirectory, "rebase-apply")) ? RepositoryOperationKind.Rebase
+        : File.Exists(Path.Combine(gitDirectory, "MERGE_HEAD")) ? RepositoryOperationKind.Merge
+        : File.Exists(Path.Combine(gitDirectory, "CHERRY_PICK_HEAD")) ? RepositoryOperationKind.CherryPick
+        : File.Exists(Path.Combine(gitDirectory, "REVERT_HEAD")) ? RepositoryOperationKind.Revert
+        : RepositoryOperationKind.None;
 
     public async Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison,
         CancellationToken cancellationToken = default, DiffOptions? options = null)

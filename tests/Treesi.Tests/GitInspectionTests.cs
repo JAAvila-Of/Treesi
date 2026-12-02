@@ -139,6 +139,119 @@ public sealed class GitInspectionTests
         await action.Test().ThrowAsync<OperationCanceledException>();
     }
 
+    private static readonly string[] Quiet = ["-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "-c", "core.editor=true"];
+
+    private static void Commit(GitFixture fixture, string text, string message)
+    {
+        fixture.Write("sample.txt", text);
+        fixture.Git("add", "--", "sample.txt");
+        fixture.Git([.. Quiet, "commit", "-m", message]);
+    }
+
+    // Leaves the fixture mid-operation with one conflicted file, started outside Treesi.
+    private static void StartConflict(GitFixture fixture, string command)
+    {
+        if (command == "revert")
+        {
+            Commit(fixture, "first\nmiddle\nlast\n", "test: first edit");
+            Commit(fixture, "first\nlater\nlast\n", "test: second edit");
+            fixture.GitAllowingFailure([.. Quiet, "revert", "HEAD~1"]);
+            return;
+        }
+        fixture.Git("checkout", "-b", "topic");
+        Commit(fixture, "first\ntopic\nlast\n", "test: topic edit");
+        fixture.Git("checkout", "main");
+        Commit(fixture, "first\nmain\nlast\n", "test: main edit");
+        switch (command)
+        {
+            case "merge": fixture.GitAllowingFailure([.. Quiet, "merge", "topic"]); break;
+            case "cherry-pick": fixture.GitAllowingFailure([.. Quiet, "cherry-pick", "topic"]); break;
+            case "rebase": fixture.Git("checkout", "topic"); fixture.GitAllowingFailure([.. Quiet, "rebase", "main"]); break;
+            default: throw new ArgumentOutOfRangeException(nameof(command));
+        }
+    }
+
+    [Test]
+    public async Task InspectionReportsAMergeStartedOutsideTreesi()
+    {
+        using var fixture = new GitFixture(); StartConflict(fixture, "merge");
+        var snapshot = await new GitInspector().InspectAsync(fixture.Root);
+        snapshot.Operation.Kind.Test().Be(RepositoryOperationKind.Merge);
+        snapshot.Operation.ConflictCount.Test().Be(1);
+        snapshot.MergeInProgress.Test().BeTrue();
+    }
+
+    [TestCase("rebase", RepositoryOperationKind.Rebase)]
+    [TestCase("cherry-pick", RepositoryOperationKind.CherryPick)]
+    [TestCase("revert", RepositoryOperationKind.Revert)]
+    public async Task InspectionNamesTheOperationInProgress(string command, RepositoryOperationKind kind)
+    {
+        using var fixture = new GitFixture(); StartConflict(fixture, command);
+        var snapshot = await new GitInspector().InspectAsync(fixture.Root);
+        snapshot.Operation.Kind.Test().Be(kind);
+        snapshot.Operation.ConflictCount.Test().Be(1);
+        snapshot.MergeInProgress.Test().BeFalse();
+    }
+
+    [Test]
+    public async Task StashConflictHasCountButNoOperation()
+    {
+        using var fixture = new GitFixture();
+        fixture.Write("sample.txt", "first\nstashed\nlast\n");
+        fixture.Git("stash", "push");
+        Commit(fixture, "first\ncommitted\nlast\n", "test: diverge from stash");
+        fixture.GitAllowingFailure("stash", "apply");
+        var operation = (await new GitInspector().InspectAsync(fixture.Root)).Operation;
+        operation.Kind.Test().Be(RepositoryOperationKind.None);
+        operation.ConflictCount.Test().Be(1);
+        operation.NeedsAttention.Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ReadOperationMatchesInspectionWithoutReadingStatus()
+    {
+        var git = new GitInspector();
+        using (var clean = new GitFixture()) (await git.ReadOperationAsync(clean.Root)).Test().Be(RepositoryOperationState.None);
+        using var fixture = new GitFixture(); StartConflict(fixture, "merge");
+        (await git.ReadOperationAsync(fixture.Root)).Test().Be((await git.InspectAsync(fixture.Root)).Operation);
+    }
+
+    [Test]
+    public async Task ReadOperationNeverRunsConfiguredFilters()
+    {
+        using var fixture = new GitFixture(); fixture.Write("other.txt", "other\n");
+        fixture.Git("add", "--", "other.txt"); fixture.Git([.. Quiet, "commit", "-m", "test: add other file"]);
+        StartConflict(fixture, "merge");
+        var marker = Path.Combine(fixture.Root, "filter-ran.marker");
+        fixture.Git("config", "filter.probe.clean", "echo ran > filter-ran.marker; cat");
+        fixture.Write(".gitattributes", "*.txt filter=probe\n");
+        // Rewriting the file makes it stat-dirty, which would make a worktree diff re-run the clean filter.
+        fixture.Write("other.txt", "other\n");
+        File.SetLastWriteTimeUtc(Path.Combine(fixture.Root, "other.txt"), DateTime.UtcNow.AddMinutes(5));
+        var operation = await new GitInspector().ReadOperationAsync(fixture.Root);
+        File.Exists(marker).Test().BeFalse();
+        operation.Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1));
+    }
+
+    [Test]
+    public async Task ReadOperationCountsConflictsOutsideTheGivenSubdirectory()
+    {
+        using var fixture = new GitFixture(); StartConflict(fixture, "merge");
+        var subdirectory = Path.Combine(fixture.Root, "nested"); Directory.CreateDirectory(subdirectory);
+        (await new GitInspector().ReadOperationAsync(subdirectory)).Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1));
+    }
+
+    [Test]
+    public async Task InspectJsonIncludesOperation()
+    {
+        using var fixture = new GitFixture(); StartConflict(fixture, "merge"); using var output = new StringWriter();
+        (await Cli(["inspect", fixture.Root], output)).Test().Be(0);
+        using var json = JsonDocument.Parse(output.ToString());
+        var operation = json.RootElement.GetProperty("data").GetProperty("operation");
+        operation.GetProperty("kind").GetString().Test().Be("merge");
+        operation.GetProperty("conflictCount").GetInt32().Test().Be(1);
+    }
+
     [Test]
     public async Task CliReturnsVersionedStructuredDiff()
     {
@@ -168,6 +281,19 @@ public sealed class GitInspectionTests
         using var output = new StringWriter(); (await Cli(["capabilities"], output)).Test().Be(0);
         using var json = JsonDocument.Parse(output.ToString());
         json.RootElement.GetProperty("data").GetProperty("readOnly").GetBoolean().Test().BeTrue();
+    }
+
+    [Test]
+    public async Task CapabilitiesDeclareOperationDetection()
+    {
+        using var output = new StringWriter(); (await Cli(["capabilities"], output)).Test().Be(0);
+        using var json = JsonDocument.Parse(output.ToString());
+        var operations = json.RootElement.GetProperty("data").GetProperty("operations");
+        operations.GetProperty("available").GetBoolean().Test().BeTrue();
+        string.Join("|", operations.GetProperty("commands").EnumerateArray().Select(item => item.GetString())).Test().Be("inspect");
+        // The same values the inspect serializer writes to operation.kind.
+        string.Join("|", operations.GetProperty("kinds").EnumerateArray().Select(item => item.GetString())).Test().Be("none|merge|rebase|cherryPick|revert");
+        operations.GetProperty("conflictCount").GetBoolean().Test().BeTrue();
     }
 
     [Test]

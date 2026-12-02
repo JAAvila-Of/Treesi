@@ -117,7 +117,7 @@ public sealed partial class MainWindow
         ExitRecentChanges();
         CloseWorkspacePicker(false);
         CloseWorktrees(false);
-        _sessionVersion++;
+        _sessionVersion++; _conflictsOnly = _reviewingConflicts = false; // The conflict filter belongs to the repository being reviewed.
         Cancel();
         _readingGraph?.Dispose(); _readingGraph = null; _reviewingGraph?.Dispose(); _reviewingGraph = null;
         foreach (var cancellation in new[] { _opening, _loading, _comparingRevisions, _listingReferences, _listingHistory, _choosingCommit }) cancellation?.Dispose();
@@ -157,6 +157,7 @@ public sealed partial class MainWindow
         {
             ClearDiffWorkspace(); _decoration.Clear();
             _snapshot = saved.Snapshot; _allFiles = saved.Files;
+            UpdateConflictBanner();
             _revisionComparison = saved.Revisions; _workingSelectedPath = saved.WorkingSelectedPath;
             _comparisonCommitPage = saved.ComparisonCommits; RenderComparisonCommits();
             Required<TabStrip>("ComparisonNavigationTabs").SelectedIndex = saved.ComparisonTab;
@@ -204,6 +205,8 @@ public sealed partial class MainWindow
         }
         finally { _updatingFiles = _updatingHistory = false; }
         if (saved.RecentTab is { } recentTab) PendingInspection = RestoreRecentChangesAsync(recentTab);
+        // A saved tab may predate an operation started elsewhere; Recent changes re-reads its own state.
+        else PendingOperationCheck = CheckOperationAsync();
     }
 
     private void RestoreEditorPositions(RepositorySessionState saved)
@@ -243,12 +246,13 @@ public sealed partial class MainWindow
         if (_repositoryTabs.Count > 0)
         {
             var next = _repositoryTabs[Math.Min(index, _repositoryTabs.Count - 1)];
-            _snapshot = null;
+            _snapshot = null; UpdateConflictBanner();
             SelectRepositoryTab(next); ActivateRepositoryTab(next);
         }
         else
         {
             _snapshot = null; _allFiles = []; _files.SetFiles([]);
+            UpdateConflictBanner();
             RestoreGraph(null);
             ClearRevisionComparison(); ShowState("No repository open.", "Open a local repository or choose a recent shortcut.");
             _repositoryName.Text = "No repository open"; _repositoryLabel.Text = "A local view of your changes";

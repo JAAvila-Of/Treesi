@@ -61,6 +61,7 @@
           <SolidColorBrush x:Key="Code.Variable">#293C70</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Directive">#842853</SolidColorBrush>
           <SolidColorBrush x:Key="Status.Warning">#8A550B</SolidColorBrush>
+          <SolidColorBrush x:Key="Status.WarningSoft">#FBF0DC</SolidColorBrush>
           <SolidColorBrush x:Key="Graph.Lane0">#087F60</SolidColorBrush>
           <SolidColorBrush x:Key="Graph.Lane1">#246FE0</SolidColorBrush>
           <SolidColorBrush x:Key="Graph.Lane2">#8B48DA</SolidColorBrush>
@@ -144,6 +145,7 @@
           <SolidColorBrush x:Key="Code.Variable">#D0DCFF</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Directive">#FFB3D2</SolidColorBrush>
           <SolidColorBrush x:Key="Status.Warning">#ECC180</SolidColorBrush>
+          <SolidColorBrush x:Key="Status.WarningSoft">#3A301F</SolidColorBrush>
           <SolidColorBrush x:Key="Graph.Lane0">#32E0A4</SolidColorBrush>
           <SolidColorBrush x:Key="Graph.Lane1">#60A5FF</SolidColorBrush>
           <SolidColorBrush x:Key="Graph.Lane2">#BE8BFF</SolidColorBrush>
