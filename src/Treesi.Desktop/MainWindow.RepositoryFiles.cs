@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         {
             _repositoryFiles = new RepositoryFilesView();
             _repositoryFiles.Configure(_repositoryFilesReader, _history, _revisions,
-                Required<SearchablePicker>("FileHistoryCommitPicker"), Required<Control>("FileHistoryHeader"));
+                Required<SearchablePicker>("FileHistoryCommitPicker"), Required<Control>("FileHistoryHeader"), _reading);
             FilesHost.Content = _repositoryFiles;
         }
         var revision = atRevision ?? (_recentVisible ? _recentSelected?.Target.Branch : null) ?? _graphPage?.Scope.Reference ?? "HEAD";

@@ -97,9 +97,13 @@ public sealed class DiffOverviewRuler : Control
         if (mark.FirstRow > count) return null;
         var top = view.GetVisualTopByDocumentLine(mark.FirstRow) * scale;
         var last = Math.Min(count, mark.FirstRow + mark.RowCount - 1);
-        var height = Math.Max((view.GetVisualTopByDocumentLine(last) + view.DefaultLineHeight) * scale - top, MinimumMarkHeight);
+        var height = Math.Max(VisualRows.Bottom(view, last) * scale - top, MinimumMarkHeight);
         return (Math.Min(top, Bounds.Height - height), height);
     }
+
+    /// <summary>Where a mark is drawn on the ruler now, or null when it is outside the document or no editor is attached.</summary>
+    internal (double Top, double Height)? MarkSpan(DiffOverviewMark mark) =>
+        _editor?.TextArea.TextView is { } view && _editor.Document is { LineCount: > 0 } ? Span(mark, view, Scale(view)) : null;
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
@@ -150,9 +154,12 @@ public sealed class DiffOverviewRuler : Control
         if (_editor is not { } editor || editor.Document is not { LineCount: > 0 } document) return;
         row = Math.Clamp(row, 1, document.LineCount);
         var landed = true;
-        if (editor.FindDescendantOfType<ScrollViewer>() is { } scroller)
+        var scroller = editor.FindDescendantOfType<ScrollViewer>();
+        if (scroller is not null)
             landed = await DiffMotion.ScrollAsync(scroller, DiffScrollLink.ReadingOffset(editor, scroller, row));
         if (!landed || !ReferenceEquals(editor.Document, document) || row > document.LineCount) return;
+        // Wrapped rows measured on arrival can move the destination; keep it at the reading line while they settle.
+        if (scroller is not null && editor.WordWrap) DiffScrollLink.KeepReading(editor, scroller, row);
         Arrived?.Invoke(row, rowCount);
         editor.TextArea.ClearSelection();
         editor.TextArea.Caret.Position = new TextViewPosition(row, 1);

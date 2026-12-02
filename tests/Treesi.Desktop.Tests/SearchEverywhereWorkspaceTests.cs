@@ -6,7 +6,9 @@ using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
+using AvaloniaEdit.Rendering;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
 using Treesi.Application;
@@ -250,6 +252,33 @@ public sealed class SearchEverywhereWorkspaceTests
     }
 
     [AvaloniaTest]
+    public async Task AMatchDeepInAWrappedLinePreviewsItsRowAtTheReadingLine()
+    {
+        var window = Create(out _, reading: new ReadingStore(true));
+        try
+        {
+            window.Show(); await window.OpenRepositoryAsync(Root);
+            Click(window, "SearchEverywhereButton");
+            await TypeAsync(window, "/t needle");
+            await window.PendingSearchPreview;
+            for (var frame = 0; frame < 4; frame++) Settle(window);
+            var preview = Get<ReadOnlyDiffEditor>(window, "SearchPreviewCode");
+            preview.IsVisible.Test().BeTrue();
+            preview.WordWrap.Test().BeTrue();
+            preview.SelectedText.Test().Be("needle");
+            var view = preview.TextArea.TextView;
+            var scroller = preview.FindDescendantOfType<ScrollViewer>()!;
+            var location = preview.Document.GetLocation(preview.SelectionStart);
+            location.Line.Test().Be(LongTarget);
+            // The rows above wrap far taller than the default height a freshly loaded file assumes for them.
+            var y = view.GetVisualPosition(new TextViewPosition(location.Line, location.Column), VisualYPosition.LineTop).Y;
+            (y - view.GetVisualTopByDocumentLine(LongTarget)).Test().BeGreaterThan(1.5 * view.DefaultLineHeight);
+            Math.Abs(y - view.VerticalOffset - scroller.Viewport.Height * DiffScrollLink.ReadingLine).Test().BeLessThanOrEqualTo(view.DefaultLineHeight);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task AnInvalidRegularExpressionExplainsItselfInsteadOfFailing()
     {
         var window = Create(out _);
@@ -365,12 +394,13 @@ public sealed class SearchEverywhereWorkspaceTests
 
     private sealed record Services(Graphs Graphs, History History, Revisions Revisions, Files Files, CommitSearch CommitSearch, Recent Recent, TextSearch Text);
 
-    private static MainWindow Create(out Services services, string theme = "dark", ISearchPreferenceStore? preferences = null)
+    private static MainWindow Create(out Services services, string theme = "dark", ISearchPreferenceStore? preferences = null, IReadingPreferenceStore? reading = null)
     {
         services = new(new Graphs(), new History(), new Revisions(), new Files(), new CommitSearch(), new Recent(), new TextSearch());
         var window = new MainWindow(new Working(), null, new ThemeController(Avalonia.Application.Current!, new Preferences(theme)),
             revisions: services.Revisions, history: services.History, graphs: services.Graphs, repositoryFiles: services.Files,
-            recentChanges: services.Recent, commitSearch: services.CommitSearch, searchPreferences: preferences ?? new SearchPreferences(), textSearch: services.Text);
+            recentChanges: services.Recent, commitSearch: services.CommitSearch, searchPreferences: preferences ?? new SearchPreferences(), textSearch: services.Text,
+            readingPreferences: reading);
         window.FindControl<CheckBox>("ReduceMotionToggle")!.IsChecked = true;
         return window;
     }
@@ -485,6 +515,13 @@ public sealed class SearchEverywhereWorkspaceTests
 
     private const string Readme = "# Readme\n\nthe total is here\nend\n";
 
+    /// <summary>A file whose rows 150 to 199 wrap to many visual rows, with a match at the end of row 200, itself wrapped.</summary>
+    private const int LongTarget = 200;
+    private static readonly string LongWords = string.Join(" ", Enumerable.Repeat("words that keep going", 30));
+    private static readonly string LongTargetText = "const target = \"" + LongWords + " needle\";";
+    private static readonly string LongFile = string.Join('\n', Enumerable.Range(1, 260).Select(row =>
+        row == LongTarget ? LongTargetText : row is >= 150 and < LongTarget ? $"const value{row} = \"{LongWords}\";" : $"const value{row} = {row};"));
+
     private sealed class TextSearch : ITextSearchService
     {
         public List<TextSearchQuery> Queries { get; } = [];
@@ -494,6 +531,9 @@ public sealed class SearchEverywhereWorkspaceTests
             if (query.Regex && query.Text.Contains('(', StringComparison.Ordinal))
                 throw new InspectionException("invalid_pattern", "Git could not use this regular expression. Check its brackets and escapes.");
             var commit = query.Source == TextSearchSource.Committed ? Id(1000) : null;
+            if (query.Text == "needle")
+                return Task.FromResult(new TextSearchResult(repository, query.Text, query.Source, commit,
+                    [new("docs/long.md", LongTarget, LongTargetText.IndexOf("needle", StringComparison.Ordinal) + 1, LongTargetText)], false));
             if (query.Text == "render")
                 return Task.FromResult(new TextSearchResult(repository, query.Text, query.Source, commit,
                     [new("dist/app.js", 1, 1_000_042, new string('a', 41) + "render(view)" + new string('b', 40), LineOffset: 1_000_000, ClippedEnd: true)], false));
@@ -501,7 +541,8 @@ public sealed class SearchEverywhereWorkspaceTests
                 [new("src/report.cs", 2, 5, "new total"), new("docs/readme.md", 3, 5, "the total is here")], false));
         }
         public Task<RepositoryFileContent> ReadWorkingFileAsync(string repository, string path, CancellationToken cancellationToken = default) =>
-            Task.FromResult(path == "docs/readme.md" ? new RepositoryFileContent(Readme, 4) : new RepositoryFileContent("total = 0\nnew total\n", 2));
+            Task.FromResult(path == "docs/readme.md" ? new RepositoryFileContent(Readme, 4)
+                : path == "docs/long.md" ? new RepositoryFileContent(LongFile, 260) : new RepositoryFileContent("total = 0\nnew total\n", 2));
     }
 
     private sealed class CommitSearch : ICommitSearchService

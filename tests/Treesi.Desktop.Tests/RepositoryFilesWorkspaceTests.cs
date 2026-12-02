@@ -9,6 +9,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
+using AvaloniaEdit.Rendering;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
 using Treesi.Application;
@@ -413,6 +414,179 @@ public sealed class RepositoryFilesWorkspaceTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTest]
+    public async Task FilesFollowsTheWrapPreferenceFromItsToolbar()
+    {
+        var reader = new Reader();
+        var store = new ReadingStore(true);
+        var window = new MainWindow(reader, null, new ThemeController(Avalonia.Application.Current!, new Preferences("dark")),
+            revisions: reader, history: reader, repositoryFiles: reader, readingPreferences: store)
+        { Width = 900, Height = 560 };
+        try
+        {
+            window.Show();
+            await window.OpenRepositoryAsync(Root);
+            window.FindControl<Button>("BrowseFilesViewButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await window.PendingInspection;
+            var surface = (RepositoryFilesView)window.FindControl<ContentControl>("RepositoryFilesHost")!.Content!;
+            await surface.Pending;
+            var editors = new[] { "RepositoryFileCode", "RepositoryFilePatch", "RepositoryFileBlame", "HistoryBeforeEditor", "HistoryAfterEditor" }
+                .Select(name => surface.FindControl<ReadOnlyDiffEditor>(name)!).ToArray();
+            var toggle = surface.FindControl<ToggleButton>("FilesWrapLinesToggle")!;
+            toggle.IsChecked.Test().Be(true);
+            ToolTip.GetTip(toggle).Test().Be("Wrap lines");
+            Avalonia.Automation.AutomationProperties.GetName(toggle).Test().Be("Wrap lines");
+            foreach (var editor in editors) editor.WordWrap.Test().BeTrue();
+            WordWrapWorkspaceTests.ClickToggle(window, toggle);
+            toggle.IsChecked.Test().Be(false);
+            foreach (var editor in editors) editor.WordWrap.Test().BeFalse();
+            store.Saved[^1].Test().BeFalse();
+            window.FindControl<ToggleButton>("WrapLinesToggle")!.IsChecked.Test().Be(false);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task HistorySplitWithWrapKeepsTheSidesLevelInsideAWrappedRow()
+    {
+        var reader = new Reader { PatchFactory = (path, _) => WrappedSplitTests.WrappedInspector.Diff(path, Comparison.Revisions) };
+        var window = new MainWindow(reader, null, new ThemeController(Avalonia.Application.Current!, new Preferences("dark")),
+            revisions: reader, history: reader, repositoryFiles: reader, readingPreferences: new ReadingStore(true))
+        { Width = 900, Height = 560 };
+        try
+        {
+            window.Show();
+            await window.OpenRepositoryAsync(Root);
+            window.FindControl<Button>("BrowseFilesViewButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await window.PendingInspection;
+            var surface = (RepositoryFilesView)window.FindControl<ContentControl>("RepositoryFilesHost")!.Content!;
+            var tree = surface.FindControl<TreeView>("RepositoryFileTree")!;
+            var folder = (RepositoryFileNode)tree.Items[0]!;
+            using (window.CaptureRenderedFrame()) { }
+            ((TreeViewItem)tree.TreeContainerFromItem(folder)!).IsExpanded = true;
+            await surface.Pending;
+            tree.SelectedItem = folder.Children.Single();
+            await surface.Pending;
+            surface.FindControl<TabStrip>("RepositoryFileModes")!.SelectedIndex = 1;
+            await surface.Pending;
+            surface.FindControl<TabStrip>("HistoryDiffLayout")!.SelectedIndex = 1;
+            for (var frame = 0; frame < 4; frame++) WordWrapWorkspaceTests.Settle(window);
+            var before = surface.FindControl<ReadOnlyDiffEditor>("HistoryBeforeEditor")!;
+            var after = surface.FindControl<ReadOnlyDiffEditor>("HistoryAfterEditor")!;
+            after.WordWrap.Test().BeTrue();
+            var view = after.TextArea.TextView;
+            var line = view.GetVisualLine(10)!;
+            (line.Height > 3 * view.DefaultLineHeight).Test().BeTrue();
+            // The reading line a few visual rows into the long unchanged row, which wraps alike on both sides.
+            var scroller = after.FindDescendantOfType<ScrollViewer>()!;
+            scroller.Offset = scroller.Offset.WithY(line.VisualTop + 2.5 * view.DefaultLineHeight - scroller.Viewport.Height / 3);
+            for (var frame = 0; frame < 4; frame++) WordWrapWorkspaceTests.Settle(window);
+            var beforeView = before.TextArea.TextView;
+            var left = beforeView.TranslatePoint(new Point(0, beforeView.GetVisualTopByDocumentLine(10) - beforeView.VerticalOffset), window)!.Value.Y;
+            var right = view.TranslatePoint(new Point(0, view.GetVisualTopByDocumentLine(10) - view.VerticalOffset), window)!.Value.Y;
+            Math.Abs(left - right).Test().BeLessThanOrEqualTo(1);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task BlameAttributionFollowsTheFirstVisualRowWhenWrapped()
+    {
+        var reader = new Reader { LineThree = "const three = \"" + string.Join(" ", Enumerable.Repeat("words that keep going", 30)) + "\";" };
+        var window = new MainWindow(reader, null, new ThemeController(Avalonia.Application.Current!, new Preferences("dark")),
+            revisions: reader, history: reader, repositoryFiles: reader, readingPreferences: new ReadingStore(true))
+        { Width = 900, Height = 560 };
+        try
+        {
+            window.Show();
+            await window.OpenRepositoryAsync(Root);
+            window.FindControl<Button>("BrowseFilesViewButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await window.PendingInspection;
+            var surface = (RepositoryFilesView)window.FindControl<ContentControl>("RepositoryFilesHost")!.Content!;
+            await surface.OpenFileAsync(Root, "HEAD", "src/example.ts");
+            surface.FindControl<TabStrip>("RepositoryFileModes")!.SelectedIndex = 2;
+            await surface.Pending;
+            var blame = surface.FindControl<ReadOnlyDiffEditor>("RepositoryFileBlame")!;
+            blame.WordWrap.Test().BeTrue();
+            for (var frame = 0; frame < 3; frame++) WordWrapWorkspaceTests.Settle(window);
+            var view = blame.TextArea.TextView;
+            var visual3 = view.GetVisualLine(3)!;
+            visual3.TextLines.Count.Test().BeGreaterThan(1);
+            // Commit, author, date and number sit beside the first visual row, not in the middle of the wrapped line.
+            var band = BlameMargin.LabelBand(visual3);
+            Math.Abs(band - view.DefaultLineHeight).Test().BeLessThanOrEqualTo(1d);
+            band.Test().BeLessThan(visual3.Height);
+            BlameMargin.LabelBand(view.GetVisualLine(1)!).Test().Be(view.GetVisualLine(1)!.Height);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ASearchHitDeepInAWrappedLineLandsOnItsRow()
+    {
+        var (window, surface) = await OpenWrappedFilesAsync();
+        try
+        {
+            var text = WrappedTarget;
+            await surface.OpenFileAsync(Root, "HEAD", "src/example.ts", new TextLocation(TargetRow, text.IndexOf("needle", StringComparison.Ordinal) + 1, "needle".Length));
+            for (var frame = 0; frame < 4; frame++) WordWrapWorkspaceTests.Settle(window);
+            MatchSitsAtTheReadingLine(surface.FindControl<ReadOnlyDiffEditor>("RepositoryFileCode")!);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindLandsOnTheWrappedRowOfTheMatchInFiles()
+    {
+        var (window, surface) = await OpenWrappedFilesAsync();
+        try
+        {
+            await surface.OpenFileAsync(Root, "HEAD", "src/example.ts");
+            for (var frame = 0; frame < 3; frame++) WordWrapWorkspaceTests.Settle(window);
+            surface.FindControl<TextBox>("RepositoryFileSearch")!.Text = "needle";
+            surface.FindControl<Button>("FindRepositoryFileText")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (var frame = 0; frame < 4; frame++) WordWrapWorkspaceTests.Settle(window);
+            MatchSitsAtTheReadingLine(surface.FindControl<ReadOnlyDiffEditor>("RepositoryFileCode")!);
+        }
+        finally { window.Close(); }
+    }
+
+    private const int TargetRow = 200;
+    private static readonly string WrappedWords = string.Join(" ", Enumerable.Repeat("words that keep going", 30));
+    private static readonly string WrappedTarget = "const target = \"" + WrappedWords + " needle\";";
+
+    /// <summary>
+    /// Files with wrap on, showing a file whose rows 150 to 200 wrap to many visual rows, so a row's place estimated from
+    /// default heights is far from where it is drawn; the match sits at the end of row 200.
+    /// </summary>
+    private static async Task<(MainWindow Window, RepositoryFilesView Surface)> OpenWrappedFilesAsync()
+    {
+        var reader = new Reader { Line = row => row == TargetRow ? WrappedTarget : row is >= 150 and < TargetRow ? $"const value{row} = \"{WrappedWords}\";" : null };
+        var window = new MainWindow(reader, null, new ThemeController(Avalonia.Application.Current!, new Preferences("dark")),
+            revisions: reader, history: reader, repositoryFiles: reader, readingPreferences: new ReadingStore(true))
+        { Width = 900, Height = 560 };
+        window.Show();
+        await window.OpenRepositoryAsync(Root);
+        window.FindControl<CheckBox>("ReduceMotionToggle")!.IsChecked = true;
+        window.FindControl<Button>("BrowseFilesViewButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await window.PendingInspection;
+        return (window, (RepositoryFilesView)window.FindControl<ContentControl>("RepositoryFilesHost")!.Content!);
+    }
+
+    /// <summary>The selected match is the one deep in row 200, and its own visual row sits at the reading line.</summary>
+    private static void MatchSitsAtTheReadingLine(ReadOnlyDiffEditor editor)
+    {
+        editor.WordWrap.Test().BeTrue();
+        editor.SelectedText.Test().Be("needle");
+        var view = editor.TextArea.TextView;
+        var scroller = editor.FindDescendantOfType<ScrollViewer>()!;
+        var location = editor.Document.GetLocation(editor.SelectionStart);
+        location.Line.Test().Be(TargetRow);
+        var y = view.GetVisualPosition(new TextViewPosition(location.Line, location.Column), VisualYPosition.LineTop).Y;
+        (y - view.GetVisualTopByDocumentLine(TargetRow)).Test().BeGreaterThan(1.5 * view.DefaultLineHeight);
+        Math.Abs(y - view.VerticalOffset - scroller.Viewport.Height * DiffScrollLink.ReadingLine).Test().BeLessThanOrEqualTo(view.DefaultLineHeight);
+    }
+
     private static void SaveFiles(Window window, string name)
     {
         if (Environment.GetEnvironmentVariable("TREESI_RENDER_OUTPUT") is not { Length: > 0 } output) return;
@@ -498,10 +672,14 @@ public sealed class RepositoryFilesWorkspaceTests
         public Task<RepositoryFileContent> ReadFileAsync(RepositoryTree tree, string path, CancellationToken token = default)
         {
             CodeReads++;
-            var text = string.Join('\n', Enumerable.Range(1, 341).Select(line => $"const value{line} = \"line {line}\";"));
+            var text = string.Join('\n', Enumerable.Range(1, 341).Select(line => Line?.Invoke(line)
+                ?? (line == 3 && LineThree is { } three ? three : $"const value{line} = \"line {line}\";")));
             return Task.FromResult(new RepositoryFileContent(text, 341));
         }
         public bool FailCheckedOut { get; init; }
+        public string? LineThree { get; init; }
+        /// <summary>Replaces the text of the rows it returns a value for.</summary>
+        public Func<int, string?>? Line { get; init; }
         public Task<CheckedOutRevision> ReadCheckedOutAsync(string repository, CancellationToken token = default) =>
             FailCheckedOut ? throw new InspectionException("git_failed", "HEAD is unavailable.")
                 : Task.FromResult(new CheckedOutRevision("refs/heads/main", Id));

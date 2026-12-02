@@ -60,6 +60,9 @@
           <SolidColorBrush x:Key="Code.Property">#174E87</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Variable">#293C70</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Directive">#842853</SolidColorBrush>
+          <!-- Translucent, so guides never shift the hue of change backgrounds. -->
+          <SolidColorBrush x:Key="Code.IndentGuide">#1A000000</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.IndentGuideActive">#38000000</SolidColorBrush>
           <SolidColorBrush x:Key="Status.Warning">#8A550B</SolidColorBrush>
           <SolidColorBrush x:Key="Status.WarningSoft">#FBF0DC</SolidColorBrush>
           <SolidColorBrush x:Key="Graph.Lane0">#087F60</SolidColorBrush>
@@ -144,6 +147,9 @@
           <SolidColorBrush x:Key="Code.Property">#A8CEFF</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Variable">#D0DCFF</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Directive">#FFB3D2</SolidColorBrush>
+          <!-- Translucent, so guides never shift the hue of change backgrounds. -->
+          <SolidColorBrush x:Key="Code.IndentGuide">#1FFFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="Code.IndentGuideActive">#40FFFFFF</SolidColorBrush>
           <SolidColorBrush x:Key="Status.Warning">#ECC180</SolidColorBrush>
           <SolidColorBrush x:Key="Status.WarningSoft">#3A301F</SolidColorBrush>
           <SolidColorBrush x:Key="Graph.Lane0">#32E0A4</SolidColorBrush>

@@ -6,6 +6,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Treesi.Application;
+using Treesi.Desktop.Appearance;
 using Treesi.Domain;
 
 namespace Treesi.Desktop;
@@ -121,8 +122,9 @@ public sealed partial class RepositoryFilesView : UserControl
     }
 
     internal void Configure(IRepositoryFilesReader reader, IHistoryService? history, IRevisionService? revisions,
-        SearchablePicker commitPicker, Control historyHeader)
+        SearchablePicker commitPicker, Control historyHeader, ReadingPreferences? reading = null)
     {
+        ConfigureReading(reading ?? new ReadingPreferences(null));
         _reader = reader;
         _history = history;
         _revisions = revisions;
@@ -135,6 +137,25 @@ public sealed partial class RepositoryFilesView : UserControl
                 commitPicker.Text is { } commit && RevisionEndpoints.IsCommitId(commit))
                 Pending = ShowPatchAsync(commit);
         };
+    }
+
+    /// <summary>
+    /// Applies the window's wrap preference to every Files viewer and binds the toolbar toggle to it. Of the history
+    /// split sides only the focused one keeps its reading row; the other follows.
+    /// </summary>
+    private void ConfigureReading(ReadingPreferences reading)
+    {
+        reading.Attach(RepositoryFileCode);
+        reading.Attach(RepositoryFilePatch);
+        reading.Attach(RepositoryFileBlame);
+        reading.Attach(HistoryBeforeEditor, () => ActiveHistoryEditor == HistoryBeforeEditor);
+        reading.Attach(HistoryAfterEditor, () => ActiveHistoryEditor == HistoryAfterEditor);
+        FilesWrapLinesToggle.IsChecked = reading.WordWrap;
+        FilesWrapLinesToggle.IsCheckedChanged += (_, _) =>
+        {
+            if (!reading.SetWordWrap(FilesWrapLinesToggle.IsChecked == true)) RepositoryFileStatus.Text = MainWindow.WrapNotSaved;
+        };
+        reading.Changed += () => FilesWrapLinesToggle.IsChecked = reading.WordWrap;
     }
 
     private static readonly IDataTemplate ChoiceTemplate = new FuncDataTemplate<RevisionOption>((option, _) =>
@@ -188,11 +209,19 @@ public sealed partial class RepositoryFilesView : UserControl
         }
         var editor = RepositoryFileCode;
         if (!editor.IsVisible || editor.Document.LineCount < at.Line) return;
-        var line = editor.Document.GetLineByNumber(at.Line);
+        var document = editor.Document;
+        var line = document.GetLineByNumber(at.Line);
         var start = line.Offset + Math.Clamp(at.Column - 1, 0, line.Length);
         var length = Math.Clamp(at.Length, 0, line.EndOffset - start);
-        if (editor.FindDescendantOfType<ScrollViewer>() is { } scroller
-            && !await DiffMotion.ScrollAsync(scroller, DiffScrollLink.ReadingOffset(editor, scroller, at.Line))) return;
+        if (editor.FindDescendantOfType<ScrollViewer>() is { } scroller)
+        {
+            // With wrap on, the column picks the visual row of the match rather than the line's first row.
+            if (!await DiffMotion.ScrollAsync(scroller, DiffScrollLink.ReadingOffset(editor, scroller, at.Line, at.Column))) return;
+            // Another file shown while the scroll ran owns the editor now; this landing is stale.
+            if (!ReferenceEquals(editor.Document, document)) return;
+            // Wrapped rows measured on arrival can move the line; keep it at the reading line while they settle.
+            if (editor.WordWrap) DiffScrollLink.KeepReading(editor, scroller, at.Line, at.Column);
+        }
         editor.Select(start, length);
     }
 
@@ -612,7 +641,11 @@ public sealed partial class RepositoryFilesView : UserControl
         if (offset < 0) offset = previous ? text.LastIndexOf(query, StringComparison.OrdinalIgnoreCase) : text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
         if (offset < 0) return;
         editor.Select(offset, query.Length);
-        editor.ScrollToLine(editor.Document.GetLineByOffset(offset).LineNumber);
+        var location = editor.Document.GetLocation(offset);
+        // A match deep in a wrapped line lands on its own visual row, at the reading line.
+        if (editor.WordWrap && editor.FindDescendantOfType<ScrollViewer>() is { } scroller)
+            DiffScrollLink.KeepReading(editor, scroller, location.Line, location.Column);
+        else editor.ScrollToLine(location.Line);
     }
 
     private void Show(Control surface)

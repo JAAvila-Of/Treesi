@@ -292,7 +292,7 @@
             </StackPanel>
           </Grid>
           <Border x:Name="ComparisonToolbar" Grid.Row="1" Background="{DynamicResource Surface.Window}" BorderThickness="0,1,0,1" BorderBrush="{DynamicResource Border.Default}" Padding="6,3">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="5">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="5">
               <Button x:Name="ToggleFilesButton" AutomationProperties.AutomationId="ToggleFilesButton" Content="☰" Classes="quiet icon" Width="30" AutomationProperties.Name="Hide file panel" ToolTip.Tip="Show or hide files (Ctrl+B)" />
               <Grid Grid.Column="1" MinWidth="192">
               <TabStrip x:Name="RecentDiffModes" MinWidth="210" VerticalAlignment="Center" Classes="diff-modes recent-diff-modes" SelectedIndex="0" IsVisible="False" AutomationProperties.Name="Live comparison">
@@ -321,6 +321,10 @@
               <Button Grid.Column="6" x:Name="NextBlockButton" AutomationProperties.AutomationId="NextBlockButton" Content="↓" Classes="quiet icon" Width="28" ToolTip.Tip="Next change block (Alt+Down)" AutomationProperties.Name="Next change block" />
               <Button Grid.Column="7" x:Name="ChangeBlockIndexButton" Content="Stage block" Classes="quiet" Padding="6,0" FontSize="11" IsVisible="False" />
               <Button Grid.Column="7" x:Name="ResolveConflictButton" Content="Resolve…" Classes="quiet" Padding="6,0" FontSize="11" IsVisible="False" ToolTip.Tip="Choose which file version to keep" />
+              <ToggleButton Grid.Column="8" x:Name="WrapLinesToggle" AutomationProperties.AutomationId="WrapLinesToggle" Classes="quiet icon" Width="28" Height="28"
+                            AutomationProperties.Name="Wrap lines" ToolTip.Tip="Wrap lines">
+                <Path Data="{x:Static appearance:ReviewGlyphs.WrapLines}" Classes="review-glyph" />
+              </ToggleButton>
             </Grid>
           </Border>
           <Border x:Name="DiffSurface" Grid.Row="2" Margin="0" Background="{DynamicResource Diff.Canvas}" BorderThickness="1" CornerRadius="0" ClipToBounds="True">

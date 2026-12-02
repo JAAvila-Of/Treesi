@@ -118,26 +118,39 @@ internal sealed class BlameMargin : AbstractMargin
             if (row > _lineCount) continue;
             var y = visual.VisualTop - view.VerticalOffset;
             var height = visual.Height;
+            // Labels sit beside the line's first visual row; the fill and the accent bar cover all of its rows.
+            var band = LabelBand(visual);
             if (_selectedRow == row)
                 context.FillRectangle(Brush("Accent.Soft"), new Rect(0, y, Bounds.Width, height));
             if (_lines.TryGetValue(row, out var line) && _lines.GetValueOrDefault(row - 1)?.CommitId != line.CommitId)
             {
                 context.FillRectangle(separator, new Rect(0, y, AttributionWidth, 1));
                 context.FillRectangle(accent, new Rect(0, y + 1, 2, Math.Max(0, height - 1)));
-                Draw(context, line.ShortCommit, 8, y, height, Mono, accent);
+                Draw(context, line.ShortCommit, 8, y, band, Mono, accent);
                 const double authorStart = 69;
                 var dateStart = AttributionWidth - 69;
                 var author = Format(HistoryCommitItem.Preview(line.Author, 120), Label, muted);
                 author.MaxTextWidth = dateStart - authorStart - 5;
                 author.MaxLineCount = 1;
                 author.Trimming = TextTrimming.CharacterEllipsis;
-                context.DrawText(author, new Point(authorStart, y + (height - author.Height) / 2));
-                Draw(context, line.Date, dateStart, y, height, Mono, muted);
+                context.DrawText(author, new Point(authorStart, y + (band - author.Height) / 2));
+                Draw(context, line.Date, dateStart, y, band, Mono, muted);
             }
             var number = row.ToString(CultureInfo.InvariantCulture);
             var text = Format(number, Mono, muted);
-            context.DrawText(text, new Point(Bounds.Width - text.Width - 8, y + (height - text.Height) / 2));
+            context.DrawText(text, new Point(Bounds.Width - text.Width - 8, y + (band - text.Height) / 2));
         }
+    }
+
+    /// <summary>
+    /// The height of a line's first visual row, where its attribution and number are centred. It is measured from the
+    /// row's layout position rather than its text line, whose glyph height is shorter than the row the editor gives it.
+    /// </summary>
+    internal static double LabelBand(VisualLine visual)
+    {
+        if (visual.TextLines.Count == 0) return visual.Height;
+        var first = visual.TextLines[0];
+        return visual.GetTextLineVisualYPosition(first, VisualYPosition.LineBottom) - visual.GetTextLineVisualYPosition(first, VisualYPosition.LineTop);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs args)

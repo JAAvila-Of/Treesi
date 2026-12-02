@@ -65,6 +65,10 @@
         <TextBlock Grid.Column="1" x:Name="RepositoryFileStatus" Classes="secondary" FontSize="11" TextTrimming="CharacterEllipsis"
                    VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+          <ToggleButton x:Name="FilesWrapLinesToggle" AutomationProperties.AutomationId="FilesWrapLinesToggle" Classes="quiet icon" Width="28" Height="28"
+                        AutomationProperties.Name="Wrap lines" ToolTip.Tip="Wrap lines">
+            <Path Data="{x:Static appearance:ReviewGlyphs.WrapLines}" Classes="review-glyph" />
+          </ToggleButton>
           <Button x:Name="InspectBlamedCommit" Content="View change" Classes="quiet" IsVisible="False" IsEnabled="False" />
           <Button x:Name="PreviousFilePage" Content="Previous" Classes="quiet" IsVisible="False" />
           <Button x:Name="NextFilePage" Content="Next" Classes="quiet" IsVisible="False" />

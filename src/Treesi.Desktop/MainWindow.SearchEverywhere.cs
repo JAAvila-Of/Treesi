@@ -549,7 +549,7 @@ public sealed partial class MainWindow
         finally { if (_searching == request) list.Opacity = 1; }
     }
 
-    /// <summary>Shows the whole file around a text match, with the match selected near the middle.</summary>
+    /// <summary>Shows the whole file around a text match, with the match selected at the reading line.</summary>
     private async Task PreviewTextAsync(string root, TextHit hit, CancellationTokenSource request)
     {
         var token = request.Token;
@@ -579,11 +579,13 @@ public sealed partial class MainWindow
         var line = editor.Document.GetLineByNumber(hit.Match.Line);
         var start = line.Offset + Math.Clamp(hit.Match.Column - 1, 0, line.Length);
         editor.Select(start, Math.Clamp(hit.Length, 0, line.EndOffset - start));
+        var column = hit.Match.Column;
         Dispatcher.UIThread.Post(() =>
         {
             if (!PreviewCurrent(request) || editor.FindDescendantOfType<ScrollViewer>() is not { } scroller) return;
-            var top = editor.TextArea.TextView.GetVisualTopByDocumentLine(hit.Match.Line);
-            scroller.Offset = scroller.Offset.WithY(Math.Clamp(top - scroller.Viewport.Height / 2, 0, Math.Max(0, scroller.Extent.Height - scroller.Viewport.Height)));
+            // The file was just loaded, so rows above the match still have default heights; with wrap on they grow once
+            // shown, and the match's own visual row is kept at the reading line while they settle.
+            DiffScrollLink.KeepReading(editor, scroller, hit.Match.Line, column);
         }, DispatcherPriority.Loaded);
     }
 

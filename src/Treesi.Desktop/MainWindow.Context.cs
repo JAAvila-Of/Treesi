@@ -37,7 +37,7 @@ public sealed partial class MainWindow
         var length = selection.Length <= line.EndOffset - offset && editor.Document.GetText(offset, selection.Length) == selection ? selection.Length : 0;
         editor.Select(offset, length);
         var version = _sessionVersion;
-        void Reveal() { if (!_closed && version == _sessionVersion && ReferenceEquals(_currentDiff, expected)) RevealLine(editor, row); }
+        void Reveal() { if (!_closed && version == _sessionVersion && ReferenceEquals(_currentDiff, expected)) _ = RevealLine(editor, row); }
         Reveal(); Dispatcher.UIThread.Post(Reveal, DispatcherPriority.Loaded);
     }
 

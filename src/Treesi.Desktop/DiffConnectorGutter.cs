@@ -140,17 +140,16 @@ public sealed class DiffConnectorGutter : Control
         draw.CubicBezierTo(new Point(middle, fromY), new Point(middle, toY), new Point(toX, toY));
     }
 
-    /// <summary>The top and bottom of a run of rows in gutter coordinates; a run without rows is a line at its insertion point.</summary>
-    private (double Top, double Bottom) Range(TextView view, int row, int count)
+    /// <summary>
+    /// The top and bottom of a run of rows in gutter coordinates, spanning every visual row of a wrapped line; a run
+    /// without rows is a line at its insertion point.
+    /// </summary>
+    internal (double Top, double Bottom) Range(TextView view, int row, int count)
     {
-        var lines = view.Document?.LineCount ?? 0;
-        double Top(int number) => number <= lines
-            ? view.GetVisualTopByDocumentLine(number)
-            : view.GetVisualTopByDocumentLine(Math.Max(1, lines)) + view.DefaultLineHeight;
-        var offset = view.TranslatePoint(default, this)?.Y ?? 0;
-        var top = Top(row) - view.VerticalOffset + offset;
-        var bottom = count == 0 ? top : Top(row + count - 1) + view.DefaultLineHeight - view.VerticalOffset + offset;
-        return (top, bottom);
+        var offset = (view.TranslatePoint(default, this)?.Y ?? 0) - view.VerticalOffset;
+        var top = VisualRows.Top(view, row);
+        var bottom = count == 0 ? top : VisualRows.Bottom(view, row + count - 1);
+        return (top + offset, bottom + offset);
     }
 
     private void Numbers(DrawingContext context, TextView view, DiffDocument document, bool before)

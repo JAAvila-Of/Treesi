@@ -80,6 +80,103 @@ public sealed class SplitDiffTests
         split.Blocks.Single().Test().Be(new DiffBlock(3, 0, 3, 1, DiffBlockKind.Added));
     }
 
+    private static SplitDiff ModifiedSample() => SplitDiff.Create(new FileDiff("sample", Comparison.WorkingTree, "", false,
+    [new DiffHunk("@@ -10,3 +10,4 @@", [
+        new DiffLine(DiffLineKind.Context, 10, 10, "context"),
+        new DiffLine(DiffLineKind.Removed, 11, null, "old"),
+        new DiffLine(DiffLineKind.Added, null, 11, "new"),
+        new DiffLine(DiffLineKind.Added, null, 12, "extra"),
+        new DiffLine(DiffLineKind.Context, 12, 13, "tail") ])]));
+
+    [Test]
+    public void VisualMappingWithUniformRowsMatchesRowMapping()
+    {
+        var split = ModifiedSample();
+        const double h = 20;
+        // Each side starts with the hunk separator row.
+        var before = new FixedRows(h, h, h, h, h);
+        var after = new FixedRows(h, h, h, h, h, h);
+        for (var y = 0.0; y <= 140; y += 3.7)
+        {
+            foreach (var fromBefore in new[] { true, false })
+            {
+                var expected = (split.MapRow(y / h + 1, fromBefore) - 1) * h;
+                var actual = fromBefore ? split.MapVisual(y, true, before, after) : split.MapVisual(y, false, after, before);
+                Math.Abs(actual - expected).Test().BeLessThan(1e-9);
+            }
+        }
+    }
+
+    [Test]
+    public void WrappedContextRowsMapByTheirOwnHeight()
+    {
+        var split = SplitDiff.Create(new FileDiff("sample", Comparison.WorkingTree, "", false,
+        [new DiffHunk("@@ -1,3 +1,3 @@", [
+            new DiffLine(DiffLineKind.Context, 1, 1, "a"),
+            new DiffLine(DiffLineKind.Context, 2, 2, "b"),
+            new DiffLine(DiffLineKind.Context, 3, 3, "c")])]));
+        var side = new FixedRows(20, 20, 60, 20);
+        split.MapVisual(50, true, side, side).Test().Be(50);
+        split.MapVisual(85, false, side, side).Test().Be(85);
+    }
+
+    [Test]
+    public void InsideABlockTheSidesMapByPixelFraction()
+    {
+        var split = ModifiedSample();
+        // The leading 20 px row is the hunk separator, so every position is the brief's value plus 20.
+        var before = new FixedRows(20, 20, 20, 20, 20);
+        var after = new FixedRows(20, 20, 20, 80, 20, 20);
+        split.MapVisual(50, true, before, after).Test().Be(90);
+        split.MapVisual(90, false, after, before).Test().Be(50);
+        split.MapVisual(65, true, before, after).Test().Be(145);
+    }
+
+    [Test]
+    public void AnInsertionPointHoldsTheOtherSideAtTheBlockStart()
+    {
+        var split = SplitDiff.Create(new FileDiff("sample", Comparison.WorkingTree, "", false,
+        [new DiffHunk("@@ -1 +1,2 @@", [
+            new DiffLine(DiffLineKind.Context, 1, 1, "context"),
+            new DiffLine(DiffLineKind.Added, null, 2, "new")])]));
+        var before = new FixedRows(20, 20);
+        var after = new FixedRows(20, 20, 40);
+        foreach (var y in new[] { 20.0, 25, 39.5, 59 })
+            split.MapVisual(y, false, after, before).Test().Be(before.Top(2));
+    }
+
+    [Test]
+    public void RowsBeyondTheDocumentExtrapolateWithTheDefaultHeight()
+    {
+        var split = SplitDiff.Create(new FileDiff("sample", Comparison.WorkingTree, "", false,
+        [new DiffHunk("@@ -1,2 +1,2 @@", [
+            new DiffLine(DiffLineKind.Context, 1, 1, "a"),
+            new DiffLine(DiffLineKind.Context, 2, 2, "b")])]));
+        var side = new FixedRows(20, 20, 60);
+        split.MapVisual(110, true, side, side).Test().Be(110);
+    }
+
+    private sealed class FixedRows(double defaultHeight, params double[] heights) : IRowGeometry
+    {
+        public int LineCount => heights.Length;
+        public double DefaultHeight => defaultHeight;
+
+        public double Top(int row)
+        {
+            if (row < 1) return (row - 1) * defaultHeight;
+            var top = 0.0;
+            for (var index = 0; index < Math.Min(row - 1, heights.Length); index++) top += heights[index];
+            return row - 1 > heights.Length ? top + (row - 1 - heights.Length) * defaultHeight : top;
+        }
+
+        public int RowAt(double y)
+        {
+            var row = 1;
+            while (row < LineCount && Top(row + 1) <= y) row++;
+            return row;
+        }
+    }
+
     private static string[] Rows(string text) => text.Replace("\r", "").Split('\n');
 
     [Test]

@@ -198,13 +198,23 @@ public sealed partial class MainWindow
         }
     }
 
-    private static Task<bool> RevealLine(TextEditor editor, int number, bool animate = false)
+    /// <summary>
+    /// Puts a row at the reading line, or with wrap on, the visual row that holds a column. Wrapped rows measured once
+    /// they are shown can move the destination, so the place is kept while they settle.
+    /// </summary>
+    private static async Task<bool> RevealLine(TextEditor editor, int number, bool animate = false, int column = 1)
     {
-        if (editor.FindDescendantOfType<ScrollViewer>() is not { } scroll) return Task.FromResult(true);
-        var target = DiffScrollLink.ReadingOffset(editor, scroll, number);
-        if (animate) return DiffMotion.ScrollAsync(scroll, target);
-        scroll.Offset = scroll.Offset.WithY(target);
-        return Task.FromResult(true);
+        if (editor.FindDescendantOfType<ScrollViewer>() is not { } scroll) return true;
+        if (!animate)
+        {
+            DiffScrollLink.KeepReading(editor, scroll, number, column);
+            return true;
+        }
+        var document = editor.Document;
+        var landed = await DiffMotion.ScrollAsync(scroll, DiffScrollLink.ReadingOffset(editor, scroll, number, column));
+        // A document replaced while the scroll ran has rows of its own; keeping this row there would pull it about.
+        if (landed && editor.WordWrap && ReferenceEquals(editor.Document, document)) DiffScrollLink.KeepReading(editor, scroll, number, column);
+        return landed;
     }
 
     private void ClearDiffWorkspace()
@@ -225,7 +235,8 @@ public sealed partial class MainWindow
 
     private static void RevealMatch(TextEditor editor, int offset, int length)
     {
-        if (editor.FindDescendantOfType<ScrollViewer>() is not { } scroll) return;
+        // Wrapped text never scrolls sideways; the match's own visual row is already at the reading line.
+        if (editor.WordWrap || editor.FindDescendantOfType<ScrollViewer>() is not { } scroll) return;
         var start = editor.Document.GetLocation(offset);
         var end = editor.Document.GetLocation(offset + length);
         var view = editor.TextArea.TextView;

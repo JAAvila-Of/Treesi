@@ -34,7 +34,7 @@ public sealed partial class MainWindow : Window
     public Task PendingInspection { get; private set; } = Task.CompletedTask;
     public Task PendingMotion => _motion.Pending;
 
-    public MainWindow(IInspectionService inspector, string? initialPath, ThemeController appearance, IMotionPreferenceStore? motionPreferences = null, IWorkspaceHistoryStore? workspaceHistory = null, IRevisionService? revisions = null, IHistoryService? history = null, IWorkspaceCatalogStore? workspaceCatalog = null, IGraphService? graphs = null, IWorktreeService? worktrees = null, GraphicsPreferences? graphics = null, IRepositoryProfileReader? profiles = null, IRepositoryFolderPicker? folderPicker = null, bool showStartupSplash = false, IComparisonHistoryService? comparisonHistory = null, IRecentChangesReader? recentChanges = null, IRepositoryActivitySource? activitySource = null, IRepositoryFilesReader? repositoryFiles = null, RepositoryWriteService? writer = null, RepositorySyncService? sync = null, RepositoryMergeService? merge = null, ICommitSearchService? commitSearch = null, ISearchPreferenceStore? searchPreferences = null, ITextSearchService? textSearch = null)
+    public MainWindow(IInspectionService inspector, string? initialPath, ThemeController appearance, IMotionPreferenceStore? motionPreferences = null, IWorkspaceHistoryStore? workspaceHistory = null, IRevisionService? revisions = null, IHistoryService? history = null, IWorkspaceCatalogStore? workspaceCatalog = null, IGraphService? graphs = null, IWorktreeService? worktrees = null, GraphicsPreferences? graphics = null, IRepositoryProfileReader? profiles = null, IRepositoryFolderPicker? folderPicker = null, bool showStartupSplash = false, IComparisonHistoryService? comparisonHistory = null, IRecentChangesReader? recentChanges = null, IRepositoryActivitySource? activitySource = null, IRepositoryFilesReader? repositoryFiles = null, RepositoryWriteService? writer = null, RepositorySyncService? sync = null, RepositoryMergeService? merge = null, ICommitSearchService? commitSearch = null, ISearchPreferenceStore? searchPreferences = null, ITextSearchService? textSearch = null, IReadingPreferenceStore? readingPreferences = null)
     {
         _inspector = inspector;
         _comparisonHistory = comparisonHistory;
@@ -91,6 +91,7 @@ public sealed partial class MainWindow : Window
         InitializeRepositoryFiles(repositoryFiles);
         InitializeAccessibility();
         InitializeSearchEverywhere(commitSearch, textSearch, searchPreferences);
+        InitializeReading(readingPreferences);
         InitializeErrorNotice();
         InitializeSessions();
         _themes.ItemsSource = ThemeCatalog.All;
@@ -536,7 +537,8 @@ public sealed partial class MainWindow : Window
         if (next < 0) next = backwards ? text.LastIndexOf(term, StringComparison.OrdinalIgnoreCase) : text.IndexOf(term, StringComparison.OrdinalIgnoreCase);
         if (next < 0) { _status.Text = "Text not found in the current diff"; return; }
         editor.Focus(); editor.Select(next, term.Length);
-        RevealLine(editor, editor.Document.GetLineByOffset(next).LineNumber);
+        var location = editor.Document.GetLocation(next);
+        _ = RevealLine(editor, location.Line, column: location.Column);
         RevealMatch(editor, next, term.Length);
         _status.Text = "Match selected in diff";
     }

@@ -21,6 +21,8 @@ public static class ReviewGlyphs
     public static Geometry Search { get; } = Geometry.Parse("M11,7 A4,4 0 1 1 3,7 A4,4 0 1 1 11,7 M10,10 L14,14");
     public static Geometry Tree { get; } = Geometry.Parse("M3,3 V13 H6 M3,8 H6 M8,3 H14 M8,8 H14 M8,13 H14");
     public static Geometry List { get; } = Geometry.Parse("M2,4 H3 M2,8 H3 M2,12 H3 M6,4 H14 M6,8 H14 M6,12 H14");
+    /// <summary>Wrap lines: a long line that turns back under itself onto the next row.</summary>
+    public static Geometry WrapLines { get; } = Geometry.Parse("M2,4 H14 M2,8 H12 A2,2 0 0 1 12,12 H8 M10,10 L8,12 L10,14 M2,12 H5");
     public static Geometry Check { get; } = Geometry.Parse("M3,8 L6,11 L13,4");
     public static Geometry Close { get; } = Geometry.Parse("M4,4 L12,12 M12,4 L4,12");
     public static Geometry Chevron { get; } = Geometry.Parse("M4,6 L8,10 L12,6");

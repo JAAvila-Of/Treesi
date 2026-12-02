@@ -89,6 +89,42 @@ public sealed record SplitDiff(DiffDocument Before, DiffDocument After, IReadOnl
         return targetStart + (row - sourceStart);
     }
 
+    /// <summary>
+    /// Maps a vertical position on one side to the matching position on the other, in pixels, so wrapped rows keep
+    /// their own height. Unchanged rows correspond one to one and keep their fraction; inside a block the position
+    /// moves by pixel fraction, and a side without rows stays at its insertion point.
+    /// </summary>
+    internal double MapVisual(double y, bool fromBefore, IRowGeometry source, IRowGeometry target)
+    {
+        if (source.LineCount == 0 || target.LineCount == 0) return y;
+        var row = source.RowAt(y);
+        var rowTop = source.Top(row);
+        var fraction = (y - rowTop) / Math.Max(source.Top(row + 1) - rowTop, 1e-6);
+        int sourceStart = 1, targetStart = 1;
+        foreach (var block in Blocks)
+        {
+            var (blockSource, sourceCount, blockTarget, targetCount) = fromBefore
+                ? (block.BeforeRow, block.BeforeCount, block.AfterRow, block.AfterCount)
+                : (block.AfterRow, block.AfterCount, block.BeforeRow, block.BeforeCount);
+            if (row < blockSource) return AtFraction(targetStart + (row - sourceStart));
+            if (row < blockSource + sourceCount)
+            {
+                var blockTop = source.Top(blockSource);
+                var progress = (y - blockTop) / Math.Max(source.Top(blockSource + sourceCount) - blockTop, 1e-6);
+                var targetTop = target.Top(blockTarget);
+                return targetCount == 0 ? targetTop : targetTop + progress * (target.Top(blockTarget + targetCount) - targetTop);
+            }
+            sourceStart = blockSource + sourceCount; targetStart = blockTarget + targetCount;
+        }
+        return AtFraction(targetStart + (row - sourceStart));
+
+        double AtFraction(int targetRow)
+        {
+            var top = target.Top(targetRow);
+            return top + fraction * (target.Top(targetRow + 1) - top);
+        }
+    }
+
     private sealed class Side
     {
         private readonly StringBuilder _text = new();
