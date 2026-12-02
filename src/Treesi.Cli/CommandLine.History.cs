@@ -8,7 +8,7 @@ public static partial class CommandLine
 {
     private static string[] AvailableCommands(IRevisionService? revisions, IHistoryService? history, IGraphService? graphs, IWorktreeService? worktrees, ICommitSearchService? commitSearch = null, ITextSearchService? textSearch = null)
     {
-        var commands = new List<string> { "capabilities", "inspect", "diff" };
+        var commands = new List<string> { "capabilities", "inspect", "diff", "conflict" };
         if (revisions is not null) commands.AddRange(["references", "compare", "revision-diff"]);
         if (history is not null) commands.AddRange(["history", "commit"]);
         if (history is not null && revisions is not null) commands.AddRange(["commit-files", "commit-diff"]);
@@ -17,6 +17,22 @@ public static partial class CommandLine
         if (commitSearch is not null) commands.Add("search-commits");
         if (textSearch is not null) commands.Add("search-text");
         return commands.ToArray();
+    }
+
+    private static async Task<object> ReadConflictAsync(IInspectionService inspector, string repository, string path, CancellationToken token)
+    {
+        var conflict = await inspector.ReadConflictModelAsync(repository, path, token)
+            ?? throw new InspectionException("unsupported_conflict", "The file is not a supported text conflict.");
+        // The fingerprint is an internal write guard and stays out of the read-only contract.
+        return new
+        {
+            path = conflict.Path,
+            operation = conflict.Operation,
+            mode = conflict.Model.Mode,
+            current = conflict.Current,
+            incoming = conflict.Incoming,
+            regions = conflict.Model.Regions.Select(region => new { kind = region.Kind, @base = region.Base, current = region.Current, incoming = region.Incoming }).ToArray()
+        };
     }
 
     private static IHistoryService RequireHistory(IHistoryService? service) => service ?? throw new InspectionException("capability_unavailable", "This host has no history service.");

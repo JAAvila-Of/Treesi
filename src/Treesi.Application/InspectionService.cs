@@ -32,6 +32,13 @@ public sealed class InspectionService(IRepositoryReader reader) : IInspectionSer
         return reader.ReadOperationAsync(root, cancellationToken);
     }
 
+    public Task<ConflictModel?> ReadConflictModelAsync(string root, string path, CancellationToken cancellationToken = default)
+    {
+        ValidatePath(root);
+        ValidatePath(path);
+        return reader.ReadConflictModelAsync(root, path, cancellationToken);
+    }
+
     private static void ValidatePath(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))

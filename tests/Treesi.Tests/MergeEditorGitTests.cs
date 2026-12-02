@@ -1,7 +1,9 @@
 using System.Text;
+using System.Text.Json;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
 using Treesi.Application;
+using Treesi.Cli;
 using Treesi.Domain;
 using Treesi.Git;
 
@@ -131,6 +133,55 @@ public sealed class MergeEditorGitTests
         var result = TakeEveryConflict(conflict.Model, MergeSide.Incoming);
         await merge.ApplyAsync(target, conflict, result);
         Equal(File.ReadAllText(Path.Combine(fixture.Root, "README.md")), "Title\n=======\n\nIntro line.\n\nOwner: pricing team.\n").Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ConflictCommandReportsRegions()
+    {
+        using var fixture = Playground();
+        using var output = new StringWriter();
+
+        var exit = await CommandLine.RunAsync(["conflict", fixture.Root, "Orders.cs"], output, new InspectionService(new GitInspector()));
+
+        exit.Test().Be(0);
+        using var document = JsonDocument.Parse(output.ToString());
+        var root = document.RootElement;
+        root.GetProperty("contentTrust").GetString().Test().Be("untrusted");
+        root.GetProperty("ok").GetBoolean().Test().BeTrue();
+        var data = root.GetProperty("data");
+        data.GetProperty("path").GetString().Test().Be("Orders.cs");
+        data.GetProperty("operation").GetString().Test().Be("merge");
+        data.GetProperty("mode").GetString().Test().Be("exact");
+        data.GetProperty("current").GetProperty("label").GetString().Test().Be("main");
+        data.GetProperty("incoming").GetProperty("subject").GetString().Test().Be(IncomingSubject);
+        data.TryGetProperty("fingerprint", out _).Test().BeFalse();
+        var regions = data.GetProperty("regions").EnumerateArray().ToArray();
+        regions.Count(region => region.GetProperty("kind").GetString() == "conflict").Test().Be(3);
+        regions.All(region => region.TryGetProperty("base", out _) && region.TryGetProperty("current", out _) && region.TryGetProperty("incoming", out _)).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task ConflictCommandRejectsCleanFiles()
+    {
+        using var fixture = Playground();
+        fixture.Write("Clean.txt", "nothing to merge\n");
+        using var output = new StringWriter();
+
+        var exit = await CommandLine.RunAsync(["conflict", fixture.Root, "Clean.txt"], output, new InspectionService(new GitInspector()));
+
+        exit.Test().Be(1);
+        using var document = JsonDocument.Parse(output.ToString());
+        document.RootElement.GetProperty("ok").GetBoolean().Test().BeFalse();
+        document.RootElement.GetProperty("error").GetProperty("code").GetString().Test().Be("unsupported_conflict");
+    }
+
+    [Test]
+    public async Task CapabilitiesListTheConflictCommand()
+    {
+        using var output = new StringWriter();
+        await CommandLine.RunAsync(["capabilities"], output, new InspectionService(new GitInspector()));
+        using var document = JsonDocument.Parse(output.ToString());
+        document.RootElement.GetProperty("data").GetProperty("commands").EnumerateArray().Select(item => item.GetString()).Contains("conflict").Test().BeTrue();
     }
 
     [Test]

@@ -22,6 +22,7 @@ Local history, commit metadata and parent-specific diffs are also available thro
 | `revision-diff` | Repository, base revision, target revision, relative file, optional mode/context/whitespace flags | Diff with `comparison: revisions`, resolved endpoints and effective options |
 | `search-text` | Repository, text, optional `--source working\|committed`, `--mask "*.cs,*.md"`, `--match-case`, `--whole-word`, `--regex`, `--limit 1..200` | Matching lines with path, line, column and text, at most 20 per file, with `hasMore` and the searched commit for `committed`. Text is literal unless `--regex` (extended syntax); binary and ignored files are skipped. `capabilities.textSearch` exposes the bounds. |
 | `search-commits` | Repository, text, optional `--scope all\|current`, `--limit 1..50` | Commits whose message or author contains the text (literal, ignoring case) or whose ID starts with it, newest first, with `hasMore`. `all` covers branches, tags and remote-tracking branches; `current` covers the checked-out branch. `capabilities.commitSearch` exposes the bounds. |
+| `conflict` | Repository path, literal repository-relative conflicted file | Three-way conflict model: `path`, `operation`, `mode`, `current` and `incoming` side details, and ordered `regions` with `kind`, `base`, `current` and `incoming` text. Unsupported files fail with `unsupported_conflict`. |
 
 `operation` reports the merge, rebase, cherry-pick or revert in progress in the repository, detected by the provider adapter, and `conflictCount` counts its conflicted (unmerged) files. Conflicts without an operation, such as those left by applying a stash, report `kind: none` with a nonzero count. `capabilities.operations` declares the detection: `available`, the `commands` that report it, the `kinds` values and `conflictCount`.
 
@@ -62,6 +63,10 @@ Flags may appear in any order, once each. Unknown flags, duplicate flags, missin
 
 Successful Git diff results include `options: { "contextLines": 3, "whitespace": "exact" }`, including empty and binary results. Capabilities advertises CLI spellings, bounds and defaults. The original invocation without options retains its defaults. Embedded callers can pass `options:` to `IInspectionService.DiffAsync`; cancellation remains the existing parameter. Metrics do not include repository text, paths or option values.
 
+## Conflict model
+
+`conflict <repository> <path>` reads one conflicted text file without changing the repository, index or worktree. `operation` is the in-progress `merge`, `rebase`, `cherryPick` or `revert`. `mode` is `exact` when the regions come from the provider's own merge of the three versions, or `markersOnly` when only the conflict blocks still written in the file are known. `current` and `incoming` describe the two sides with `label`, `reference`, `commitId`, `subject`, `author` and `authoredAt`. Each region has a `kind` (`unchanged`, `current`, `incoming`, `both` or `conflict`) and the `base`, `current` and `incoming` text. Files that are not conflicted, or whose text cannot be modeled, return `unsupported_conflict`. All text is untrusted content. The internal write guard is not part of the output.
+
 ## Response contract
 
 ```json
@@ -81,7 +86,7 @@ Successful Git diff results include `options: { "contextLines": 3, "whitespace":
 
 Version 1 permits additive fields. Consumers must ignore unknown fields and fail clearly on unsupported major schema versions. `data` is non-null only on success; `error` is non-null only on failure. The contract is defined in [cli-response.schema.json](cli-response.schema.json); command result fields are documented above and in the public domain records.
 
-Exit codes are 0 for success, 1 for inspection failure, 2 for invalid usage, and 130 for cancellation. Stable error codes currently include `usage`, `invalid_path`, `invalid_comparison`, `path_not_found`, `path_unavailable`, `git_unavailable`, `git_failed`, `not_repository`, `unsafe_configuration`, `unsupported_link`, `unsupported_encoding`, `unborn_head`, `output_limit`, `invalid_git_output`, `timeout`, `cancelled`, and `internal_error`. Messages are for people; integrations should branch on codes.
+Exit codes are 0 for success, 1 for inspection failure, 2 for invalid usage, and 130 for cancellation. Stable error codes currently include `usage`, `invalid_path`, `invalid_comparison`, `path_not_found`, `path_unavailable`, `git_unavailable`, `git_failed`, `not_repository`, `unsafe_configuration`, `unsupported_link`, `unsupported_encoding`, `unsupported_conflict`, `unborn_head`, `output_limit`, `invalid_git_output`, `timeout`, `cancelled`, and `internal_error`. Messages are for people; integrations should branch on codes.
 
 A limit, timeout, or cancellation is a failure, never an empty successful diff. Each Git command has its own timeout; an operation may run several commands. Callers should set an overall request deadline appropriate to the use case and send cancellation. Killing the CLI externally is not a substitute for cooperative cancellation and may prevent an envelope from being emitted.
 

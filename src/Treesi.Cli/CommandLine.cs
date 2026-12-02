@@ -53,6 +53,7 @@ public static partial class CommandLine
                     excluded = revisions is null ? new[] { "submoduleContents", "executableFilters", "nonUtf8Text", "revisionToRevisionDiff" } : ["submoduleContents", "executableFilters", "nonUtf8Text"]
                 },
                 ["inspect", var path] => await inspector.InspectAsync(path, token),
+                ["conflict", var repository, var path] => await ReadConflictAsync(inspector, repository, path, token),
                 ["worktrees", var repository] => await (worktrees ?? throw new InspectionException("capability_unavailable", "This host has no worktree service.")).ListAsync(repository, token),
                 ["diff", var repository, var path, .. var flags] => await ReadDiffAsync(inspector, repository, path, flags, token),
                 ["references", var repository] => await RequireRevisions(revisions).ReferencesAsync(repository, token),

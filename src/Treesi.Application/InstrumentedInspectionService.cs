@@ -28,6 +28,9 @@ public sealed class InstrumentedInspectionService(IInspectionService inner) : II
     public Task<RepositoryOperationState> ReadOperationAsync(string root, CancellationToken cancellationToken = default) =>
         MeasureAsync("inspect.operation", () => inner.ReadOperationAsync(root, cancellationToken));
 
+    public Task<ConflictModel?> ReadConflictModelAsync(string root, string path, CancellationToken cancellationToken = default) =>
+        MeasureAsync("inspect.conflict", () => inner.ReadConflictModelAsync(root, path, cancellationToken));
+
     internal static async Task<T> MeasureAsync<T>(string operation, Func<Task<T>> action)
     {
         using var activity = InspectionTelemetry.Activities.StartActivity(operation);
