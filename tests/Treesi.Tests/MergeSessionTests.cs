@@ -112,7 +112,19 @@ public sealed class MergeSessionTests
 
         var session = MergeSession.Start(model).Take(1, MergeSide.Current).Take(1, MergeSide.Incoming);
 
-        session.Result.Test().Be("a\r\nx\r\ny");
+        Visible(session.Result).Test().Be(Visible("a\r\nx\r\ny"));
+    }
+
+    [Test]
+    public void SidesJoinWithTheRegionsOwnLineBreakFirst()
+    {
+        var crlfRegion = new MergeModel([Unchanged("a\n"), new MergeRegion(MergeRegionKind.Conflict, "b\r\nc", "x", "y")], MergeSourceMode.Exact);
+        var lfFile = new MergeModel([Unchanged("a\n"), new MergeRegion(MergeRegionKind.Conflict, "b", "x", "y")], MergeSourceMode.Exact);
+        var noBreaks = new MergeModel([new MergeRegion(MergeRegionKind.Conflict, "b", "x", "y")], MergeSourceMode.Exact);
+
+        Visible(MergeSession.Start(crlfRegion).Take(1, MergeSide.Current).Take(1, MergeSide.Incoming).Result).Test().Be(Visible("a\nx\r\ny"));
+        Visible(MergeSession.Start(lfFile).Take(1, MergeSide.Current).Take(1, MergeSide.Incoming).Result).Test().Be(Visible("a\nx\ny"));
+        Visible(MergeSession.Start(noBreaks).Take(0, MergeSide.Incoming).Take(0, MergeSide.Current).Result).Test().Be(Visible("y\nx"));
     }
 
     [Test]
@@ -276,6 +288,9 @@ public sealed class MergeSessionTests
         new Action(() => session.Discard(-1, MergeSide.Current)).Test().Throw<ArgumentOutOfRangeException>();
         new Action(() => session.Toggle(11)).Test().Throw<ArgumentOutOfRangeException>();
     }
+
+    // FluentOperations' string `Be` does not tell line-break styles apart, so line breaks are compared spelled out.
+    private static string Visible(string text) => text.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
 
     private static string Statuses(MergeSession session) => string.Join(",", session.Regions.Select(region => region.Status));
 

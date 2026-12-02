@@ -213,7 +213,7 @@ public sealed class MergeSession
 
     // A conflict after a take or discard: the taken sides in order, or the base when none is taken. It stays pending
     // until a side is taken or both are discarded.
-    private static MergeRegionState Decided(MergeRegion region, MergeSide[] taken, MergeSide[] discarded)
+    private MergeRegionState Decided(MergeRegion region, MergeSide[] taken, MergeSide[] discarded)
     {
         if (taken.Length > 0) return new MergeRegionState(region, MergeRegionStatus.Resolved, taken, discarded, JoinSides(region, taken));
         var status = discarded.Length == 2 ? MergeRegionStatus.Resolved : MergeRegionStatus.Pending;
@@ -222,7 +222,7 @@ public sealed class MergeSession
 
     // The taken sides' texts in order. A side whose last line has no line break (the end of the file) gets one before
     // the next side, so taking both never joins two lines.
-    private static string JoinSides(MergeRegion region, MergeSide[] taken)
+    private string JoinSides(MergeRegion region, MergeSide[] taken)
     {
         var text = new StringBuilder();
         foreach (var side in taken)
@@ -233,9 +233,18 @@ public sealed class MergeSession
         return text.ToString();
     }
 
-    private static string LineBreak(MergeRegion region) =>
-        region.Current.Contains("\r\n", StringComparison.Ordinal) || region.Incoming.Contains("\r\n", StringComparison.Ordinal)
-            || region.Base.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+    // The file's line break: the first one in the region's own texts, else the first one anywhere in the merge, else LF.
+    private string LineBreak(MergeRegion region) =>
+        FirstLineBreak(region) ?? _model.Regions.Select(FirstLineBreak).FirstOrDefault(found => found is not null) ?? "\n";
+
+    private static string? FirstLineBreak(MergeRegion region) =>
+        FirstLineBreak(region.Base) ?? FirstLineBreak(region.Current) ?? FirstLineBreak(region.Incoming);
+
+    private static string? FirstLineBreak(string text)
+    {
+        var end = text.IndexOf('\n');
+        return end < 0 ? null : end > 0 && text[end - 1] == '\r' ? "\r\n" : "\n";
+    }
 
     private static bool IsChange(MergeRegionKind kind) => kind is MergeRegionKind.Current or MergeRegionKind.Incoming or MergeRegionKind.Both;
 

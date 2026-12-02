@@ -365,9 +365,16 @@ public sealed class MergeModelTests
         var model = MergeModelBuilder.FromGit(diff3, Markers, [Hunk(2, 1, 2, ["b"], ["x"])], [Hunk(2, 1, 2, ["b"], ["y"])], "a\r\nb\r\nc\r\n");
 
         model.Test().NotBeNull();
-        model!.Regions[1].Test().Be(new MergeRegion(MergeRegionKind.Conflict, "b\r\n", "x\r\n", "y\r\n"));
-        model.GitResult.Test().Be("a\r\nb\r\nc\r\n");
+        var conflict = model!.Regions[1];
+        conflict.Kind.Test().Be(MergeRegionKind.Conflict);
+        Visible(conflict.Base).Test().Be(Visible("b\r\n"));
+        Visible(conflict.Current).Test().Be(Visible("x\r\n"));
+        Visible(conflict.Incoming).Test().Be(Visible("y\r\n"));
+        Visible(model.GitResult).Test().Be(Visible("a\r\nb\r\nc\r\n"));
     }
+
+    // FluentOperations' string `Be` does not tell line-break styles apart, so line breaks are compared spelled out.
+    private static string Visible(string text) => text.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
 
     private static string Crlf(string line) => line.Replace("\n", "\r\n", StringComparison.Ordinal);
 
