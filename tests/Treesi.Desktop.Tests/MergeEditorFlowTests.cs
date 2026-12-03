@@ -158,6 +158,166 @@ public sealed class MergeEditorFlowTests
     }
 
     [AvaloniaTest]
+    public async Task DraftOutlivesAResolutionOrAbortOutsideTreesi()
+    {
+        // Resolved outside: the file is no longer conflicted, but the decisions stay on screen with the notice.
+        using (var repo = Playground())
+        {
+            var window = CreateWindow("dark", 1400, 800);
+            try
+            {
+                await OpenConflict(window, repo);
+                var view = Get<MergeEditorView>(window, "MergeEditor");
+                view.Navigate(1);
+                view.TakeCurrentRegion(MergeSide.Incoming);
+                var draft = view.Result.Text;
+                repo.Write(OrdersPath, OrdersIncoming);
+                repo.Git("add", "--", OrdersPath);
+                await Refresh(window);
+                repo.Git("ls-files", "-u").Test().Be("");
+                view.IsEffectivelyVisible.Test().BeTrue();
+                view.Model!.Path.Test().Be(OrdersPath);
+                (view.Result.Text == draft).Test().BeTrue();
+                Part<Control>(view, "MergeOutsideNotice").IsVisible.Test().BeTrue();
+                Part<Button>(view, "ApplyMergeButton").IsEnabled.Test().BeFalse();
+                Drafts(window).UnappliedPaths().Test().BeSequenceEqualTo([OrdersPath]);
+                // Reload drops the decisions and shows the file as it is now.
+                Click(window, Part<Button>(view, "MergeReloadButton"));
+                await window.PendingInspection;
+                Frame(window);
+                view.IsVisible.Test().BeFalse();
+                Drafts(window).HasUnapplied().Test().BeFalse();
+            }
+            finally { window.Close(); }
+        }
+
+        // Aborted outside: the file leaves the list, yet its decisions are kept and closing still asks about them.
+        using (var repo = Playground())
+        {
+            var window = CreateWindow("dark", 1400, 800);
+            try
+            {
+                await OpenConflict(window, repo);
+                var view = Get<MergeEditorView>(window, "MergeEditor");
+                view.Navigate(1);
+                view.TakeCurrentRegion(MergeSide.Incoming);
+                repo.Git([.. Quiet, "merge", "--abort"]);
+                await Refresh(window);
+                Get<TextBlock>(window, "ConflictBannerText").IsEffectivelyVisible.Test().BeFalse();
+                Drafts(window).UnappliedPaths().Test().BeSequenceEqualTo([OrdersPath]);
+                UserCloses(window).Test().BeTrue();
+                Get<Control>(window, "DiscardDraftsPanel").IsVisible.Test().BeTrue();
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task DraftSurvivesSwitchingRepositoryTabs()
+    {
+        using var repo = Playground();
+        using var other = new GitFixture();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Navigate(1);
+            view.TakeCurrentRegion(MergeSide.Incoming);
+            var draft = view.Result.Text;
+            var first = Conflicts(view)[0];
+
+            await window.OpenRepositoryAsync(other.Root);
+            await Settled(window);
+            var tabs = Get<TabStrip>(window, "RepositoryTabs");
+            tabs.Items.Count.Test().Be(2);
+            // Drafts belong to their own tab.
+            Drafts(window).HasUnapplied().Test().BeFalse();
+
+            tabs.SelectedIndex = 0;
+            await Settled(window);
+            // The tab comes back in its saved view; Recent changes reads the working tree again.
+            Click(window, Get<Button>(window, "RecentChangesButton"));
+            await Settled(window);
+            await SelectFile(window, OrdersPath);
+            Frame(window);
+            view.Model!.Path.Test().Be(OrdersPath);
+            (view.Result.Text == draft).Test().BeTrue();
+            view.Session.Regions[first].Taken.Test().BeSequenceEqualTo([MergeSide.Incoming]);
+            view.History.CanUndo.Test().BeTrue();
+            Drafts(window).UnappliedPaths().Test().BeSequenceEqualTo([OrdersPath]);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ApplyAfterAnOutsideEditShowsTheNoticeAndWritesNothing()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            TakeAll(view, MergeSide.Incoming);
+            var draft = view.Result.Text;
+            Click(window, Part<Button>(view, "ApplyMergeButton"));
+            Frame(window);
+            var confirmation = Get<WorkingTreeConfirmation>(window, "MergeWriteConfirmation");
+            confirmation.IsPending.Test().BeTrue();
+            // Edited by another tool after the conflict was read, while the confirmation waits.
+            var edited = File.ReadAllText(Path.Combine(repo.Root, OrdersPath)) + "// edited elsewhere\n";
+            repo.Write(OrdersPath, edited);
+            Click(window, confirmation.FindControl<Button>("ConfirmButton")!);
+            await window.PendingWrite;
+            Frame(window);
+            (File.ReadAllText(Path.Combine(repo.Root, OrdersPath)) == edited).Test().BeTrue();
+            repo.Git("ls-files", "-u").Contains(OrdersPath, StringComparison.Ordinal).Test().BeTrue();
+            Get<Control>(window, "MergeWritePanel").IsVisible.Test().BeFalse();
+            Part<Control>(view, "MergeOutsideNotice").IsVisible.Test().BeTrue();
+            Part<Button>(view, "ApplyMergeButton").IsEnabled.Test().BeFalse();
+            Get<TextBlock>(window, "OperationStatus").Text.Test().Be("This file changed outside Treesi. Reload it to review the latest version.");
+            (view.Result.Text == draft).Test().BeTrue();
+            Drafts(window).HasUnapplied().Test().BeTrue();
+
+            Click(window, Part<Button>(view, "MergeReloadButton"));
+            await window.PendingInspection;
+            Frame(window);
+            Part<Control>(view, "MergeOutsideNotice").IsVisible.Test().BeFalse();
+            view.Result.Text.Contains("// edited elsewhere", StringComparison.Ordinal).Test().BeTrue();
+            Drafts(window).HasUnapplied().Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ClosingTheWindowWithDraftsCanDiscardThem()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        var closed = false;
+        window.Closed += (_, _) => closed = true;
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Navigate(1);
+            view.TakeCurrentRegion(MergeSide.Incoming);
+            var working = File.ReadAllText(Path.Combine(repo.Root, OrdersPath));
+            UserCloses(window).Test().BeTrue();
+            Frame(window);
+            closed.Test().BeFalse();
+            Click(window, Get<Button>(window, "DiscardDraftsButton"));
+            Dispatcher.UIThread.RunJobs();
+            closed.Test().BeTrue();
+            window.ActiveMergeDrafts.HasUnapplied().Test().BeFalse();
+            // Discarding drops the decisions only; the file is left as Git wrote it.
+            (File.ReadAllText(Path.Combine(repo.Root, OrdersPath)) == working).Test().BeTrue();
+        }
+        finally { if (!closed) window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task MarkersOnlyModeKeepsTheUsersEdits()
     {
         using var repo = Playground();
@@ -329,6 +489,19 @@ public sealed class MergeEditorFlowTests
         window.Activate();
         Dispatcher.UIThread.RunJobs();
         await window.PendingRecentChanges;
+        await window.PendingInspection;
+        Frame(window);
+    }
+
+    // Lets the loads an open or a tab switch started finish, so nothing runs Git in the fixture during cleanup.
+    private static async Task Settled(MainWindow window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        await window.PendingInspection;
+        await window.PendingOperationCheck;
+        await window.PendingRecentChanges;
+        await window.PendingGraphReferences;
+        await window.PendingGraphColumn;
         await window.PendingInspection;
         Frame(window);
     }

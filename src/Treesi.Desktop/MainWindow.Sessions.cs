@@ -58,7 +58,13 @@ public sealed partial class MainWindow
             var paths = _repositoryTabs.SelectMany(tab => tab.MergeDrafts.UnappliedPaths()).Concat(_windowDrafts.UnappliedPaths()).ToArray();
             if (paths.Length == 0) return;
             args.Cancel = true;
-            AskToDiscardMergeDrafts(paths, () => { _closeConfirmed = true; Close(); });
+            AskToDiscardMergeDrafts(paths, () =>
+            {
+                foreach (var tab in _repositoryTabs) tab.MergeDrafts.Clear();
+                _windowDrafts.Clear();
+                _closeConfirmed = true;
+                Close();
+            });
         };
     }
 

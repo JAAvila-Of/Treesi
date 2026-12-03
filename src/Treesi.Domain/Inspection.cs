@@ -15,6 +15,12 @@ public sealed record RepositoryOperationState(RepositoryOperationKind Kind, int 
 {
     public static RepositoryOperationState None { get; } = new(RepositoryOperationKind.None, 0);
     public bool NeedsAttention => Kind != RepositoryOperationKind.None || ConflictCount > 0;
+
+    /// <summary>
+    /// The provider's own command that goes on with the operation once its conflicts are resolved, for operations that
+    /// continue outside Treesi (rebase, cherry-pick, revert). Null when there is none, such as for a merge or no operation.
+    /// </summary>
+    public string? ContinueCommand { get; init; }
 }
 
 public sealed record RepositorySnapshot(string Root, string? SelectedPath, IReadOnlyList<FileChange> Files)

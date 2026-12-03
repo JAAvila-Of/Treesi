@@ -24,15 +24,17 @@ public sealed class ConflictAccessTests
 {
     private static readonly string[] Quiet = ["-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "-c", "core.editor=true"];
 
-    [TestCase(RepositoryOperationKind.Merge, 3, "Merge in progress · 3 conflicts")]
-    [TestCase(RepositoryOperationKind.Rebase, 1, "Rebase in progress · 1 conflict")]
-    [TestCase(RepositoryOperationKind.None, 2, "2 conflicts")]
-    [TestCase(RepositoryOperationKind.Merge, 0, "Merge in progress · no conflicts left")]
-    [TestCase(RepositoryOperationKind.Rebase, 0, "All conflicts resolved · run git rebase --continue")]
-    [TestCase(RepositoryOperationKind.CherryPick, 0, "All conflicts resolved · run git cherry-pick --continue")]
-    [TestCase(RepositoryOperationKind.Revert, 0, "All conflicts resolved · run git revert --continue")]
-    public void ConflictBannerCopy(RepositoryOperationKind kind, int conflicts, string expected) =>
-        MainWindow.ConflictBannerCopy(new RepositoryOperationState(kind, conflicts)).Test().Be(expected);
+    [TestCase(RepositoryOperationKind.Merge, 3, null, "Merge in progress · 3 conflicts")]
+    [TestCase(RepositoryOperationKind.Rebase, 1, "git rebase --continue", "Rebase in progress · 1 conflict")]
+    [TestCase(RepositoryOperationKind.None, 2, null, "2 conflicts")]
+    [TestCase(RepositoryOperationKind.Merge, 0, null, "Merge in progress · no conflicts left")]
+    [TestCase(RepositoryOperationKind.Rebase, 0, "git rebase --continue", "All conflicts resolved · run git rebase --continue")]
+    [TestCase(RepositoryOperationKind.CherryPick, 0, "git cherry-pick --continue", "All conflicts resolved · run git cherry-pick --continue")]
+    [TestCase(RepositoryOperationKind.Revert, 0, "git revert --continue", "All conflicts resolved · run git revert --continue")]
+    // The command comes from the provider; without one the banner only names the operation.
+    [TestCase(RepositoryOperationKind.Rebase, 0, null, "Rebase in progress · no conflicts left")]
+    public void ConflictBannerCopy(RepositoryOperationKind kind, int conflicts, string? command, string expected) =>
+        MainWindow.ConflictBannerCopy(new RepositoryOperationState(kind, conflicts) { ContinueCommand = command }).Test().Be(expected);
 
 
     [AvaloniaTest]

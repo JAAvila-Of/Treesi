@@ -35,7 +35,7 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
             selectedPath = prefix.Output.TrimEnd('\r', '\n') + Path.GetFileName(fullPath);
         }
         var files = readWorkingStatus ? await ReadWorkingStatusAsync(root, cancellationToken) : [];
-        var operation = new RepositoryOperationState(ReadOperationKind(rootLines[1]), files.Count(file => file.IsConflicted));
+        var operation = OperationState(ReadOperationKind(rootLines[1]), files.Count(file => file.IsConflicted));
         return new RepositorySnapshot(root, selectedPath, files) { Operation = operation };
     }
 
@@ -55,8 +55,20 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
             var tab = record.IndexOf('\t');
             return tab < 0 ? throw new InspectionException("invalid_git_output", "Git returned unsupported conflict metadata.") : record[(tab + 1)..];
         }).Distinct(StringComparer.Ordinal).Count();
-        return new RepositoryOperationState(ReadOperationKind(paths[1]), conflicts);
+        return OperationState(ReadOperationKind(paths[1]), conflicts);
     }
+
+    // Rebase, cherry-pick and revert go on in Git once their conflicts are resolved; a merge is completed from Treesi.
+    private static RepositoryOperationState OperationState(RepositoryOperationKind kind, int conflicts) => new(kind, conflicts)
+    {
+        ContinueCommand = kind switch
+        {
+            RepositoryOperationKind.Rebase => "git rebase --continue",
+            RepositoryOperationKind.CherryPick => "git cherry-pick --continue",
+            RepositoryOperationKind.Revert => "git revert --continue",
+            _ => null
+        }
+    };
 
     private static RepositoryOperationKind ReadOperationKind(string gitDirectory) =>
         Directory.Exists(Path.Combine(gitDirectory, "rebase-merge")) || Directory.Exists(Path.Combine(gitDirectory, "rebase-apply")) ? RepositoryOperationKind.Rebase

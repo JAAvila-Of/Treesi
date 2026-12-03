@@ -193,6 +193,29 @@ public sealed class GitInspectionTests
         snapshot.MergeInProgress.Test().BeFalse();
     }
 
+    [TestCase("rebase", "git rebase --continue")]
+    [TestCase("cherry-pick", "git cherry-pick --continue")]
+    [TestCase("revert", "git revert --continue")]
+    [TestCase("merge", null)]
+    public async Task EveryOperationReadNamesTheProvidersContinueCommand(string command, string? expected)
+    {
+        using var fixture = new GitFixture(); StartConflict(fixture, command);
+        var git = new GitInspector();
+        // The inspection, the index-only operation check and the Recent changes snapshot agree; a merge completes in Treesi.
+        (await git.InspectAsync(fixture.Root)).Operation.ContinueCommand.Test().Be(expected);
+        (await git.ReadOperationAsync(fixture.Root)).ContinueCommand.Test().Be(expected);
+        var target = (await git.CatalogAsync(fixture.Root)).Targets.First(item => item.WorktreeRoot is not null && item.GitDirectory is not null);
+        (await git.ChangesAsync(target, null, null)).Operation.ContinueCommand.Test().Be(expected);
+    }
+
+    [Test]
+    public async Task NoOperationHasNoContinueCommand()
+    {
+        using var fixture = new GitFixture();
+        (await new GitInspector().ReadOperationAsync(fixture.Root)).ContinueCommand.Test().BeNull();
+        (await new GitInspector().InspectAsync(fixture.Root)).Operation.ContinueCommand.Test().BeNull();
+    }
+
     [Test]
     public async Task StashConflictHasCountButNoOperation()
     {
@@ -250,6 +273,19 @@ public sealed class GitInspectionTests
         var operation = json.RootElement.GetProperty("data").GetProperty("operation");
         operation.GetProperty("kind").GetString().Test().Be("merge");
         operation.GetProperty("conflictCount").GetInt32().Test().Be(1);
+        // A merge completes in Treesi, so there is no command to continue it.
+        operation.GetProperty("continueCommand").ValueKind.Test().Be(JsonValueKind.Null);
+    }
+
+    [Test]
+    public async Task InspectJsonNamesTheContinueCommand()
+    {
+        using var fixture = new GitFixture(); StartConflict(fixture, "rebase"); using var output = new StringWriter();
+        (await Cli(["inspect", fixture.Root], output)).Test().Be(0);
+        using var json = JsonDocument.Parse(output.ToString());
+        var operation = json.RootElement.GetProperty("data").GetProperty("operation");
+        operation.GetProperty("kind").GetString().Test().Be("rebase");
+        operation.GetProperty("continueCommand").GetString().Test().Be("git rebase --continue");
     }
 
     [Test]
@@ -294,6 +330,7 @@ public sealed class GitInspectionTests
         // The same values the inspect serializer writes to operation.kind.
         string.Join("|", operations.GetProperty("kinds").EnumerateArray().Select(item => item.GetString())).Test().Be("none|merge|rebase|cherryPick|revert");
         operations.GetProperty("conflictCount").GetBoolean().Test().BeTrue();
+        operations.GetProperty("continueCommand").GetBoolean().Test().BeTrue();
     }
 
     [Test]

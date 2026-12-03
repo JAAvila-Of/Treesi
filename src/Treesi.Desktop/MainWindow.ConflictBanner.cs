@@ -41,21 +41,10 @@ public sealed partial class MainWindow
         UpdateConflictBanner();
     }
 
-    /// <summary>
-    /// The command that goes on with a rebase, cherry-pick or revert once its conflicts are resolved. Treesi completes only
-    /// merges; the others continue in the terminal. Null for a merge or no operation.
-    /// </summary>
-    internal static string? ContinueCommand(RepositoryOperationKind kind) => kind switch
-    {
-        RepositoryOperationKind.Rebase => "git rebase --continue",
-        RepositoryOperationKind.CherryPick => "git cherry-pick --continue",
-        RepositoryOperationKind.Revert => "git revert --continue",
-        _ => null
-    };
-
     internal static string ConflictBannerCopy(RepositoryOperationState state)
     {
-        if (state.ConflictCount == 0 && ContinueCommand(state.Kind) is { } command) return "All conflicts resolved · run " + command;
+        // Only a merge completes from Treesi; the provider names the command that continues the others.
+        if (state.ConflictCount == 0 && state.ContinueCommand is { Length: > 0 } command) return "All conflicts resolved · run " + command;
         var operation = state.Kind switch
         {
             RepositoryOperationKind.Merge => "Merge in progress",
@@ -90,7 +79,7 @@ public sealed partial class MainWindow
             review.Content = mergeReview ? "Review merge" : "Review conflicts";
             ToolTip.SetTip(review, mergeReview ? "Open the merge panel to commit or abort" : "Open Recent changes at the first conflicted file");
             review.IsVisible = _recentReader is not null && (state.ConflictCount > 0 || mergeReview && _merge is not null);
-            var command = state.ConflictCount == 0 ? ContinueCommand(state.Kind) : null;
+            var command = state.ConflictCount == 0 && state.ContinueCommand is { Length: > 0 } continuing ? continuing : null;
             var copyCommand = Required<Button>("CopyContinueButton");
             copyCommand.IsVisible = command is not null;
             ToolTip.SetTip(copyCommand, command is null ? null : $"Copy “{command}” to run it in a terminal");
@@ -103,7 +92,7 @@ public sealed partial class MainWindow
     /// <summary>Puts the banner's continue command on the clipboard, exactly as it reads there.</summary>
     private async Task CopyContinueCommandAsync()
     {
-        if (ContinueCommand(_snapshot?.Operation.Kind ?? RepositoryOperationKind.None) is not { } command ||
+        if (_snapshot?.Operation is not { ConflictCount: 0, ContinueCommand: { Length: > 0 } command } ||
             TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
         try
         {
