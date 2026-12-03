@@ -544,7 +544,8 @@ public sealed partial class MainWindow
         }
         UpdateRecentDiffModeVisibility();
         if (_recentVisible) _comparison.IsVisible = false;
-        Required<Control>("ApplyRecentUpdatesButton").IsVisible = _recentVisible && _recentDiffPending;
+        // The merge editor's toolbar holds this row; pending updates apply on their own once no text is selected.
+        Required<Control>("ApplyRecentUpdatesButton").IsVisible = _recentVisible && _recentDiffPending && _conflictModel is null;
         UpdateConflictNavigation();
     }
 }

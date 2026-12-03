@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         if (ActiveReviewPanel is not null)
         {
             if (args.Key != Key.Escape && (args.Key is Key.F6 or Key.F3 or Key.F7 || (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0 && args.Key is Key.O or Key.R or Key.B or Key.F
-                || (args.KeyModifiers & KeyModifiers.Alt) != 0 && args.Key is Key.Up or Key.Down))
+                || (args.KeyModifiers & KeyModifiers.Alt) != 0 && args.Key is Key.Up or Key.Down or Key.Left or Key.Right))
             { args.Handled = true; return true; }
             return false;
         }

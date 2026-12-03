@@ -15,8 +15,11 @@ public enum DiffColorScheme
     Blocks
 }
 
-/// <summary>The colour family of a changed row, an insertion rule or an overview mark.</summary>
-public enum DiffTone { Added, Removed, Modified, Deleted }
+/// <summary>
+/// The colour family of a changed row, an insertion rule or an overview mark. <see cref="Conflict"/> and
+/// <see cref="Change"/> are the merge editor's unresolved conflicts and one-sided changes.
+/// </summary>
+public enum DiffTone { Added, Removed, Modified, Deleted, Conflict, Change }
 
 /// <summary>Chooses the tone of each change for a colour scheme and names the theme resources of every tone.</summary>
 public static class DiffColors
@@ -57,6 +60,8 @@ public static class DiffColors
         DiffTone.Added => "Diff.AddBackground",
         DiffTone.Removed => "Diff.RemoveBackground",
         DiffTone.Modified => "Diff.ModifiedBackground",
+        DiffTone.Conflict => "Merge.ConflictBackground",
+        DiffTone.Change => "Merge.ChangeBackground",
         _ => "Diff.DeletedBackground"
     };
 
@@ -65,6 +70,8 @@ public static class DiffColors
         DiffTone.Added => "Diff.AddMarker",
         DiffTone.Removed => "Diff.RemoveMarker",
         DiffTone.Modified => "Diff.ModifiedMarker",
+        DiffTone.Conflict => "Merge.ConflictMarker",
+        DiffTone.Change => "Merge.ChangeMarker",
         _ => "Diff.DeletedMarker"
     };
 
@@ -72,7 +79,8 @@ public static class DiffColors
     {
         DiffTone.Added => "Diff.AddText",
         DiffTone.Removed => "Diff.RemoveText",
-        DiffTone.Modified => "Diff.ModifiedText",
+        DiffTone.Modified or DiffTone.Change => "Diff.ModifiedText",
+        DiffTone.Conflict => "Diff.RemoveText",
         _ => "Diff.DeletedText"
     };
 
@@ -80,7 +88,7 @@ public static class DiffColors
     public static string Inline(DiffTone tone) => tone switch
     {
         DiffTone.Added => "Diff.AddInline",
-        DiffTone.Modified => "Diff.ModifiedInline",
+        DiffTone.Modified or DiffTone.Change => "Diff.ModifiedInline",
         _ => "Diff.RemoveInline"
     };
 }

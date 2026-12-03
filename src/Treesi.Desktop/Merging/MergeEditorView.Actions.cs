@@ -1,0 +1,365 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using AvaloniaEdit.Document;
+using Treesi.Domain;
+
+namespace Treesi.Desktop.Merging;
+
+/// <summary>
+/// The merge editor's actions: the channel glyphs, the toolbar, hand edits in the result, undo and redo, keyboard
+/// navigation and the overview marks. Every action produces a new session; the result's text follows it, and hand edits
+/// in the result produce a session in turn, so the text shown and the session never disagree.
+/// </summary>
+public sealed partial class MergeEditorView
+{
+    private readonly MergeHistory _history = new();
+    private int? _anchorRegion, _targetRegion;
+    private bool _navigating, _canAccept, _compactToolbar;
+    private double _fullToolbarWidth;
+
+    /// <summary>Raised when the person asks to keep one side's whole file instead of the result.</summary>
+    public event EventHandler<MergeSide>? AcceptRequested;
+
+    /// <summary>Raised when the person asks to write the result, which is only possible with no conflict left.</summary>
+    public event EventHandler? ApplyRequested;
+
+    /// <summary>Whether keeping a whole side is available; the window decides from the operation and its writes.</summary>
+    public bool CanAccept
+    {
+        get => _canAccept;
+        set { _canAccept = value; UpdateToolbar(); }
+    }
+
+    /// <summary>Where a panel opened by Accept current or Accept incoming anchors.</summary>
+    internal Control AcceptAnchor => AcceptCurrentButton;
+
+    /// <summary>The steps taken on the session shown, shared by actions and typing.</summary>
+    internal MergeHistory History => _history;
+
+    /// <summary>
+    /// Moves the toolbar out of the view so a window can put it in its own header row, keeping one row of tools above
+    /// the code. The toolbar keeps working from there.
+    /// </summary>
+    internal Control DetachToolbar()
+    {
+        if (MergeToolbar.Parent is Panel panel) panel.Children.Remove(MergeToolbar);
+        MergeToolbar.Classes.Add("hosted");
+        return MergeToolbar;
+    }
+
+    private void InitializeActions()
+    {
+        ResultEditor.Document.UndoStack.SizeLimit = 0;
+        ResultEditor.Document.Changed += OnResultChanged;
+        ResultEditor.DocumentChanged += (_, args) =>
+        {
+            if (args.OldDocument is { } old) old.Changed -= OnResultChanged;
+            if (args.NewDocument is not { } document) return;
+            document.UndoStack.SizeLimit = 0;
+            document.Changed += OnResultChanged;
+        };
+        ResultEditor.TextArea.Caret.PositionChanged += (_, _) => FollowCaret();
+        CurrentGutter.ActionInvoked += (region, action) => Act(region, action, MergeSide.Current);
+        IncomingGutter.ActionInvoked += (region, action) => Act(region, action, MergeSide.Incoming);
+        MergePreviousButton.Click += (_, _) => Navigate(-1);
+        MergeNextButton.Click += (_, _) => Navigate(1);
+        ReapplyCurrentButton.Click += (_, _) => Apply(_session.Reapply(MergeSide.Current));
+        ReapplyBothButton.Click += (_, _) => Apply(_session.Reapply(null));
+        ReapplyIncomingButton.Click += (_, _) => Apply(_session.Reapply(MergeSide.Incoming));
+        ResolveSimpleButton.Click += (_, _) => Apply(_session.ResolveSimple());
+        AcceptCurrentButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Current); };
+        AcceptIncomingButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Incoming); };
+        ApplyMergeButton.Click += (_, _) => { if (Model is not null && _session.IsComplete) ApplyRequested?.Invoke(this, EventArgs.Empty); };
+        RestoreGitResultItem.Click += (_, _) => RestoreGitResult();
+        ResultRuler.Attach(ResultEditor);
+        // Undo belongs to the merge, not to the editor, wherever the focus is in the view or its toolbar.
+        AddHandler(KeyDownEvent, OnHistoryKey, RoutingStrategies.Tunnel);
+        MergeToolbar.AddHandler(KeyDownEvent, OnHistoryKey, RoutingStrategies.Tunnel);
+        MergeToolbar.SizeChanged += (_, _) => FitToolbar();
+        UpdateToolbar();
+    }
+
+    /// <summary>Drops the steps and the current region, for a newly shown session.</summary>
+    private void ResetActions(MergeSession session)
+    {
+        _history.Reset(session);
+        _anchorRegion = _targetRegion = null;
+    }
+
+    /// <summary>Paints every pane, channel, strip and mark for the session shown, and updates the toolbar.</summary>
+    private void ShowSession()
+    {
+        _currentDecoration.Show(_session, _layout); _resultDecoration.Show(_session, _layout); _incomingDecoration.Show(_session, _layout);
+        CurrentGutter.Show(_session, _layout); IncomingGutter.Show(_session, _layout);
+        CurrentFoldMarks.Show(_session, _layout, MergeSide.Current); IncomingFoldMarks.Show(_session, _layout, MergeSide.Incoming);
+        ShowOverview();
+        UpdateToolbar();
+    }
+
+    /// <summary>Takes <paramref name="side"/> in the current region: the one holding the caret, or the last one navigated to.</summary>
+    internal bool TakeCurrentRegion(MergeSide side)
+    {
+        if (Model is null || _targetRegion is not { } region || region >= _session.Regions.Count) return false;
+        Apply(_session.Take(region, side));
+        return true;
+    }
+
+    /// <summary>Moves the caret to the next or previous change or conflict, wrapping around, and brings it to the reading line.</summary>
+    internal void Navigate(int direction)
+    {
+        var regions = _session.Regions;
+        var stops = Enumerable.Range(0, regions.Count).Where(index => IsStop(regions[index])).ToArray();
+        if (Model is null || stops.Length == 0) return;
+        var target = direction > 0
+            ? stops.FirstOrDefault(index => index > (_anchorRegion ?? -1), stops[0])
+            : stops.LastOrDefault(index => index < (_anchorRegion ?? regions.Count), stops[^1]);
+        _anchorRegion = _targetRegion = target;
+        _navigating = true;
+        try
+        {
+            ResultEditor.TextArea.ClearSelection();
+            ResultEditor.CaretOffset = _session.Spans[target].Start;
+        }
+        finally { _navigating = false; }
+        Reveal(_layout.Result[target].Start);
+    }
+
+    /// <summary>Returns the result to what Git left, as one step that can be undone.</summary>
+    internal void RestoreGitResult()
+    {
+        if (Model is null) return;
+        var start = _session.Restore();
+        // Restoring what is already Git's result would only add an empty step.
+        if (start.Regions.Count == _session.Regions.Count && start.Regions.Zip(_session.Regions).All(pair => Same(pair.First, pair.Second))) return;
+        Apply(start);
+    }
+
+    private static bool IsStop(MergeRegionState state) => state.Region.Kind != MergeRegionKind.Unchanged;
+
+    private void Act(int region, MergeAction action, MergeSide side)
+    {
+        if (region >= _session.Regions.Count) return;
+        var state = _session.Regions[region];
+        var next = action switch
+        {
+            MergeAction.Take => _session.Take(region, side),
+            MergeAction.Discard => _session.Discard(region, side),
+            // ✓ on a side taken into a conflict drops that side; elsewhere it toggles the change or the word merge.
+            _ => state.Region.Kind == MergeRegionKind.Conflict && state.Status != MergeRegionStatus.AutoResolved
+                ? _session.Discard(region, side) : _session.Toggle(region)
+        };
+        _anchorRegion = _targetRegion = region;
+        Apply(next);
+    }
+
+    // An action's session becomes a step of its own.
+    private void Apply(MergeSession next)
+    {
+        if (ReferenceEquals(next, _session) || Model is null) return;
+        _history.Push(next);
+        Present(next);
+    }
+
+    /// <summary>
+    /// Shows <paramref name="next"/>. After an action only the stretch of the result that changed is replaced, so the
+    /// scroll position stays; after typing the result already holds the text. Returns where the text first differs.
+    /// </summary>
+    private int Present(MergeSession next, bool typed = false)
+    {
+        var regionsChanged = next.Regions.Count != _session.Regions.Count;
+        _session = next;
+        _layout = MergeLayout.Create(next);
+        var changedAt = typed ? ResultEditor.CaretOffset : ReplaceResult(next.Result);
+        ShowSession();
+        if (regionsChanged) _anchorRegion = _targetRegion = null;
+        if (regionsChanged || typed) FollowCaret();
+        SessionChanged?.Invoke(this, next);
+        return changedAt;
+    }
+
+    // Replaces the part of the result between the common start and end, so the editor keeps its place and its caret.
+    private int ReplaceResult(string text)
+    {
+        var document = ResultEditor.Document;
+        var old = document.Text;
+        var prefix = 0;
+        var shortest = Math.Min(old.Length, text.Length);
+        while (prefix < shortest && old[prefix] == text[prefix]) prefix++;
+        var suffix = 0;
+        while (suffix < shortest - prefix && old[old.Length - 1 - suffix] == text[text.Length - 1 - suffix]) suffix++;
+        if (prefix == old.Length && prefix == text.Length) return prefix;
+        _settingResult = true;
+        try { document.Replace(prefix, old.Length - prefix - suffix, text.Substring(prefix, text.Length - prefix - suffix)); }
+        finally { _settingResult = false; }
+        RecolourResult();
+        return prefix;
+    }
+
+    // A hand edit replaces the regions it touched with one edited region holding their new text.
+    private void OnResultChanged(object? sender, DocumentChangeEventArgs args)
+    {
+        if (_settingResult || Model is null || _session.Regions.Count == 0) return;
+        var spans = _session.Spans;
+        var (first, last) = Touched(spans, args.Offset, args.RemovalLength);
+        var start = spans[first].Start;
+        var length = spans[last].Start + spans[last].Length - start + args.InsertionLength - args.RemovalLength;
+        var next = _session.Edit(first, last, ResultEditor.Document.GetText(start, length));
+        _history.Type(next, first);
+        Present(next, typed: true);
+    }
+
+    /// <summary>
+    /// The first and last regions a change of the result touches, from the character spans of the regions. Text typed
+    /// at the start of a line belongs to that line's region, never to an empty region before it; text added at the very
+    /// end belongs to the last region with text.
+    /// </summary>
+    internal static (int First, int Last) Touched(IReadOnlyList<(int Start, int Length)> spans, int offset, int removed)
+    {
+        var first = Containing(spans, offset);
+        var last = removed > 0 ? Containing(spans, offset + removed - 1) : first;
+        return (first, Math.Max(first, last));
+    }
+
+    private static int Containing(IReadOnlyList<(int Start, int Length)> spans, int offset)
+    {
+        // Spans are contiguous and in order, so the region holding an offset is found by halving.
+        int low = 0, high = spans.Count - 1, found = -1;
+        while (low <= high)
+        {
+            var middle = (low + high) / 2;
+            var (start, length) = spans[middle];
+            if (offset < start) high = middle - 1;
+            else if (offset >= start + length) low = middle + 1;
+            else { found = middle; break; }
+        }
+        if (found >= 0) return found;
+        for (var index = spans.Count - 1; index >= 0; index--)
+            if (spans[index].Length > 0) return index;
+        return spans.Count - 1;
+    }
+
+    // The caret's region is where Alt+Up/Down start from; a change or conflict there becomes the one Alt+Left/Right take.
+    private void FollowCaret()
+    {
+        if (_navigating || _settingResult || Model is null || _session.Regions.Count == 0) return;
+        var region = Containing(_session.Spans, ResultEditor.CaretOffset);
+        _anchorRegion = region;
+        if (IsStop(_session.Regions[region])) _targetRegion = region;
+    }
+
+    private void OnHistoryKey(object? sender, KeyEventArgs args)
+    {
+        if (Model is null || (args.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0 || (args.KeyModifiers & KeyModifiers.Alt) != 0) return;
+        var shift = (args.KeyModifiers & KeyModifiers.Shift) != 0;
+        if (args.Key == Key.Z) Step(redo: shift);
+        else if (args.Key == Key.Y && !shift) Step(redo: true);
+        else return;
+        args.Handled = true;
+    }
+
+    /// <summary>Undoes or redoes one step, putting the caret where it took effect.</summary>
+    internal void Step(bool redo)
+    {
+        var previous = _session;
+        if ((redo ? _history.Redo() : _history.Undo()) is not { } next) return;
+        var changedAt = Present(next);
+        _navigating = true;
+        try
+        {
+            ResultEditor.TextArea.ClearSelection();
+            ResultEditor.CaretOffset = Math.Min(CaretAfterStep(previous, next, changedAt), ResultEditor.Document.TextLength);
+        }
+        finally { _navigating = false; }
+        FollowCaret();
+        ResultEditor.TextArea.Caret.BringCaretToView();
+    }
+
+    // Typing undone or redone leaves the caret where the text changed, like any editor; an action puts it at the start
+    // of the region it changed.
+    private static int CaretAfterStep(MergeSession from, MergeSession to, int changedAt)
+    {
+        var shared = Math.Min(from.Regions.Count, to.Regions.Count);
+        var index = 0;
+        while (index < shared && Same(from.Regions[index], to.Regions[index])) index++;
+        if (index >= to.Regions.Count) return changedAt;
+        var typed = to.Regions[index].Status == MergeRegionStatus.Edited || index < from.Regions.Count && from.Regions[index].Status == MergeRegionStatus.Edited;
+        return typed ? changedAt : to.Spans[index].Start;
+    }
+
+    // Two states of a region show the same decision and text.
+    private static bool Same(MergeRegionState left, MergeRegionState right) =>
+        ReferenceEquals(left, right) || left.Status == right.Status && left.Text == right.Text && left.Region.Equals(right.Region);
+
+    // Unresolved conflicts are red marks on the result's ruler; changes, settled conflicts and hand edits are purple.
+    private void ShowOverview()
+    {
+        var marks = new List<DiffOverviewMark>();
+        var lastRow = Math.Max(1, MergeLayout.Lines(_session.Result));
+        for (var index = 0; index < _session.Regions.Count; index++)
+        {
+            var state = _session.Regions[index];
+            DiffTone tone;
+            if (state.Status == MergeRegionStatus.Pending) tone = DiffTone.Conflict;
+            else if (IsStop(state) || state.Status == MergeRegionStatus.Edited) tone = DiffTone.Change;
+            else continue;
+            var run = _layout.Result[index];
+            marks.Add(new DiffOverviewMark(Math.Min(run.Start, lastRow), Math.Max(run.Count, 1), tone));
+        }
+        ResultRuler.Show(marks);
+    }
+
+    private void UpdateToolbar()
+    {
+        var shown = Model is not null;
+        var session = _session;
+        var conflicts = session.UnresolvedConflicts;
+        MergeCounter.Text = shown ? $"{Count(session.ChangeCount, "change")} · {(conflicts == 0 ? "no conflicts" : Count(conflicts, "conflict"))}" : "";
+        MergePreviousButton.IsEnabled = MergeNextButton.IsEnabled = shown && session.Regions.Any(IsStop);
+        ReapplyCurrentButton.IsEnabled = shown && session.CanReapply(MergeSide.Current);
+        ReapplyBothButton.IsEnabled = shown && session.CanReapply(null);
+        ReapplyIncomingButton.IsEnabled = shown && session.CanReapply(MergeSide.Incoming);
+        var simple = shown && session.SimpleConflictCount > 0;
+        ResolveSimpleButton.IsEnabled = simple;
+        ToolTip.SetTip(ResolveSimpleButton, simple ? "Resolve simple conflicts" : "No simple conflicts left");
+        AcceptCurrentButton.IsEnabled = AcceptIncomingButton.IsEnabled = shown && _canAccept;
+        ApplyMergeButton.IsEnabled = shown && session.IsComplete;
+        ToolTip.SetTip(ApplyMergeButton, session.IsComplete ? "Write the result to the file and mark it resolved" : "Resolve every conflict before applying");
+        RestoreGitResultItem.IsEnabled = shown;
+
+        static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+    }
+
+    // A narrow header keeps every action: the caption goes and the re-apply buttons keep only their arrows.
+    private void FitToolbar()
+    {
+        var available = MergeToolbar.Bounds.Width - MergeToolbar.Padding.Left - MergeToolbar.Padding.Right;
+        if (available <= 0) return;
+        if (!_compactToolbar)
+            _fullToolbarWidth = MergeToolbarItems.Children.Where(child => child.IsVisible).Sum(child => child.DesiredSize.Width)
+                + MergeToolbarItems.ColumnSpacing * (MergeToolbarItems.Children.Count - 1);
+        var compact = _fullToolbarWidth > available;
+        if (compact == _compactToolbar) return;
+        _compactToolbar = compact;
+        ReapplyCaption.IsVisible = !compact;
+        ReapplyCurrentButton.Content = compact ? "»" : "» Current";
+        ReapplyBothButton.Content = compact ? "»«" : "»« Both";
+        ReapplyIncomingButton.Content = compact ? "«" : "« Incoming";
+    }
+
+    private void Reveal(int row)
+    {
+        if (ResultEditor.FindDescendantOfType<ScrollViewer>() is not { } scroller || ResultEditor.Document.LineCount == 0) return;
+        row = Math.Clamp(row, 1, ResultEditor.Document.LineCount);
+        var document = ResultEditor.Document;
+        _ = Land();
+
+        async Task Land()
+        {
+            var landed = await DiffMotion.ScrollAsync(scroller, DiffScrollLink.ReadingOffset(ResultEditor, scroller, row));
+            // Wrapped rows measured on arrival can move the destination; keep it at the reading line while they settle.
+            if (landed && ResultEditor.WordWrap && ReferenceEquals(ResultEditor.Document, document)) DiffScrollLink.KeepReading(ResultEditor, scroller, row);
+        }
+    }
+}

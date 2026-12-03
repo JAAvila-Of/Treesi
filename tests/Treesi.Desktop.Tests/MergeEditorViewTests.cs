@@ -25,12 +25,12 @@ namespace Treesi.Desktop.Tests;
 public sealed class MergeEditorViewTests
 {
     private static readonly string[] Quiet = ["-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "-c", "core.editor=true"];
-    private const string OrdersPath = "src/Orders.cs";
+    internal const string OrdersPath = "src/Orders.cs";
 
     // Unchanged methods between and after the conflicts, so the file is taller than the editor.
-    private static readonly string Filler = string.Concat(Enumerable.Range(1, 40).Select(index => $"        public int Value{index}() => {index};\n"));
+    internal static readonly string Filler = string.Concat(Enumerable.Range(1, 40).Select(index => $"        public int Value{index}() => {index};\n"));
 
-    private static readonly string OrdersBase =
+    internal static readonly string OrdersBase =
         "namespace Playground.Orders\n{\n    public sealed class OrderService\n    {\n" +
         "        private readonly decimal _taxRate = 0.21m;\n\n" +
         "        public decimal Total(IReadOnlyList<decimal> lines)\n        {\n            var sum = 0m;\n" +
@@ -39,13 +39,13 @@ public sealed class MergeEditorViewTests
         "            return sum * (1 + _taxRate);\n        }\n\n" + Filler +
         "        public string Describe(int id) => $\"Order {id}\";\n\n" + Filler + "    }\n}\n";
 
-    private static readonly string OrdersIncoming = OrdersBase
+    internal static readonly string OrdersIncoming = OrdersBase
         .Replace("_taxRate = 0.21m;\n", "_taxRate = 0.21m;\n        private readonly decimal _discount = 0.10m;\n", StringComparison.Ordinal)
         .Replace("sum += line;", "sum += line * (1 - _discount);", StringComparison.Ordinal)
         .Replace("return sum * (1 + _taxRate);", "return Math.Round(sum * (1 + _taxRate), 2, MidpointRounding.AwayFromZero);", StringComparison.Ordinal)
         .Replace("$\"Order {id}\"", "$\"Order {id} (discount {_discount:P0})\"", StringComparison.Ordinal);
 
-    private static readonly string OrdersCurrent = OrdersBase
+    internal static readonly string OrdersCurrent = OrdersBase
         .Replace("_taxRate = 0.21m;", "_taxRate = 0.19m;", StringComparison.Ordinal)
         .Replace("if (line > 0)", "if (line >= 0)", StringComparison.Ordinal)
         .Replace("return sum * (1 + _taxRate);", "return decimal.Round(sum * (1 + _taxRate), 2);", StringComparison.Ordinal)
@@ -100,11 +100,12 @@ public sealed class MergeEditorViewTests
             var view = Get<MergeEditorView>(window, "MergeEditor");
             view.CurrentFolded.Test().BeFalse();
             view.IncomingFolded.Test().BeFalse();
-            var result = view.Result.Bounds.Width;
+            // The result pane is its editor and the overview ruler beside it.
+            var result = ResultPane(view);
             Math.Abs(result - 2 * view.CurrentSide.Bounds.Width).Test().BeLessThanOrEqualTo(4);
             Math.Abs(result - 2 * view.IncomingSide.Bounds.Width).Test().BeLessThanOrEqualTo(4);
-            // The channels between the panes stay narrow so the code keeps the width.
-            (view.CurrentSide.Bounds.Width + result + view.IncomingSide.Bounds.Width).Test().BeGreaterThan(view.Bounds.Width * 0.85);
+            // The channels between the panes stay narrow so the code keeps the width, even with two 16 px actions each.
+            (view.CurrentSide.Bounds.Width + result + view.IncomingSide.Bounds.Width).Test().BeGreaterThan(view.Bounds.Width * 0.83);
         }
         finally { window.Close(); }
     }
@@ -238,7 +239,7 @@ public sealed class MergeEditorViewTests
         static void WidestIsTheResult(MergeEditorView view)
         {
             foreach (var side in new TextEditor[] { view.CurrentSide, view.IncomingSide })
-                if (side.IsEffectivelyVisible) view.Result.Bounds.Width.Test().BeGreaterThanOrEqualTo(side.Bounds.Width - 1);
+                if (side.IsEffectivelyVisible) ResultPane(view).Test().BeGreaterThanOrEqualTo(side.Bounds.Width - 1);
         }
     }
 
@@ -365,7 +366,7 @@ public sealed class MergeEditorViewTests
     }
 
     // Two branches edit a C# file into three conflicts, with a change from each side that merges cleanly.
-    private static GitFixture Playground()
+    internal static GitFixture Playground()
     {
         var repo = new GitFixture();
         Directory.CreateDirectory(Path.Combine(repo.Root, "src"));
@@ -382,14 +383,14 @@ public sealed class MergeEditorViewTests
         return repo;
     }
 
-    private static async Task OpenConflict(MainWindow window, GitFixture repo)
+    internal static async Task OpenConflict(MainWindow window, GitFixture repo)
     {
         await OpenRecent(window, repo);
         await SelectFile(window, OrdersPath);
         Frame(window);
     }
 
-    private static async Task OpenRecent(MainWindow window, GitFixture repo)
+    internal static async Task OpenRecent(MainWindow window, GitFixture repo)
     {
         window.Show();
         Get<CheckBox>(window, "ReduceMotionToggle").IsChecked = true;
@@ -399,7 +400,7 @@ public sealed class MergeEditorViewTests
         await window.PendingRecentChanges;
     }
 
-    private static async Task SelectFile(MainWindow window, string path)
+    internal static async Task SelectFile(MainWindow window, string path)
     {
         var files = Get<FileTreeView>(window, "ChangedFiles");
         files.SelectedIndex = files.FileItems.Select((item, index) => (item, index)).Single(pair => pair.item.Path == path).index;
@@ -429,7 +430,7 @@ public sealed class MergeEditorViewTests
         return pixels.Format == PixelFormat.Rgba8888 ? Color.FromRgb(first, green, third) : Color.FromRgb(third, green, first);
     }
 
-    private static void Press(Window window, Key key)
+    internal static void Press(Window window, Key key)
     {
         window.KeyPress(key, RawInputModifiers.None, PhysicalKey.None, null);
         window.KeyRelease(key, RawInputModifiers.None, PhysicalKey.None, null);
@@ -446,9 +447,9 @@ public sealed class MergeEditorViewTests
         return (hue * 60 + 360) % 360;
     }
 
-    private static Color Resource(Window window, string key) => ((ISolidColorBrush)window.FindResource(window.ActualThemeVariant, key)!).Color;
+    internal static Color Resource(Window window, string key) => ((ISolidColorBrush)window.FindResource(window.ActualThemeVariant, key)!).Color;
 
-    private static void SaveFrame(Window window, string name)
+    internal static void SaveFrame(Window window, string name)
     {
         var directory = Path.Combine(TestContext.CurrentContext.WorkDirectory, "merge-editor");
         Directory.CreateDirectory(directory);
@@ -456,7 +457,7 @@ public sealed class MergeEditorViewTests
         frame!.Save(Path.Combine(directory, name), new PngBitmapEncoderOptions());
     }
 
-    private static MainWindow CreateWindow(string theme, double width, double height, IReadingPreferenceStore? reading = null)
+    internal static MainWindow CreateWindow(string theme, double width, double height, IReadingPreferenceStore? reading = null)
     {
         var git = new GitInspector();
         return new MainWindow(new InspectionService(git), null, new ThemeController(Avalonia.Application.Current!, new Preferences(theme)),
@@ -467,14 +468,14 @@ public sealed class MergeEditorViewTests
         { Width = width, Height = height };
     }
 
-    private static void Frame(Window window)
+    internal static void Frame(Window window)
     {
         Dispatcher.UIThread.RunJobs();
         using (window.CaptureRenderedFrame()) { }
         Dispatcher.UIThread.RunJobs();
     }
 
-    private static void Click(TopLevel root, Control control)
+    internal static void Click(TopLevel root, Control control)
     {
         Dispatcher.UIThread.RunJobs();
         using (root.CaptureRenderedFrame()) { }
@@ -486,12 +487,14 @@ public sealed class MergeEditorViewTests
         root.MouseUp(point, MouseButton.Left);
     }
 
-    private static T Get<T>(Window window, string name) where T : Control => window.FindControl<T>(name)!;
+    internal static T Get<T>(Window window, string name) where T : Control => window.FindControl<T>(name)!;
 
-    private static T Part<T>(UserControl view, string name) where T : Control => view.FindControl<T>(name)!;
+    internal static T Part<T>(UserControl view, string name) where T : Control => view.FindControl<T>(name)!;
+
+    private static double ResultPane(MergeEditorView view) => view.Result.Bounds.Width + Part<Control>(view, "ResultRuler").Bounds.Width;
 
     // Keeps the merge layout in memory, so a second window reads what the first one saved.
-    private sealed class MergeStore : IReadingPreferenceStore
+    internal sealed class MergeStore : IReadingPreferenceStore
     {
         public List<MergeLayoutPreference> Saved { get; } = [];
         public bool LoadWordWrap() => false;
@@ -500,7 +503,7 @@ public sealed class MergeEditorViewTests
         public bool SaveMergeLayout(MergeLayoutPreference layout) { Saved.Add(layout); return true; }
     }
 
-    private sealed class Preferences(string theme) : IThemePreferenceStore
+    internal sealed class Preferences(string theme) : IThemePreferenceStore
     {
         public string? Load() => theme;
         public bool Save(string themeId) => true;

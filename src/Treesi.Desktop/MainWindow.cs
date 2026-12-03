@@ -121,6 +121,7 @@ public sealed partial class MainWindow : Window
         KeyDown += async (_, args) =>
         {
             if (HandleReviewNavigation(args)) return;
+            if (!_graphVisible && !Required<Control>("HomeSurface").IsVisible && HandleMergeKeys(args)) return;
             if (!_graphVisible && !Required<Control>("HomeSurface").IsVisible && (args.KeyModifiers & KeyModifiers.Alt) != 0 && args.Key is Key.Up or Key.Down)
             {
                 NavigateBlock(args.Key == Key.Up ? -1 : 1); args.Handled = true; return;
@@ -333,7 +334,7 @@ public sealed partial class MainWindow : Window
                 _isOpeningWorkspace = false;
                 _files.IsEnabled = true;
                 _filter.IsEnabled = _snapshot is not null; _comparison.IsEnabled = _snapshot is not null;
-                Required<Button>("DiffOptionsButton").IsEnabled = _snapshot is not null;
+                Required<Button>("DiffOptionsButton").IsEnabled = _snapshot is not null && _conflictModel is null;
                 Required<Button>("CompareRevisionsButton").IsEnabled = _snapshot is not null && _revisions is not null;
                 Required<Button>("HistoryButton").IsEnabled = _snapshot is not null && _history is not null && _revisions is not null;
                 SetBusy(false);
@@ -516,7 +517,7 @@ public sealed partial class MainWindow : Window
             {
                 if (live) _search.IsEnabled = _findNext.IsEnabled = _currentDiff is not null;
                 SetBusy(false);
-                Required<Button>("DiffOptionsButton").IsEnabled = _snapshot is not null && !_isOpeningWorkspace && !_isComparingRevisions;
+                Required<Button>("DiffOptionsButton").IsEnabled = _snapshot is not null && !_isOpeningWorkspace && !_isComparingRevisions && _conflictModel is null;
             }
         }
     }

@@ -58,8 +58,11 @@ public sealed partial class MainWindow
     private void UpdateConflictChrome()
     {
         var resolve = Required<Button>("ResolveConflictButton");
-        resolve.IsVisible = _recentVisible && _snapshot?.MergeInProgress == true && ShownConflict() is not null;
+        var available = _recentVisible && _snapshot?.MergeInProgress == true && ShownConflict() is not null;
+        // The merge editor offers the same whole-file choice as Accept current and Accept incoming in its toolbar.
+        resolve.IsVisible = available && _conflictModel is null;
         resolve.IsEnabled = !_writeBusy && !_cancel.IsVisible;
+        if (_mergeEditor is not null) _mergeEditor.CanAccept = available && _conflictModel is not null && resolve.IsEnabled;
     }
 
     private MergeSource? SelectedMergeSource()

@@ -547,6 +547,39 @@
     <Setter Property="Background" Value="{DynamicResource Surface.Window}" /><Setter Property="MinHeight" Value="32" />
     <Setter Property="BorderThickness" Value="0,0,0,1" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="Padding" Value="6,2" />
   </Style>
+  <!-- Hosted in a window's comparison header, the merge toolbar is part of that row rather than a bar of its own. -->
+  <Style Selector="Border.merge-toolbar.hosted">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="0" />
+    <Setter Property="MinHeight" Value="0" /><Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="Button.merge-tool">
+    <Setter Property="MinHeight" Value="26" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="7,0" />
+    <Setter Property="FontSize" Value="11" /><Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.merge-tool.icon"><Setter Property="Width" Value="28" /><Setter Property="Padding" Value="0" /><Setter Property="FontSize" Value="13" /></Style>
+  <Style Selector="Button.merge-wand"><Setter Property="Foreground" Value="{DynamicResource Merge.ChangeMarker}" /></Style>
+  <Style Selector="Button.merge-apply"><Setter Property="Padding" Value="12,0" /><Setter Property="Margin" Value="4,0,0,0" /></Style>
+  <Style Selector="TextBlock.merge-caption">
+    <Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource Text.Subtle}" />
+    <Setter Property="VerticalAlignment" Value="Center" /><Setter Property="Margin" Value="8,0,2,0" />
+  </Style>
+  <Style Selector="TextBlock.merge-counter">
+    <Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+    <Setter Property="VerticalAlignment" Value="Center" /><Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" /><Setter Property="Margin" Value="8,0,4,0" />
+  </Style>
+  <!-- Channel actions: quiet glyphs that light up under the pointer; ✓ and a word merge's ✦ take the change colour. -->
+  <Style Selector="Button.merge-action">
+    <Setter Property="MinWidth" Value="0" /><Setter Property="MinHeight" Value="0" /><Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="4" /><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
+    <Setter Property="FontSize" Value="12" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.merge-action.applied"><Setter Property="Foreground" Value="{DynamicResource Merge.ChangeMarker}" /></Style>
+  <Style Selector="Button.merge-action:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface.Hover}" /><Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+  </Style>
   <Style Selector="Button.merge-pane-header">
     <Setter Property="Background" Value="{DynamicResource Diff.Gutter}" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="BorderThickness" Value="0,0,0,1" />

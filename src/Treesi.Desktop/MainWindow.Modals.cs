@@ -33,7 +33,8 @@ public sealed partial class MainWindow
         Register("BranchWritePanel", () => Required<Button>("OpenBranchActionsButton"), () => CloseRepositoryWritePanels());
         Register("RemoteSyncPanel", () => Required<Button>("OpenSyncButton"), () => CloseRepositoryWritePanels());
         Register("MergePanel", () => Required<Button>("OpenMergeButton"), () => CloseRepositoryWritePanels());
-        Register("ResolveConflictPanel", () => Required<Button>("ResolveConflictButton"), () => CloseRepositoryWritePanels());
+        Register("ResolveConflictPanel", () => _conflictModel is not null ? _mergeEditor.AcceptAnchor : Required<Button>("ResolveConflictButton"),
+            () => CloseRepositoryWritePanels());
         Register("StashPanel", () => Required<Button>("OpenStashButton"), () => CloseRepositoryWritePanels());
         foreach (var control in this.GetLogicalDescendants().OfType<Control>().Where(control => !string.IsNullOrEmpty(control.Name)))
             if (string.IsNullOrEmpty(AutomationProperties.GetAutomationId(control))) AutomationProperties.SetAutomationId(control, control.Name);

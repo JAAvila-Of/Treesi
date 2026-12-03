@@ -49,7 +49,7 @@ public sealed class ConflictAccessTests
             Get<Control>(window, "RecentHeader").IsVisible.Test().BeTrue();
             // "added.txt" comes first in the list; the review skips it and lands on the conflict.
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
-            Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
+            AcceptsWholeFiles(window, true);
             // A supported text conflict opens in the three-pane merge editor instead of the two-pane comparison.
             ShowsMergeEditor(window, "sample.txt");
         }
@@ -77,7 +77,7 @@ public sealed class ConflictAccessTests
             await Review(window);
             Get<Control>(window, "RecentHeader").IsVisible.Test().BeTrue();
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
-            Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
+            AcceptsWholeFiles(window, true);
             ShowsMergeEditor(window, "sample.txt");
         }
         finally { window.Close(); }
@@ -188,8 +188,8 @@ public sealed class ConflictAccessTests
             Get<TextBlock>(window, "ConflictBannerText").Text!.StartsWith("Rebase in progress", StringComparison.Ordinal).Test().BeTrue();
             await Review(window);
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
-            // Whole-file resolution from the comparison toolbar stays with merges until the merge editor's own toolbar takes it.
-            Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeFalse();
+            // Whole-file resolution stays with merges: the merge editor's Accept buttons are shown but unavailable.
+            AcceptsWholeFiles(window, false);
             // A rebase stops on a conflict too, and its conflict opens in the merge editor like a merge's.
             ShowsMergeEditor(window, "sample.txt");
             window.ShownConflictModel!.Operation.Test().Be(RepositoryOperationKind.Rebase);
@@ -444,7 +444,7 @@ public sealed class ConflictAccessTests
             Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
             Get<ToggleButton>(window, "ConflictFilterChip").Content.Test().Be("Conflicts (1)");
             Get<Button>(window, "NextConflictButton").IsVisible.Test().BeFalse();
-            Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
+            AcceptsWholeFiles(window, true);
             ShowsMergeEditor(window, "second.txt");
         }
         finally { window.Close(); }
@@ -468,7 +468,7 @@ public sealed class ConflictAccessTests
             files.SelectedFile!.Path.Test().Be("second.txt");
             Paths(window).Test().Be("second.txt");
             Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
-            Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
+            AcceptsWholeFiles(window, true);
             Get<TextBlock>(window, "EmptyTitle").Text.Test().NotBe("This file has no pending changes.");
             ShowsMergeEditor(window, "second.txt");
         }
@@ -574,7 +574,7 @@ public sealed class ConflictAccessTests
             // The resolved file stays listed, but the selection moves on to the remaining conflict.
             Paths(window).Test().Be("added.txt|sample.txt|second.txt");
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("second.txt");
-            Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
+            AcceptsWholeFiles(window, true);
             chip.IsVisible.Test().BeTrue();
             chip.IsChecked.Test().Be(false);
             chip.Content.Test().Be("Conflicts (1)");
@@ -654,13 +654,25 @@ public sealed class ConflictAccessTests
     private static async Task Resolve(MainWindow window, string path, bool keepCurrent = false)
     {
         Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be(path);
-        Click(window, Get<Button>(window, "ResolveConflictButton"));
-        Click(window, Get<Button>(window, keepCurrent ? "KeepCurrentButton" : "TakeIncomingButton"));
+        Click(window, Get<MergeEditorView>(window, "MergeEditor").FindControl<Button>(keepCurrent ? "AcceptCurrentButton" : "AcceptIncomingButton")!);
         await window.PendingWrite;
         var pending = Get<WorkingTreeConfirmation>(window, "ConflictConfirmation");
         pending.IsPending.Test().BeTrue();
         Click(window, pending.FindControl<Button>("ConfirmButton")!);
         await window.PendingWrite;
+    }
+
+    // In the merge editor, Accept current and Accept incoming in its toolbar take the place of the comparison's Resolve.
+    private static void AcceptsWholeFiles(MainWindow window, bool available)
+    {
+        Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeFalse();
+        var editor = Get<MergeEditorView>(window, "MergeEditor");
+        foreach (var name in new[] { "AcceptCurrentButton", "AcceptIncomingButton" })
+        {
+            var button = editor.FindControl<Button>(name)!;
+            button.IsEffectivelyVisible.Test().BeTrue();
+            button.IsEnabled.Test().Be(available);
+        }
     }
 
     // The selected conflict is shown in the three-pane merge editor, with the two-pane comparison hidden.

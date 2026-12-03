@@ -1,0 +1,448 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.NUnit;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using JAAvila.FluentOperations;
+using NUnit.Framework;
+using Treesi.Desktop.Merging;
+using Treesi.Domain;
+using Treesi.Tests;
+using static Treesi.Desktop.Tests.MergeEditorViewTests;
+
+namespace Treesi.Desktop.Tests;
+
+[TestFixture]
+public sealed class MergeEditorActionsTests
+{
+    [AvaloniaTest]
+    public async Task ChannelTakeIncomingResolvesTheConflict()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            Counter(view).Test().Be("2 changes · 3 conflicts");
+            var first = Conflicts(view)[0];
+            var incoming = view.Session.Regions[first].Region.Incoming;
+            Click(window, Action(view, MergeSide.Incoming, first, "Take incoming"));
+            Frame(window);
+            // The region shows the incoming text exactly, line breaks included.
+            (RegionText(view, first) == incoming).Test().BeTrue();
+            (view.Result.Text == view.Session.Result).Test().BeTrue();
+            view.Session.Regions[first].Status.Test().Be(MergeRegionStatus.Resolved);
+            Counter(view).Test().Be("2 changes · 2 conflicts");
+            var check = Action(view, MergeSide.Incoming, first, "Revert change");
+            check.Content.Test().Be("✓");
+            check.Bounds.Width.Test().BeGreaterThanOrEqualTo(16);
+            check.Bounds.Height.Test().BeGreaterThanOrEqualTo(16);
+            // The current side is still on offer: take it after the incoming one, or discard it.
+            Action(view, MergeSide.Current, first, "Take current").Content.Test().Be("»");
+            Action(view, MergeSide.Current, first, "Discard current").Content.Test().Be("×");
+            SaveFrame(window, "merge-actions-take-incoming.png");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ReapplyButtonsEnableOnlyAfterARevert()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var start = view.Result.Text;
+            Reapply(view).Select(button => button.IsEnabled).Test().BeSequenceEqualTo([false, false, false]);
+            var change = Index(view, state => state.Region.Kind == MergeRegionKind.Incoming);
+            Click(window, Action(view, MergeSide.Incoming, change, "Revert change"));
+            Frame(window);
+            (RegionText(view, change) == view.Session.Regions[change].Region.Base).Test().BeTrue();
+            // Current, both, incoming: only the side that has something reverted, and both, can re-apply.
+            Reapply(view).Select(button => button.IsEnabled).Test().BeSequenceEqualTo([false, true, true]);
+            Click(window, Part<Button>(view, "ReapplyIncomingButton"));
+            Frame(window);
+            (view.Result.Text == start).Test().BeTrue();
+            Reapply(view).Select(button => button.IsEnabled).Test().BeSequenceEqualTo([false, false, false]);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task WandResolvesOnlyTheSimpleConflict()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            wand.Content.Test().Be("✦");
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+            view.Session.SimpleConflictCount.Test().Be(2);
+            Click(window, wand);
+            Frame(window);
+            // The tax-rate line and the description merge word by word; both sides rewrote the same return statement,
+            // so that conflict stays for the person to decide.
+            view.Session.Regions.Count(state => state.Status == MergeRegionStatus.AutoResolved).Test().Be(2);
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            var pending = Index(view, state => state.Status == MergeRegionStatus.Pending);
+            view.Session.Regions[pending].Region.Current.Contains("decimal.Round", StringComparison.Ordinal).Test().BeTrue();
+            var first = Conflicts(view)[0];
+            (RegionText(view, first) == "        private readonly decimal _taxRate = 0.19m;\n        private readonly decimal _discount = 0.10m;\n").Test().BeTrue();
+            Counter(view).Test().Be("2 changes · 1 conflict");
+            wand.IsEnabled.Test().BeFalse();
+            ToolTip.GetTip(wand).Test().Be("No simple conflicts left");
+            ToolTip.GetShowOnDisabled(wand).Test().BeTrue();
+            // The word merge carries the wand's mark instead of ✓, and reverts from the channel like any other.
+            var mark = Action(view, MergeSide.Current, first, "Revert change");
+            mark.Content.Test().Be("✦");
+            Click(window, mark);
+            Frame(window);
+            view.Session.UnresolvedConflicts.Test().Be(2);
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task UndoCoversActionsAndTyping()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var start = view.Result.Text;
+            var first = Conflicts(view)[0];
+            Click(window, Action(view, MergeSide.Incoming, first, "Take incoming"));
+            Frame(window);
+            var taken = view.Result.Text;
+            Type(window, view, view.Session.Spans[first].Start + 4, "x");
+            view.Result.Text.Test().NotBe(taken);
+            (view.Result.Text == view.Session.Result).Test().BeTrue();
+            // The editor's own undo is off: every step goes through the merge history.
+            view.Result.Document.UndoStack.SizeLimit.Test().Be(0);
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            (view.Result.Text == taken).Test().BeTrue();
+            view.Result.CaretOffset.Test().Be(view.Session.Spans[first].Start + 4);
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            (view.Result.Text == start).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(3);
+            view.Result.CaretOffset.Test().Be(view.Session.Spans[first].Start);
+            // Redo walks forward again, and an undone step the person replaces with another is gone.
+            Chord(window, Key.Y, RawInputModifiers.Control);
+            (view.Result.Text == taken).Test().BeTrue();
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            Click(window, Part<Button>(view, "ResolveSimpleButton"));
+            Frame(window);
+            Chord(window, Key.Y, RawInputModifiers.Control);
+            view.Session.Regions.Count(state => state.Status == MergeRegionStatus.AutoResolved).Test().Be(2);
+            view.Session.Regions[first].Status.Test().NotBe(MergeRegionStatus.Resolved);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task HandEditResolvesTheRegion()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var start = view.Result.Text;
+            var second = Conflicts(view)[1];
+            var at = view.Session.Spans[second].Start + 12;
+            Type(window, view, at, "y");
+            window.KeyTextInput("z");
+            Frame(window);
+            view.Session.UnresolvedConflicts.Test().Be(2);
+            Counter(view).Test().Be("2 changes · 2 conflicts");
+            view.Session.Regions[second].Status.Test().Be(MergeRegionStatus.Edited);
+            (view.Result.Text == start.Insert(at, "yz")).Test().BeTrue();
+            (view.Result.Text == view.Session.Result).Test().BeTrue();
+            // Keys typed within a second in one region are one step.
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            (view.Result.Text == start).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(3);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AltArrowsNavigateAndTake()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var stops = Enumerable.Range(0, view.Session.Regions.Count).Where(index => view.Session.Regions[index].Region.Kind != MergeRegionKind.Unchanged).ToArray();
+            var second = Conflicts(view)[1];
+            view.Result.TextArea.Focus();
+            // Changes and conflicts are stops in file order, starting after the caret.
+            Chord(window, Key.Down, RawInputModifiers.Alt);
+            view.Result.CaretOffset.Test().Be(view.Session.Spans[stops[0]].Start);
+            for (var step = 1; step <= Array.IndexOf(stops, second); step++) Chord(window, Key.Down, RawInputModifiers.Alt);
+            view.Result.CaretOffset.Test().Be(view.Session.Spans[second].Start);
+            Chord(window, Key.Right, RawInputModifiers.Alt);
+            view.Session.Regions[second].Taken.Test().BeSequenceEqualTo([MergeSide.Incoming]);
+            (RegionText(view, second) == view.Session.Regions[second].Region.Incoming).Test().BeTrue();
+            // Alt+Left adds the current side after it, in the order taken.
+            Chord(window, Key.Left, RawInputModifiers.Alt);
+            view.Session.Regions[second].Taken.Test().BeSequenceEqualTo([MergeSide.Incoming, MergeSide.Current]);
+            Chord(window, Key.Up, RawInputModifiers.Alt);
+            view.Result.CaretOffset.Test().Be(view.Session.Spans[stops[Array.IndexOf(stops, second) - 1]].Start);
+            // The comparison's block navigation is not used while the merge editor is shown.
+            Get<TextBlock>(window, "BlockPosition").IsVisible.Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task RestoreGitsResultIsUndoable()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var start = view.Result.Text;
+            Click(window, Action(view, MergeSide.Incoming, Conflicts(view)[0], "Take incoming"));
+            Type(window, view, view.Session.Spans[Conflicts(view)[1]].Start, "edit");
+            var worked = view.Result.Text;
+            Part<MenuItem>(view, "RestoreGitResultItem").Header.Test().Be("Restore Git's result");
+            Part<MenuItem>(view, "RestoreGitResultItem").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Frame(window);
+            (view.Result.Text == start).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(3);
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            (view.Result.Text == worked).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(1);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ApplyIsDisabledUntilNoConflicts()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var apply = Part<Button>(view, "ApplyMergeButton");
+            var requests = 0;
+            view.ApplyRequested += (_, _) => requests++;
+            apply.IsEnabled.Test().BeFalse();
+            foreach (var conflict in Conflicts(view))
+            {
+                apply.IsEnabled.Test().BeFalse();
+                Click(window, Action(view, MergeSide.Current, conflict, "Take current"));
+                Frame(window);
+            }
+            Counter(view).Test().Be("2 changes · no conflicts");
+            view.Session.IsComplete.Test().BeTrue();
+            apply.IsEnabled.Test().BeTrue();
+            Click(window, apply);
+            requests.Test().Be(1);
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            apply.IsEnabled.Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ToolbarTakesTheComparisonHeader()
+    {
+        foreach (var (theme, width, height) in new[] { ("dark", 1400d, 800d), ("light", 900d, 560d) })
+        {
+            using var repo = Playground();
+            var window = CreateWindow(theme, width, height);
+            try
+            {
+                await OpenConflict(window, repo);
+                var view = Get<MergeEditorView>(window, "MergeEditor");
+                var toolbar = Part<Control>(view, "MergeToolbar");
+                var names = Part<Panel>(view, "MergeToolbarItems").Children.Select(child => child.Name).ToArray();
+                names.Test().BeSequenceEqualTo(["MergePreviousButton", "MergeNextButton", "ReapplyCaption", "ReapplyCurrentButton", "ReapplyBothButton",
+                    "ReapplyIncomingButton", "ResolveSimpleButton", "AcceptCurrentButton", "AcceptIncomingButton", "MergeOptionsButton", "MergeCounter", "ApplyMergeButton"]);
+                Part<TextBlock>(view, "ReapplyCaption").Text.Test().Be("Without conflicts:");
+                // One row: the merge actions replace the diff layout, block navigation and Resolve in the comparison header.
+                toolbar.IsEffectivelyVisible.Test().BeTrue();
+                toolbar.FindAncestorOfType<Border>()!.Name.Test().Be("ComparisonToolbar");
+                foreach (var name in new[] { "DiffModeSelector", "BlockPosition", "PreviousBlockButton", "NextBlockButton", "ResolveConflictButton" })
+                    Get<Control>(window, name).IsEffectivelyVisible.Test().BeFalse();
+                Get<Button>(window, "DiffOptionsButton").IsEnabled.Test().BeFalse();
+                var wrap = Get<Control>(window, "WrapLinesToggle");
+                wrap.IsEffectivelyVisible.Test().BeTrue();
+                var apply = Part<Button>(view, "ApplyMergeButton");
+                apply.IsEffectivelyVisible.Test().BeTrue();
+                // Nothing in the bar runs into the wrap switch, and the code starts right under the header.
+                var applyRight = apply.TranslatePoint(new Point(apply.Bounds.Width, 0), wrap)!.Value.X;
+                applyRight.Test().BeLessThanOrEqualTo(0);
+                Math.Abs(apply.TranslatePoint(default, wrap)!.Value.Y + apply.Bounds.Height / 2 - wrap.Bounds.Height / 2).Test().BeLessThanOrEqualTo(2);
+                view.Result.TranslatePoint(default, view)!.Value.Y.Test().BeLessThanOrEqualTo(26);
+                SaveFrame(window, $"merge-toolbar-{theme}-{width:0}.png");
+
+                // Accept opens the whole-file confirmation the Resolve panel used, for the side chosen.
+                Click(window, Part<Button>(view, "AcceptIncomingButton"));
+                Get<WorkingTreeConfirmation>(window, "ConflictConfirmation").IsPending.Test().BeTrue();
+                Get<Control>(window, "ResolveConflictPanel").IsVisible.Test().BeTrue();
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task OverviewShowsConflictMarks()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var ruler = Part<DiffOverviewRuler>(view, "ResultRuler");
+            ruler.IsEffectivelyVisible.Test().BeTrue();
+            ruler.Marks.Count(mark => mark.Tone == DiffTone.Conflict).Test().Be(3);
+            ruler.Marks.Count(mark => mark.Tone == DiffTone.Change).Test().Be(2);
+            DiffColors.Marker(DiffTone.Conflict).Test().Be("Merge.ConflictMarker");
+            DiffColors.Marker(DiffTone.Change).Test().Be("Merge.ChangeMarker");
+            // A click on the last conflict's mark jumps there.
+            var last = Conflicts(view)[^1];
+            var mark = ruler.Marks.Where(mark => mark.Tone == DiffTone.Conflict).Last();
+            mark.FirstRow.Test().Be(view.Layout.Result[last].Start);
+            var span = ruler.MarkSpan(mark)!.Value;
+            var point = ruler.TranslatePoint(new Point(ruler.Bounds.Width / 2, span.Top + span.Height / 2), window)!.Value;
+            window.MouseMove(point); window.MouseDown(point, MouseButton.Left); window.MouseUp(point, MouseButton.Left);
+            await DiffMotion.Pending;
+            Frame(window);
+            view.Result.TextArea.Caret.Line.Test().Be(view.Layout.Result[last].Start);
+            // Taking a side turns its mark from conflict to change.
+            Click(window, Action(view, MergeSide.Incoming, last, "Take incoming"));
+            ruler.Marks.Count(mark => mark.Tone == DiffTone.Conflict).Test().Be(2);
+            ruler.Marks.Count(mark => mark.Tone == DiffTone.Change).Test().Be(3);
+        }
+        finally { window.Close(); }
+    }
+
+    [Test]
+    public void TypingWithinASecondInOneRegionIsOneStep()
+    {
+        var clock = new ManualClock();
+        var history = new MergeHistory(clock);
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\n", "a\n", "a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "b\n", "c\n", "d\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "e\n", "e\n", "e\n")], MergeSourceMode.Exact);
+        var start = MergeSession.Start(model);
+        history.Reset(start);
+        history.CanUndo.Test().BeFalse();
+        var one = start.Edit(1, 1, "b1\n");
+        history.Type(one, 1);
+        clock.Advance(TimeSpan.FromMilliseconds(900));
+        var two = one.Edit(1, 1, "b12\n");
+        history.Type(two, 1);
+        // A pause longer than the burst, or another region, starts a new step.
+        clock.Advance(TimeSpan.FromMilliseconds(1100));
+        var three = two.Edit(1, 1, "b123\n");
+        history.Type(three, 1);
+        var four = three.Edit(0, 0, "a!\n");
+        history.Type(four, 0);
+        history.Undo().Test().BeSameAs(three);
+        history.Undo().Test().BeSameAs(two);
+        history.Undo().Test().BeSameAs(start);
+        history.Undo().Test().BeNull();
+        history.Redo().Test().BeSameAs(two);
+        // An action after an undo drops what could be redone.
+        var taken = two.Toggle(1);
+        history.Push(taken);
+        history.Redo().Test().BeNull();
+        history.Undo().Test().BeSameAs(two);
+    }
+
+    [Test]
+    public void HandEditsMapToTheRegionsTheyTouch()
+    {
+        // Regions: "a\n" (0-2), "" (2), "bb\n" (2-5), "c" (5-6).
+        (int, int)[] spans = [(0, 2), (2, 0), (2, 3), (5, 1)];
+        MergeEditorView.Touched(spans, 0, 0).Test().Be((0, 0));
+        // Typing at the start of a line belongs to that line's region, not to an empty region before it.
+        MergeEditorView.Touched(spans, 2, 0).Test().Be((2, 2));
+        MergeEditorView.Touched(spans, 1, 2).Test().Be((0, 2));
+        MergeEditorView.Touched(spans, 4, 2).Test().Be((2, 3));
+        // Appending at the very end belongs to the last region.
+        MergeEditorView.Touched(spans, 6, 0).Test().Be((3, 3));
+    }
+
+    private static string Counter(MergeEditorView view) => Part<TextBlock>(view, "MergeCounter").Text!;
+
+    private static Button[] Reapply(MergeEditorView view) =>
+        [Part<Button>(view, "ReapplyCurrentButton"), Part<Button>(view, "ReapplyBothButton"), Part<Button>(view, "ReapplyIncomingButton")];
+
+    private static int[] Conflicts(MergeEditorView view) =>
+        Enumerable.Range(0, view.Session.Regions.Count).Where(index => view.Session.Regions[index].Region.Kind == MergeRegionKind.Conflict).ToArray();
+
+    private static int Index(MergeEditorView view, Func<MergeRegionState, bool> match) =>
+        Enumerable.Range(0, view.Session.Regions.Count).Single(index => match(view.Session.Regions[index]));
+
+    private static string RegionText(MergeEditorView view, int region)
+    {
+        var (start, length) = view.Session.Spans[region];
+        return view.Result.Document.GetText(start, length);
+    }
+
+    // The channel action for a region, shown on screen and labelled for assistive technology. Only regions on screen
+    // have actions, so the result scrolls to the region first when it is out of view.
+    private static Button Action(MergeEditorView view, MergeSide side, int region, string name)
+    {
+        var gutter = Part<MergeGutter>(view, side == MergeSide.Current ? "CurrentGutter" : "IncomingGutter");
+        if (gutter.Action(region, name) is null)
+        {
+            view.Result.ScrollToLine(view.Layout.Result[region].Start);
+            Frame((Window)TopLevel.GetTopLevel(view)!);
+        }
+        var button = gutter.Action(region, name);
+        button.Test().NotBeNull();
+        Avalonia.Automation.AutomationProperties.GetName(button!).Test().Be(name);
+        return button!;
+    }
+
+    private static void Type(Window window, MergeEditorView view, int offset, string text)
+    {
+        Frame(window);
+        view.Result.TextArea.Focus().Test().BeTrue();
+        view.Result.CaretOffset = offset;
+        window.KeyTextInput(text);
+        Frame(window);
+    }
+
+    private static void Chord(Window window, Key key, RawInputModifiers modifiers)
+    {
+        window.KeyPress(key, modifiers, PhysicalKey.None, null);
+        window.KeyRelease(key, modifiers, PhysicalKey.None, null);
+        Frame(window);
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public void Advance(TimeSpan by) => _now += by;
+        public override DateTimeOffset GetUtcNow() => _now;
+    }
+}

@@ -192,7 +192,7 @@ public sealed partial class MainWindow
     {
         _files.IsEnabled = enabled;
         _filter.IsEnabled = _comparison.IsEnabled = enabled && _snapshot is not null;
-        Required<Button>("DiffOptionsButton").IsEnabled = enabled && _snapshot is not null;
+        Required<Button>("DiffOptionsButton").IsEnabled = enabled && _snapshot is not null && _conflictModel is null;
         Required<Button>("CompareRevisionsButton").IsEnabled = enabled && _snapshot is not null && _revisions is not null;
         Required<Button>("HistoryButton").IsEnabled = enabled && _snapshot is not null && _history is not null && _revisions is not null;
     }

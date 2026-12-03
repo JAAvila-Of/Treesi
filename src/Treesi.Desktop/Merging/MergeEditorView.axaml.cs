@@ -35,7 +35,8 @@ public sealed partial class MergeEditorView : UserControl
     private MergeLayout _layout = MergeLayout.Create(Empty);
     private FragmentLanguage _language = FragmentLanguage.Plain;
     private double _sideWidth = MergeLayoutPreference.Default.MergeSideWidth;
-    private bool _currentFolded, _incomingFolded, _compactPending, _settingResult, _colouringResult;
+    private readonly DispatcherTimer _recolour = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    private bool _currentFolded, _incomingFolded, _compactPending, _settingResult;
     private MergeSide? _dragging;
 
     public MergeEditorView()
@@ -62,8 +63,12 @@ public sealed partial class MergeEditorView : UserControl
         IncomingFoldStrip.Click += (_, _) => Fold(MergeSide.Incoming, false);
         AttachGrip(CurrentGrip, MergeSide.Current);
         AttachGrip(IncomingGrip, MergeSide.Incoming);
-        MergeToolbarItems.Children.CollectionChanged += (_, _) => MergeToolbar.IsVisible = MergeToolbarItems.Children.Count > 0;
         ResultEditor.TextChanged += (_, _) => RecolourResult();
+        _recolour.Tick += (_, _) =>
+        {
+            _recolour.Stop();
+            _resultColors.SetTokens(Tokens(ResultEditor.Text));
+        };
         ActualThemeVariantChanged += (_, _) =>
         {
             foreach (var editor in new TextEditor[] { CurrentEditor, ResultEditor, IncomingEditor }) editor.TextArea.TextView.Redraw();
@@ -75,12 +80,13 @@ public sealed partial class MergeEditorView : UserControl
             if (args.NewSize.Width < CompactWidth) { _currentFolded = _incomingFolded = true; ApplyLayout(); }
         };
         ApplyLayout();
+        InitializeActions();
     }
 
     /// <summary>The decisions shown, from which the result text was built.</summary>
     public MergeSession Session => _session;
 
-    /// <summary>Raised when the view shows another session.</summary>
+    /// <summary>Raised when the view shows another session: a new conflict, an action, a hand edit, undo or redo.</summary>
     public event EventHandler<MergeSession>? SessionChanged;
 
     /// <summary>The text that will be saved, editable by hand.</summary>
@@ -135,14 +141,13 @@ public sealed partial class MergeEditorView : UserControl
         var incoming = string.Concat(regions.Select(state => state.Region.Incoming));
         _currentColors.SetText(current, Tokens(current));
         _incomingColors.SetText(incoming, Tokens(incoming));
+        _recolour.Stop();
         _settingResult = true;
         try { _resultColors.SetText(session.Result, Tokens(session.Result)); }
         finally { _settingResult = false; }
         // Undo starts at the text shown, never at the previous file.
-        ResultEditor.Document.UndoStack.ClearAll();
-        _currentDecoration.Show(session, _layout); _resultDecoration.Show(session, _layout); _incomingDecoration.Show(session, _layout);
-        CurrentGutter.Show(session, _layout); IncomingGutter.Show(session, _layout);
-        CurrentFoldMarks.Show(session, _layout, MergeSide.Current); IncomingFoldMarks.Show(session, _layout, MergeSide.Incoming);
+        ResetActions(session);
+        ShowSession();
         foreach (var editor in new TextEditor[] { CurrentEditor, ResultEditor, IncomingEditor }) editor.ScrollToHome();
         _scroll.Hold(0, 0, 0);
         StartFolded();
@@ -155,29 +160,29 @@ public sealed partial class MergeEditorView : UserControl
         if (Model is null) return;
         Model = null;
         _session = Empty; _layout = MergeLayout.Create(Empty);
+        _recolour.Stop();
         _currentColors.SetText(""); _incomingColors.SetText("");
         _settingResult = true;
         try { _resultColors.SetText(""); }
         finally { _settingResult = false; }
-        ResultEditor.Document.UndoStack.ClearAll();
+        ResetActions(Empty);
         foreach (var decoration in new[] { _currentDecoration, _resultDecoration, _incomingDecoration }) decoration.Clear();
         CurrentGutter.Show(null, null); IncomingGutter.Show(null, null);
         CurrentFoldMarks.Show(null, null, MergeSide.Current); IncomingFoldMarks.Show(null, null, MergeSide.Incoming);
+        ResultRuler.Show(Array.Empty<DiffOverviewMark>());
+        UpdateToolbar();
     }
 
     private IReadOnlyDictionary<int, IReadOnlyList<CodeToken>> Tokens(string text) =>
         FileSyntaxColors.ReadLocalTokens(_language, text, CancellationToken.None);
 
-    // Hand edits shift rows, so the result's syntax colours are read again once typing pauses for a frame.
+    // Edits shift rows, so the result's syntax colours are read again once the text has rested for a moment: one
+    // reading per pause in typing, never one per key.
     private void RecolourResult()
     {
-        if (_settingResult || _colouringResult) return;
-        _colouringResult = true;
-        Dispatcher.UIThread.Post(() =>
-        {
-            _colouringResult = false;
-            _resultColors.SetTokens(Tokens(ResultEditor.Text));
-        }, DispatcherPriority.Background);
+        if (_settingResult) return;
+        _recolour.Stop();
+        _recolour.Start();
     }
 
     private void ShowHeaders(ConflictModel model)

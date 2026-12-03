@@ -11,8 +11,9 @@ namespace Treesi.Desktop;
 public sealed record DiffOverviewMark(int FirstRow, int RowCount, DiffTone Tone);
 
 /// <summary>
-/// A narrow strip beside a diff editor. It marks where blocks were modified, added or deleted across the whole document
-/// with quiet ticks, shades the visible part, and moves the caret to the start of the row a person chooses.
+/// A narrow strip beside a diff or merge editor. It marks where blocks were modified, added or deleted, or where a
+/// merge has conflicts and changes, across the whole document with quiet ticks, shades the visible part, and moves the
+/// caret to the start of the row a person chooses.
 /// </summary>
 public sealed class DiffOverviewRuler : Control
 {
@@ -65,6 +66,13 @@ public sealed class DiffOverviewRuler : Control
                 marks[^1] = last with { RowCount = last.RowCount + 1 };
             else marks.Add(new(row, 1, kind));
         }
+        _marks = marks;
+        InvalidateVisual();
+    }
+
+    /// <summary>Shows marks that are already grouped, such as one per merge region.</summary>
+    internal void Show(IReadOnlyList<DiffOverviewMark> marks)
+    {
         _marks = marks;
         InvalidateVisual();
     }

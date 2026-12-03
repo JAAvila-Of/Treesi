@@ -2,9 +2,35 @@
              xmlns:local="using:Treesi.Desktop" xmlns:merging="using:Treesi.Desktop.Merging"
              x:Class="Treesi.Desktop.Merging.MergeEditorView" Background="{DynamicResource Diff.Canvas}" ClipToBounds="True">
   <Grid RowDefinitions="Auto,*">
-    <!-- One row of merge actions. It stays collapsed until it holds any, so an empty bar never takes space from the code. -->
-    <Border x:Name="MergeToolbar" Classes="merge-toolbar" IsVisible="False">
-      <StackPanel x:Name="MergeToolbarItems" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" />
+    <!-- One row of merge actions. A window hosts it in its own comparison header, so the code keeps this row too. -->
+    <Border x:Name="MergeToolbar" Classes="merge-toolbar">
+      <Grid x:Name="MergeToolbarItems" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="2" VerticalAlignment="Center">
+        <Button x:Name="MergePreviousButton" Content="↑" Classes="quiet icon merge-tool" AutomationProperties.Name="Previous change" ToolTip.Tip="Previous change or conflict (Alt+Up)" />
+        <Button x:Name="MergeNextButton" Grid.Column="1" Content="↓" Classes="quiet icon merge-tool" AutomationProperties.Name="Next change" ToolTip.Tip="Next change or conflict (Alt+Down)" />
+        <TextBlock x:Name="ReapplyCaption" Grid.Column="2" Text="Without conflicts:" Classes="merge-caption" />
+        <Button x:Name="ReapplyCurrentButton" Grid.Column="3" Content="» Current" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Re-apply current changes" ToolTip.Tip="Re-apply the reverted changes from the current side" />
+        <Button x:Name="ReapplyBothButton" Grid.Column="4" Content="»« Both" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Re-apply changes from both sides" ToolTip.Tip="Re-apply the reverted changes from both sides" />
+        <Button x:Name="ReapplyIncomingButton" Grid.Column="5" Content="« Incoming" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Re-apply incoming changes" ToolTip.Tip="Re-apply the reverted changes from the incoming side" />
+        <Button x:Name="ResolveSimpleButton" Grid.Column="6" Content="✦" Classes="quiet icon merge-tool merge-wand" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Resolve simple conflicts" ToolTip.Tip="Resolve simple conflicts" />
+        <Button x:Name="AcceptCurrentButton" Grid.Column="7" Content="Accept current" Classes="quiet merge-tool" IsEnabled="False"
+                AutomationProperties.Name="Accept current" ToolTip.Tip="Keep the whole current file" />
+        <Button x:Name="AcceptIncomingButton" Grid.Column="8" Content="Accept incoming" Classes="quiet merge-tool" IsEnabled="False"
+                AutomationProperties.Name="Accept incoming" ToolTip.Tip="Take the whole incoming file" />
+        <Button x:Name="MergeOptionsButton" Grid.Column="9" Content="⋯" Classes="quiet icon merge-tool" AutomationProperties.Name="Merge options" ToolTip.Tip="More merge actions">
+          <Button.Flyout>
+            <MenuFlyout Placement="BottomEdgeAlignedRight">
+              <MenuItem x:Name="RestoreGitResultItem" Header="Restore Git's result" />
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
+        <TextBlock x:Name="MergeCounter" Grid.Column="10" Classes="merge-counter" AutomationProperties.LiveSetting="Polite" />
+        <Button x:Name="ApplyMergeButton" Grid.Column="11" Content="Apply" Classes="primary merge-tool merge-apply" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Apply the result" ToolTip.Tip="Resolve every conflict before applying" />
+      </Grid>
     </Border>
     <Grid x:Name="MergePanes" Grid.Row="1" ColumnDefinitions="*,Auto,2*,Auto,*" RowDefinitions="24,*">
       <Button x:Name="CurrentHeader" Classes="merge-pane-header side" ToolTip.ShowDelay="350">
@@ -34,7 +60,8 @@
       <Border x:Name="ResultHeader" Grid.Column="2" Classes="merge-pane-header-static">
         <TextBlock x:Name="ResultHeaderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
       </Border>
-      <local:CodeEditor x:Name="ResultEditor" LineNumbersForeground="{DynamicResource Text.Subtle}" Grid.Column="2" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Merge result" />
+      <local:CodeEditor x:Name="ResultEditor" LineNumbersForeground="{DynamicResource Text.Subtle}" Grid.Column="2" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Merge result" Margin="0,0,12,0" />
+      <local:DiffOverviewRuler x:Name="ResultRuler" Grid.Column="2" Grid.Row="1" Width="12" HorizontalAlignment="Right" Background="{DynamicResource Diff.Canvas}" />
 
       <Border x:Name="IncomingChannelHeader" Grid.Column="3" Classes="merge-channel-header" />
       <merging:MergeGutter x:Name="IncomingGutter" Grid.Column="3" Grid.Row="1" Side="Incoming" />

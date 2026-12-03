@@ -662,23 +662,21 @@ public sealed class LocalGitWorkflowTests
             AutomationProperties.GetName(merge.FindControl<Control>("IncomingHeader")!).Test().Be("Incoming · topic/merge " + incoming[..7]);
             Get<TabStrip>(window, "RecentDiffModes").IsEffectivelyVisible.Test().BeFalse();
             Get<Border>(window, "DiffSurface").Bounds.Height.Test().BeGreaterThan(300);
-            // Whole-file resolution is still reached from the comparison toolbar.
-            Click(window, Get<Button>(window, "ResolveConflictButton"));
+            // Whole-file resolution is reached from the merge editor's toolbar, which takes Resolve's place in the header.
+            Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeFalse();
             repo.Write("sample.txt", "edited during review\n");
-            await ConfirmWrite(window, "TakeIncomingButton", "ConflictConfirmation");
+            await ConfirmAccept(window, "AcceptIncomingButton");
             Get<TextBlock>(window, "ConflictError").Text!.Contains("working file changed", StringComparison.Ordinal).Test().BeTrue();
             File.ReadAllText(Path.Combine(repo.Root, "sample.txt")).Test().Be("edited during review\n");
             ModalTestActions.Dismiss(window);
             Click(window, Get<Button>(window, "RecentRefreshButton"));
             await window.PendingInspection;
             await SelectFile(window, "sample.txt");
-            Click(window, Get<Button>(window, "ResolveConflictButton"));
-            await ConfirmWrite(window, "TakeIncomingButton", "ConflictConfirmation");
+            await ConfirmAccept(window, "AcceptIncomingButton");
             repo.Git("show", ":sample.txt").ReplaceLineEndings("\n").Test().Be("incoming first\n");
 
             await SelectFile(window, "second.txt");
-            Click(window, Get<Button>(window, "ResolveConflictButton"));
-            await ConfirmWrite(window, "KeepCurrentButton", "ConflictConfirmation");
+            await ConfirmAccept(window, "AcceptCurrentButton");
             repo.Git("show", ":second.txt").ReplaceLineEndings("\n").Test().Be("current second\n");
             repo.Git("ls-files", "-u").Test().Be("");
             await Write(window, "OpenMergeButton");
@@ -807,6 +805,17 @@ public sealed class LocalGitWorkflowTests
     private static async Task Write(MainWindow window, string name)
     {
         Click(window, Get<Button>(window, name));
+        await window.PendingWrite;
+    }
+
+    // Accept current or Accept incoming in the merge editor's toolbar asks for the confirmation Resolve used to.
+    private static async Task ConfirmAccept(MainWindow window, string button)
+    {
+        Click(window, Get<MergeEditorView>(window, "MergeEditor").FindControl<Button>(button)!);
+        await window.PendingWrite;
+        var pending = Get<WorkingTreeConfirmation>(window, "ConflictConfirmation");
+        pending.IsPending.Test().BeTrue();
+        Click(window, pending.FindControl<Button>("ConfirmButton")!);
         await window.PendingWrite;
     }
 

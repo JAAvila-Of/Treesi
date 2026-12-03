@@ -293,9 +293,9 @@
             </StackPanel>
           </Grid>
           <Border x:Name="ComparisonToolbar" Grid.Row="1" Background="{DynamicResource Surface.Window}" BorderThickness="0,1,0,1" BorderBrush="{DynamicResource Border.Default}" Padding="6,3">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="5">
+            <Grid x:Name="ComparisonToolbarItems" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="5">
               <Button x:Name="ToggleFilesButton" AutomationProperties.AutomationId="ToggleFilesButton" Content="☰" Classes="quiet icon" Width="30" AutomationProperties.Name="Hide file panel" ToolTip.Tip="Show or hide files (Ctrl+B)" />
-              <Grid Grid.Column="1" MinWidth="192">
+              <Grid x:Name="ComparisonSelectors" Grid.Column="1" MinWidth="192">
               <TabStrip x:Name="RecentDiffModes" MinWidth="210" VerticalAlignment="Center" Classes="diff-modes recent-diff-modes" SelectedIndex="0" IsVisible="False" AutomationProperties.Name="Live comparison">
                 <TabStrip.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></TabStrip.ItemsPanel>
                 <TabStripItem Content="Unstaged" ToolTip.Tip="Compare the working files with the staging area" />
