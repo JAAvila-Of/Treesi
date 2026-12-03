@@ -71,7 +71,8 @@ public sealed partial class GitInspector : IRecentChangesReader
         var args = new List<string> { "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=all" };
         if (paths.Length > 0) { args.Add("--"); args.AddRange(paths); }
         var output = await RunAsync(root, args, cancellationToken);
-        var changed = StatusParser.Parse(output.Output);
+        // Only the files Git reported now are read again; retained files keep the counts they had.
+        var changed = await CountConflictBlocksAsync(root, StatusParser.Parse(output.Output), cancellationToken);
         var kind = target.GitDirectory is { } directory ? ReadOperationKind(directory) : RepositoryOperationKind.None;
         if (paths.Length == 0) return new(root, null, changed) { Operation = OperationState(kind, changed.Count(file => file.IsConflicted)) };
         var retained = previous!.Files.Where(file => !paths.Any(path => Affects(path, file.Path) || file.OriginalPath is { } old && Affects(path, old)));

@@ -12,7 +12,11 @@ public static partial class DiffSourceMap
     /// Builds the unified view from the parsed hunks. Git's file header is left out because the viewer already names the file,
     /// and each hunk header becomes a quiet separator that says how many unchanged lines it skips.
     /// </summary>
-    /// <remarks><see cref="DiffDocument.HunkLines"/> holds the navigation rows: one per hunk, or one per change run with full context.</remarks>
+    /// <remarks>
+    /// <see cref="DiffDocument.HunkLines"/> holds the navigation rows, one per run of changed lines in every context mode,
+    /// so nearby edits that Git keeps in one hunk are still separate blocks. <see cref="DiffDocument.HunkStarts"/> keeps
+    /// the hunks for actions that work on them.
+    /// </remarks>
     public static DiffDocument UnifiedDocument(FileDiff diff)
     {
         var text = new System.Text.StringBuilder();
@@ -23,7 +27,7 @@ public static partial class DiffSourceMap
         {
             // Without hunks, keep only what Git says about the file itself, such as a mode change or binary content.
             var kept = string.Join('\n', diff.Patch.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Where(line => !IsFileHeader(line)));
-            return new(kept, rows, hunks, changes, separators, kinds);
+            return new(kept, rows, changes, changes, separators, kinds, HunkStarts: hunks);
         }
         for (var index = 0; index < diff.Hunks.Count; index++)
         {
@@ -53,7 +57,7 @@ public static partial class DiffSourceMap
             }
             if (changing) Close();
         }
-        return new(text.ToString(), rows, diff.Options?.FullContext == true ? changes : hunks, changes, separators, kinds);
+        return new(text.ToString(), rows, changes, changes, separators, kinds, HunkStarts: hunks);
     }
 
     /// <summary>Describes what a hunk skips, or null when nothing precedes it and Git named no enclosing scope.</summary>

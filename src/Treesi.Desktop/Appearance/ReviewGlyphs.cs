@@ -28,6 +28,8 @@ public static class ReviewGlyphs
     public static Geometry Chevron { get; } = Geometry.Parse("M4,6 L8,10 L12,6");
     /// <summary>Needs attention: a rounded warning triangle with an exclamation mark.</summary>
     public static Geometry Attention { get; } = Geometry.Parse("M8,2 L14.5,13.5 H1.5 Z M8,6.5 V9.5 M8,11.5 V11.6");
+    /// <summary>Details: a circle with a lowercase i.</summary>
+    public static Geometry Info { get; } = Geometry.Parse("M14,8 A6,6 0 1 1 2,8 A6,6 0 1 1 14,8 Z M8,7.25 V11 M8,4.9 V5");
     public static Geometry References { get; } = Geometry.Parse("M8,2 L14,5 L8,8 L2,5 Z M2,8 L8,11 L14,8 M2,11 L8,14 L14,11");
     public static Geometry Head { get; } = Geometry.Parse("M13.5,8 A5.5,5.5 0 1 1 2.5,8 A5.5,5.5 0 1 1 13.5,8 Z M10,8 A2,2 0 1 1 6,8 A2,2 0 1 1 10,8 Z");
     public static Geometry Remote { get; } = Geometry.Parse("M4.5,12.5 C1.5,12.5 1.5,8 4.5,8 C4.5,4 10.5,3.5 11,7.5 C14.5,7.5 14.5,12.5 11.5,12.5 Z");

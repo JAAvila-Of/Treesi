@@ -314,7 +314,7 @@ public sealed class ConflictAccessTests
             Click(window, chip);
             await window.PendingInspection;
             chip.IsChecked.Test().Be(false);
-            Paths(window).Test().Be("added.txt|sample.txt|second.txt");
+            Paths(window).Test().Be("sample.txt|second.txt|added.txt");
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
 
             // Turning the filter on from a clean file moves to the conflict that follows it.
@@ -327,6 +327,74 @@ public sealed class ConflictAccessTests
             ShowsMergeEditor(window, "sample.txt");
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ConflictListGroupsConflictsFirst()
+    {
+        foreach (var theme in new[] { "dark", "light" })
+        {
+            using var repo = ConflictPlayground.Create();
+            var window = CreateWindow(theme);
+            try
+            {
+                await Open(window, repo);
+                await Review(window);
+                var files = Get<FileTreeView>(window, "ChangedFiles");
+                // With the filter on, only the conflicts are listed and nothing is grouped.
+                Paths(window).Test().Be("src/Orders.cs|README.md|config/settings.json");
+                Captions(files).Test().Be("");
+
+                Click(window, Get<ToggleButton>(window, "ConflictFilterChip"));
+                await window.PendingInspection;
+                Paths(window).Test().Be("src/Orders.cs|README.md|config/settings.json|docs/pricing.md|src/Util.cs");
+                Captions(files).Test().Be("Conflicts (3)|src/Orders.cs|README.md|config/settings.json|Resolved or merged (2)|docs/pricing.md|src/Util.cs");
+                var orders = files.FileItems.Single(item => item.Path == "src/Orders.cs");
+                orders.FirstBadge!.Mark.Test().Be("3");
+                orders.FirstBadge.Hint.Test().Be("3 unresolved conflicts");
+                orders.FirstBadge.IsWarning.Test().BeTrue();
+                files.FileItems.Single(item => item.Path == "README.md").FirstBadge!.Hint.Test().Be("1 unresolved conflict");
+                files.FileItems.Single(item => item.Path == "src/Util.cs").FirstBadge!.Mark.Test().Be("M");
+                Frame(window);
+                MergeEditorViewTests.SaveFrame(window, $"conflict-groups-{theme}.png");
+
+                // A caption is a heading: a click leaves the selection, and the arrows step over it.
+                var captions = ((IEnumerable<ChangedFileItem>)files.ItemsSource!).Where(item => item.IsGroupCaption).ToArray();
+                var caption = files.TreeContainerFromItem(captions[1])!;
+                caption.Focusable.Test().BeFalse();
+                AutomationProperties.GetName(caption).Test().Be("Resolved or merged (2)");
+                await SelectFile(window, "config/settings.json");
+                files.TreeContainerFromItem(files.SelectedFile!)!.Focus();
+                await PressKey(window, Key.Down);
+                files.SelectedFile!.Path.Test().Be("docs/pricing.md");
+                await PressKey(window, Key.Up);
+                files.SelectedFile!.Path.Test().Be("config/settings.json");
+                await SelectFile(window, "src/Orders.cs");
+                files.TreeContainerFromItem(files.SelectedFile!)!.Focus();
+                await PressKey(window, Key.Up);
+                files.SelectedFile!.Path.Test().Be("src/Orders.cs");
+                files.SelectedItem.Test().Be(files.SelectedFile);
+
+                // F7 follows the grouped order: from the last conflict it wraps to the first.
+                await SelectFile(window, "config/settings.json");
+                await PressKey(window, Key.F7);
+                files.SelectedFile!.Path.Test().Be("src/Orders.cs");
+
+                // The tree keeps its folders and path order, without captions.
+                Get<TabStrip>(window, "RecentNavigationTabs").SelectedIndex = 1;
+                await window.PendingInspection;
+                Paths(window).Test().Be("README.md|config/settings.json|docs/pricing.md|src/Orders.cs|src/Util.cs");
+                ((IEnumerable<ChangedFileItem>)files.ItemsSource!).Any(item => item.IsGroupCaption).Test().BeFalse();
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    // The top-level rows of the file list: captions by their text, files by their path.
+    private static string Captions(FileTreeView files)
+    {
+        var rows = ((IEnumerable<ChangedFileItem>)files.ItemsSource!).ToArray();
+        return rows.Any(row => row.IsGroupCaption) ? string.Join("|", rows.Select(row => row.IsGroupCaption ? row.GroupCaption : row.Path)) : "";
     }
 
     [AvaloniaTest]
@@ -366,10 +434,10 @@ public sealed class ConflictAccessTests
             await PressKey(window, Key.F7, KeyModifiers.Shift);
             files.SelectedFile!.Path.Test().Be("second.txt");
 
-            // Navigation follows the displayed list, also without the conflict filter: the clean file is skipped.
+            // Navigation follows the displayed list, also without the conflict filter: conflicts are grouped first and the clean file is skipped.
             Click(window, Get<ToggleButton>(window, "ConflictFilterChip"));
             await window.PendingInspection;
-            Paths(window).Test().Be("added.txt|sample.txt|second.txt");
+            Paths(window).Test().Be("sample.txt|second.txt|added.txt");
             await PressKey(window, Key.F7);
             files.SelectedFile!.Path.Test().Be("sample.txt");
 
@@ -573,11 +641,11 @@ public sealed class ConflictAccessTests
             Click(window, chip);
             await window.PendingInspection;
             chip.IsChecked.Test().Be(false);
-            Paths(window).Test().Be("added.txt|sample.txt|second.txt");
+            Paths(window).Test().Be("sample.txt|second.txt|added.txt");
 
             await Resolve(window, "sample.txt");
-            // The resolved file stays listed, but the selection moves on to the remaining conflict.
-            Paths(window).Test().Be("added.txt|sample.txt|second.txt");
+            // The resolved file stays listed, now under the resolved group, and the selection moves on to the remaining conflict.
+            Paths(window).Test().Be("second.txt|added.txt|sample.txt");
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("second.txt");
             AcceptsWholeFiles(window, true);
             chip.IsVisible.Test().BeTrue();

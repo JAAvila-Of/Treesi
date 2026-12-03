@@ -7,6 +7,12 @@ public sealed record FileChange(string Path, string? OriginalPath, string IndexS
 {
     public bool IsUntracked => IndexStatus == "?";
     public bool IsConflicted { get; init; }
+
+    /// <summary>
+    /// How many conflict blocks the working file of a conflicted file still has, as counted by the provider; 0 when
+    /// unknown, such as for a file that is not conflicted, too large to read or not a regular file in the worktree.
+    /// </summary>
+    public int ConflictBlocks { get; init; }
     public override string ToString() => $"{IndexStatus}{WorkingTreeStatus}   {Path}";
 }
 public enum RepositoryOperationKind { None, Merge, Rebase, CherryPick, Revert }

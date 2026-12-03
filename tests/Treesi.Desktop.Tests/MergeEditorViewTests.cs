@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -84,6 +85,69 @@ public sealed class MergeEditorViewTests
                 view.Session.UnresolvedConflicts.Test().Be(3);
                 Part<Control>(view, "MergeToolbar").Test().NotBeNull();
                 SaveFrame(window, $"merge-editor-{theme}-{width:0}.png");
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task HeaderShowsCommitDetails()
+    {
+        foreach (var theme in new[] { "dark", "light" })
+        {
+            using var repo = Playground();
+            var window = CreateWindow(theme, 1400, 800);
+            try
+            {
+                await OpenConflict(window, repo);
+                var view = Get<MergeEditorView>(window, "MergeEditor");
+                var sha = repo.Git("rev-parse", "topic").Trim();
+                var authored = repo.Git("log", "-1", "--format=%aI", "topic").Trim();
+                // Hovering the header still shows the details; a click on it still folds the side (FoldingASideLeavesAStripAndPersists).
+                ToolTip.GetTip(Part<Button>(view, "IncomingHeader"))!.ToString()!.Contains(sha, StringComparison.Ordinal).Test().BeTrue();
+
+                var info = Part<Button>(view, "IncomingDetailsButton");
+                AutomationProperties.GetName(info).Test().Be("Incoming commit details");
+                info.Focusable.Test().BeTrue();
+                Click(window, info);
+                Frame(window);
+                view.IncomingFolded.Test().BeFalse();
+                var flyout = (Flyout)info.Flyout!;
+                flyout.IsOpen.Test().BeTrue();
+                var details = (Control)flyout.Content!;
+                var texts = details.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text).ToArray();
+                texts.Test().Contain("feat: apply discounts to order totals");
+                texts.Test().Contain("Treesi Test");
+                texts.Test().Contain(MainWindow.DescribeCommitDate(authored));
+                texts.Test().Contain(sha);
+                var copy = details.GetVisualDescendants().OfType<Button>().Single();
+                copy.Content.Test().Be("Copy commit ID");
+                AutomationProperties.GetName(copy).Test().Be("Copy the incoming commit ID");
+                // Opening moves the focus into the details, so the keyboard reaches the copy button.
+                copy.IsFocused.Test().BeTrue();
+                SaveFrame(window, $"merge-side-details-{theme}.png");
+                var popup = TopLevel.GetTopLevel(copy)!;
+                Click(popup, copy);
+                await view.PendingCopy;
+                (await window.Clipboard!.TryGetTextAsync()).Test().Be(sha);
+                copy.Content.Test().Be("Copied");
+
+                // Escape closes the details and gives the focus back to the button that opened them.
+                popup.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.None, null);
+                popup.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.None, null);
+                Dispatcher.UIThread.RunJobs();
+                flyout.IsOpen.Test().BeFalse();
+                info.IsFocused.Test().BeTrue();
+
+                // Enter on the focused button opens them again from the keyboard, for the current side too.
+                var current = Part<Button>(view, "CurrentDetailsButton");
+                current.Focus(NavigationMethod.Tab);
+                Press(window, Key.Enter);
+                Frame(window);
+                ((Flyout)current.Flyout!).IsOpen.Test().BeTrue();
+                ((Control)((Flyout)current.Flyout!).Content!).GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text)
+                    .Test().Contain(repo.Git("rev-parse", "main").Trim());
+                view.CurrentFolded.Test().BeFalse();
             }
             finally { window.Close(); }
         }

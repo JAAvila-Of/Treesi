@@ -7,6 +7,7 @@ using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using AvaloniaEdit;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
 using Treesi.Application;
@@ -229,6 +230,106 @@ public sealed class LocalGitWorkflowTests
             repo.Git("diff", "--cached").Test().Be("");
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task BlockStagingStagesTheHunkOfTheSelectedRun()
+    {
+        using var repo = new GitFixture();
+        var original = Enumerable.Range(1, 40).Select(line => $"Line {line}").ToArray();
+        repo.Write("sample.txt", string.Join('\n', original) + "\n");
+        repo.Git("add", "sample.txt");
+        repo.Git("commit", "-m", "test: create three change runs in two hunks");
+        // Lines 3 and 7 are close enough for Git to keep them in one hunk; line 30 has its own.
+        original[2] = "first change";
+        original[6] = "second change";
+        original[29] = "third change";
+        repo.Write("sample.txt", string.Join('\n', original) + "\n");
+        var window = CreateWindow(observe: false);
+        try
+        {
+            await OpenRecent(window, repo);
+            await SelectFile(window, "sample.txt");
+            var position = Get<TextBlock>(window, "BlockPosition");
+            position.Text.Test().Be("3 change blocks");
+            var block = Get<Button>(window, "ChangeBlockIndexButton");
+            block.IsVisible.Test().BeTrue();
+            block.IsEnabled.Test().BeFalse();
+
+            // The last run is a hunk of its own: staging it leaves the two runs of the first hunk.
+            Click(window, Get<Button>(window, "PreviousBlockButton"));
+            position.Text.Test().Be("Block 3 of 3");
+            Get<TextEditor>(window, "DiffEditor").SelectedText.Test().Be("-Line 30");
+            ToolTip.GetTip(block).Test().Be("Stage only this change block");
+            await Write(window, "ChangeBlockIndexButton");
+            var staged = repo.Git("diff", "--cached", "--", "sample.txt");
+            staged.Contains("+third change", StringComparison.Ordinal).Test().BeTrue();
+            staged.Contains("+first change", StringComparison.Ordinal).Test().BeFalse();
+            staged.Contains("+second change", StringComparison.Ordinal).Test().BeFalse();
+
+            // The second run shares its hunk with the first, so staging it takes both, and the button says so first.
+            position.Text.Test().Be("2 change blocks");
+            Click(window, Get<Button>(window, "NextBlockButton"));
+            Click(window, Get<Button>(window, "NextBlockButton"));
+            position.Text.Test().Be("Block 2 of 2");
+            Get<TextEditor>(window, "DiffEditor").SelectedText.Test().Be("-Line 7");
+            ToolTip.GetTip(block).Test().Be("Stage this change block together with 1 nearby block");
+            await Write(window, "ChangeBlockIndexButton");
+            staged = repo.Git("diff", "--cached", "--", "sample.txt");
+            staged.Contains("+first change", StringComparison.Ordinal).Test().BeTrue();
+            staged.Contains("+second change", StringComparison.Ordinal).Test().BeTrue();
+            repo.Git("diff", "--", "sample.txt").Test().Be("");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FullContextCountsChangeRuns()
+    {
+        using var repo = new GitFixture();
+        var original = Enumerable.Range(1, 60).Select(line => $"Line {line}").ToArray();
+        repo.Write("sample.txt", string.Join('\n', original) + "\n");
+        repo.Git("add", "sample.txt");
+        repo.Git("commit", "-m", "test: create four separated edits");
+        foreach (var line in new[] { 5, 20, 35, 50 }) original[line - 1] = $"Edited {line}";
+        repo.Write("sample.txt", string.Join('\n', original) + "\n");
+        var window = CreateWindow(observe: false);
+        try
+        {
+            await OpenRecent(window, repo);
+            await SelectFile(window, "sample.txt");
+            Click(window, Get<Button>(window, "DiffOptionsButton"));
+            Get<CheckBox>(window, "FullContextToggle").IsChecked = true;
+            Click(window, Get<Button>(window, "ApplyDiffOptionsButton"));
+            await window.PendingInspection;
+            var diff = Get<TextEditor>(window, "DiffEditor");
+            diff.Text.Contains("Line 1\n", StringComparison.Ordinal).Test().BeTrue();
+            var position = Get<TextBlock>(window, "BlockPosition");
+            position.Text.Test().Be("4 change blocks");
+            // The block staging needs Git's hunks, which full context merges into one, so it stays hidden here.
+            Get<Button>(window, "ChangeBlockIndexButton").IsVisible.Test().BeFalse();
+
+            // Reading the code: the keys go to the diff text, as when a person reviews it.
+            diff.TextArea.Focus();
+            PressAlt(window, Key.Down);
+            position.Text.Test().Be("Block 1 of 4");
+            diff.SelectedText.Test().Be("-Line 5");
+            PressAlt(window, Key.Down); PressAlt(window, Key.Down); PressAlt(window, Key.Down);
+            position.Text.Test().Be("Block 4 of 4");
+            diff.SelectedText.Test().Be("-Line 50");
+            PressAlt(window, Key.Down);
+            position.Text.Test().Be("Block 1 of 4");
+            PressAlt(window, Key.Up);
+            position.Text.Test().Be("Block 4 of 4");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void PressAlt(MainWindow window, Key key)
+    {
+        window.KeyPress(key, RawInputModifiers.Alt, PhysicalKey.None, null);
+        window.KeyRelease(key, RawInputModifiers.Alt, PhysicalKey.None, null);
+        Dispatcher.UIThread.RunJobs();
     }
 
     [AvaloniaTest]

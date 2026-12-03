@@ -1,5 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="using:Treesi.Desktop" xmlns:merging="using:Treesi.Desktop.Merging"
+             xmlns:local="using:Treesi.Desktop" xmlns:merging="using:Treesi.Desktop.Merging" xmlns:appearance="using:Treesi.Desktop.Appearance"
              x:Class="Treesi.Desktop.Merging.MergeEditorView" Background="{DynamicResource Diff.Canvas}" ClipToBounds="True">
   <Grid RowDefinitions="Auto,Auto,*">
     <!-- One row of merge actions. A window hosts it in its own comparison header, so the code keeps this row too. -->
@@ -47,12 +47,18 @@
       </Border>
     </StackPanel>
     <Grid x:Name="MergePanes" Grid.Row="2" ColumnDefinitions="*,Auto,2*,Auto,*" RowDefinitions="24,*">
-      <Button x:Name="CurrentHeader" Classes="merge-pane-header side" ToolTip.ShowDelay="350">
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-          <TextBlock x:Name="CurrentHeaderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" Text="‹" Classes="merge-fold-hint" />
-        </Grid>
-      </Button>
+      <!-- A click on the header folds the side; the small (i) at the pane's outer edge opens the commit details. -->
+      <Grid x:Name="CurrentHeaderBar" ColumnDefinitions="Auto,*">
+        <Button x:Name="CurrentDetailsButton" Classes="merge-pane-header merge-details" AutomationProperties.Name="Current commit details" ToolTip.Tip="Commit details">
+          <Path Data="{x:Static appearance:ReviewGlyphs.Info}" Classes="review-glyph merge-details-glyph" />
+        </Button>
+        <Button x:Name="CurrentHeader" Grid.Column="1" Classes="merge-pane-header side" ToolTip.ShowDelay="350">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <TextBlock x:Name="CurrentHeaderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="‹" Classes="merge-fold-hint" />
+          </Grid>
+        </Button>
+      </Grid>
       <local:ReadOnlyDiffEditor x:Name="CurrentEditor" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Current version, read-only" />
       <Button x:Name="CurrentFoldStrip" Grid.RowSpan="2" Classes="merge-fold-strip current" IsVisible="False">
         <Grid RowDefinitions="Auto,*">
@@ -85,12 +91,17 @@
         <Border HorizontalAlignment="Right" />
       </Border>
 
-      <Button x:Name="IncomingHeader" Grid.Column="4" Classes="merge-pane-header side" ToolTip.ShowDelay="350">
-        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-          <TextBlock Text="›" Classes="merge-fold-hint" />
-          <TextBlock x:Name="IncomingHeaderText" Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-        </Grid>
-      </Button>
+      <Grid x:Name="IncomingHeaderBar" Grid.Column="4" ColumnDefinitions="*,Auto">
+        <Button x:Name="IncomingHeader" Classes="merge-pane-header side" ToolTip.ShowDelay="350">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+            <TextBlock Text="›" Classes="merge-fold-hint" />
+            <TextBlock x:Name="IncomingHeaderText" Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          </Grid>
+        </Button>
+        <Button x:Name="IncomingDetailsButton" Grid.Column="1" Classes="merge-pane-header merge-details" AutomationProperties.Name="Incoming commit details" ToolTip.Tip="Commit details">
+          <Path Data="{x:Static appearance:ReviewGlyphs.Info}" Classes="review-glyph merge-details-glyph" />
+        </Button>
+      </Grid>
       <local:ReadOnlyDiffEditor x:Name="IncomingEditor" Grid.Column="4" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Incoming version, read-only" />
       <Button x:Name="IncomingFoldStrip" Grid.Column="4" Grid.RowSpan="2" Classes="merge-fold-strip incoming" IsVisible="False">
         <Grid RowDefinitions="Auto,*">

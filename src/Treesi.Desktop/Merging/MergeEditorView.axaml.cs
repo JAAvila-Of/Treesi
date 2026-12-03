@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Interactivity;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -59,6 +61,8 @@ public sealed partial class MergeEditorView : UserControl
             () => IsEffectivelyVisible && !_currentFolded, () => IsEffectivelyVisible && !_incomingFolded);
         CurrentHeader.Click += (_, _) => Fold(MergeSide.Current, true);
         IncomingHeader.Click += (_, _) => Fold(MergeSide.Incoming, true);
+        AttachDetails(CurrentDetailsButton, PlacementMode.BottomEdgeAlignedLeft);
+        AttachDetails(IncomingDetailsButton, PlacementMode.BottomEdgeAlignedRight);
         CurrentFoldStrip.Click += (_, _) => Fold(MergeSide.Current, false);
         IncomingFoldStrip.Click += (_, _) => Fold(MergeSide.Incoming, false);
         AttachGrip(CurrentGrip, MergeSide.Current);
@@ -85,6 +89,9 @@ public sealed partial class MergeEditorView : UserControl
 
     /// <summary>The decisions shown, from which the result text was built.</summary>
     public MergeSession Session => _session;
+
+    /// <summary>The last copy of a commit ID from a side's details, so tests can wait for it.</summary>
+    internal Task PendingCopy { get; private set; } = Task.CompletedTask;
 
     /// <summary>Raised when the view shows another session: a new conflict, an action, a hand edit, undo or redo.</summary>
     public event EventHandler<MergeSession>? SessionChanged;
@@ -207,6 +214,8 @@ public sealed partial class MergeEditorView : UserControl
     {
         SideHeader(CurrentHeader, CurrentHeaderText, CurrentFoldLabel, CurrentFoldStrip, "Current", model.Current);
         SideHeader(IncomingHeader, IncomingHeaderText, IncomingFoldLabel, IncomingFoldStrip, "Incoming", model.Incoming);
+        ((Flyout)CurrentDetailsButton.Flyout!).Content = SideDetails(CurrentDetailsButton, "Current", model.Current);
+        ((Flyout)IncomingDetailsButton.Flyout!).Content = SideDetails(IncomingDetailsButton, "Incoming", model.Incoming);
         ResultHeaderText.Inlines = [new Run("Result") { FontWeight = FontWeight.SemiBold }, new Run(" · " + model.Path)];
         AutomationProperties.SetName(ResultHeader, "Result · " + model.Path);
         ToolTip.SetTip(ResultHeader, model.Path);
@@ -226,6 +235,70 @@ public sealed partial class MergeEditorView : UserControl
         foldLabel.Text = title + (name.Length > 0 ? " · " + name : "");
         AutomationProperties.SetName(strip, "Show the " + title.ToLowerInvariant() + " side · " + label);
         ToolTip.SetTip(strip, label + "\nClick to show this side");
+    }
+
+    /// <summary>
+    /// Gives a side's (i) button its details flyout. It closes with Escape or a click outside; opening it moves the focus
+    /// to the copy button so the keyboard can reach it, and closing it gives the focus back to the (i) button.
+    /// </summary>
+    private static void AttachDetails(Button button, PlacementMode placement)
+    {
+        var flyout = new Flyout { Placement = placement };
+        flyout.FlyoutPresenterClasses.Add("merge-side-details");
+        flyout.Opened += (_, _) =>
+        {
+            if (flyout.Content is not StackPanel { Children: [.., Button copy] }) return;
+            copy.Content = CopyCommitText;
+            // The popup is laid out after Opened, so the focus moves once it can take it.
+            Dispatcher.UIThread.Post(() => { if (flyout.IsOpen) copy.Focus(NavigationMethod.Tab); }, DispatcherPriority.Loaded);
+        };
+        flyout.Closed += (_, _) => { if (button.IsEffectivelyVisible) button.Focus(NavigationMethod.Tab); };
+        button.Flyout = flyout;
+    }
+
+    private const string CopyCommitText = "Copy commit ID";
+
+    /// <summary>A side's commit: subject, author, local date and the full commit ID, with a button that copies the ID.</summary>
+    private StackPanel SideDetails(Button owner, string title, MergeSideInfo side)
+    {
+        var panel = new StackPanel { Spacing = 3 };
+        panel.Classes.Add("merge-side-details");
+        AutomationProperties.SetName(panel, title + " commit details");
+        void Line(string text, string? style, bool selectable = false)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            var line = selectable ? new SelectableTextBlock { Text = text } : new TextBlock { Text = text };
+            if (style is not null) line.Classes.Add(style);
+            panel.Children.Add(line);
+        }
+        Line(side.Subject, "merge-details-subject", selectable: true);
+        Line(side.Author, null);
+        Line(MainWindow.DescribeCommitDate(side.AuthoredAt), null);
+        Line(side.CommitId, "merge-details-commit", selectable: true);
+        var copy = new Button { Content = CopyCommitText, IsEnabled = side.CommitId.Length > 0 };
+        copy.Classes.Add("merge-details-copy");
+        AutomationProperties.SetName(copy, "Copy the " + title.ToLowerInvariant() + " commit ID");
+        copy.Click += (_, _) => PendingCopy = CopyCommitAsync(copy, side.CommitId);
+        panel.Children.Add(copy);
+        // The flyout closes on Escape wherever the focus is inside it.
+        panel.AddHandler(KeyDownEvent, (_, args) =>
+        {
+            if (args.Key != Key.Escape) return;
+            args.Handled = true;
+            owner.Flyout?.Hide();
+        }, RoutingStrategies.Tunnel | RoutingStrategies.Bubble);
+        return panel;
+    }
+
+    private async Task CopyCommitAsync(Button copy, string commit)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        try
+        {
+            await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, commit);
+            copy.Content = "Copied";
+        }
+        catch (Exception) { copy.Content = "Could not copy"; }
     }
 
     /// <summary>The side's display name and short commit, leaving out the commit when the name already carries it.</summary>
@@ -272,8 +345,10 @@ public sealed partial class MergeEditorView : UserControl
         columns[0].Width = _currentFolded ? new GridLength(FoldStripWidth) : new GridLength(current, GridUnitType.Star);
         columns[2].Width = new GridLength(result, GridUnitType.Star);
         columns[4].Width = _incomingFolded ? new GridLength(FoldStripWidth) : new GridLength(incoming, GridUnitType.Star);
-        foreach (var control in new Control[] { CurrentHeader, CurrentEditor, CurrentChannelHeader, CurrentGutter, CurrentGrip }) control.IsVisible = !_currentFolded;
-        foreach (var control in new Control[] { IncomingHeader, IncomingEditor, IncomingChannelHeader, IncomingGutter, IncomingGrip }) control.IsVisible = !_incomingFolded;
+        foreach (var control in new Control[] { CurrentHeaderBar, CurrentEditor, CurrentChannelHeader, CurrentGutter, CurrentGrip }) control.IsVisible = !_currentFolded;
+        foreach (var control in new Control[] { IncomingHeaderBar, IncomingEditor, IncomingChannelHeader, IncomingGutter, IncomingGrip }) control.IsVisible = !_incomingFolded;
+        if (_currentFolded) CurrentDetailsButton.Flyout?.Hide();
+        if (_incomingFolded) IncomingDetailsButton.Flyout?.Hide();
         CurrentFoldStrip.IsVisible = _currentFolded;
         IncomingFoldStrip.IsVisible = _incomingFolded;
         // The channel on the result's left numbers it; with the current side folded the result numbers its own lines.

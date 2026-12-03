@@ -71,8 +71,10 @@ public sealed class SplitDiffTests
         var split = SplitDiff.Create(new FileDiff("sample", Comparison.Head, "", false,
         [new DiffHunk("@@ -1 +1 @@", [new DiffLine(DiffLineKind.Context, 1, 1, "first")]),
          new DiffHunk("@@ -900 +900 @@", [new DiffLine(DiffLineKind.Added, null, 900, "last")])]));
-        string.Join(",", split.After.HunkLines).Test().Be("1,2");
-        string.Join(",", split.Before.HunkLines).Test().Be("1,2");
+        string.Join(",", split.After.HunkStarts!).Test().Be("1,2");
+        string.Join(",", split.Before.HunkStarts!).Test().Be("1,2");
+        // Only the second hunk changes anything, so it is the one block.
+        string.Join(",", split.After.HunkLines).Test().Be("3");
         Rows(split.After.Text)[1].Test().Be("⋯ 898 unchanged lines");
         Rows(split.Before.Text)[1].Test().Be("⋯ 898 unchanged lines");
         split.After.Lines[3].NewLine!.Value.Test().Be(900);

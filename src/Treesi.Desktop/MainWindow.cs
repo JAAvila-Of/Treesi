@@ -353,7 +353,7 @@ public sealed partial class MainWindow : Window
         _updatingFiles = true;
         try
         {
-            _files.UseAlphabeticalLayout(alphabetical);
+            _files.UseAlphabeticalLayout(alphabetical, groupConflicts: GroupsConflictedFiles);
             if (incremental || _recentVisible) _files.UpdateFiles(filtered, preferred);
             else _files.SetFiles(filtered, preferred);
         }
@@ -484,7 +484,8 @@ public sealed partial class MainWindow : Window
             var added = result.Hunks.Sum(hunk => hunk.Lines.Count(line => line.Kind == DiffLineKind.Added));
             var removed = result.Hunks.Sum(hunk => hunk.Lines.Count(line => line.Kind == DiffLineKind.Removed));
             _added.Text = $"+{added}"; _removed.Text = $"−{removed}";
-            var blocks = requestedOptions.FullContext ? _unifiedBlocks.Count : result.Hunks.Count;
+            // Blocks are runs of changed lines, as the block counter shows them; a result that is not shown has its hunks.
+            var blocks = ReferenceEquals(_currentDiff, result) ? _unifiedBlocks.Count : result.Hunks.Count;
             _status.Text = $"{blocks} change {(blocks == 1 ? "block" : "blocks")} · {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms";
         }
         catch (OperationCanceledException)

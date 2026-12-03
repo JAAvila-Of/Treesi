@@ -7,6 +7,9 @@ public sealed record ChangedFileItem(FileChange Change, bool IsRevision = false,
 {
     private bool _expanded;
     public bool IsDirectory { get; init; }
+    /// <summary>The text of a group heading in the file list, such as "Conflicts (3)"; null for a file or folder.</summary>
+    public string? GroupCaption { get; init; }
+    public bool IsGroupCaption => GroupCaption is not null;
     public bool ShowDirectory { get; init; }
     /// <summary>Lines the change added, when the provider counted them.</summary>
     public int? Additions { get; init; }
@@ -22,10 +25,12 @@ public sealed record ChangedFileItem(FileChange Change, bool IsRevision = false,
         : Additions is { } added && Deletions is { } removed ? $"{added:N0} {(added == 1 ? "line" : "lines")} added, {removed:N0} removed" : null;
     public string AccessibleName => LineSummary is { } summary ? $"{Path}, {summary}" : Path;
     public Avalonia.Media.FontFamily FileIconFont => FileTypeIcons.Font;
-    public string FileIcon => IsDirectory ? "" : FileTypeIcons.ForName(Name);
-    public RecentFileBadge? FirstBadge => IsDirectory ? null : IsRevision ? Badge(Change.WorkingTreeStatus, "")
+    public string FileIcon => IsDirectory || IsGroupCaption ? "" : FileTypeIcons.ForName(Name);
+    public RecentFileBadge? FirstBadge => IsDirectory || IsGroupCaption ? null : IsRevision ? Badge(Change.WorkingTreeStatus, "")
         : Change.IsUntracked ? new("+", "New", "Untracked file", "add")
-        : IsConflict ? new("!", "", "Unmerged conflict", "warning")
+        : IsConflict ? Change.ConflictBlocks > 0
+            ? new(Change.ConflictBlocks.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), "", ConflictSummary, "warning")
+            : new("!", "", ConflictSummary, "warning")
         : Badge(Change.IndexStatus, "S") ?? Badge(Change.WorkingTreeStatus, "U");
     public RecentFileBadge? SecondBadge => !IsDirectory && !IsRevision && !Change.IsUntracked && !IsConflict && Change.IndexStatus != "."
         ? Badge(Change.WorkingTreeStatus, "U") : null;
@@ -67,13 +72,26 @@ public sealed record ChangedFileItem(FileChange Change, bool IsRevision = false,
     private static string Mark(string status) => status switch { "A" => "+", "D" => "−", "U" => "!", "." => "", _ => status };
     private static string Describe(string status) => status switch
     {
-        "A" => "Added", "D" => "Deleted", "M" => "Modified", "R" => "Renamed",
-        "C" => "Copied", "T" => "File type changed", "U" => "Unmerged", _ => "Unchanged"
+        "A" => "Added",
+        "D" => "Deleted",
+        "M" => "Modified",
+        "R" => "Renamed",
+        "C" => "Copied",
+        "T" => "File type changed",
+        "U" => "Unmerged",
+        _ => "Unchanged"
     };
     private bool IsConflict => Change.IndexStatus == "U" || Change.WorkingTreeStatus == "U" ||
         Change.IndexStatus == Change.WorkingTreeStatus && Change.IndexStatus is "A" or "D";
-    public string Hint => IsDirectory ? Path : Path + "\n" + (IsRevision ? Describe(Change.WorkingTreeStatus)
-        : Change.IsUntracked ? "New (untracked)" : (IsConflict ? "Unmerged conflict\n" : "") + $"Staged: {Describe(Change.IndexStatus)}\nUnstaged: {Describe(Change.WorkingTreeStatus)}")
+    // The number of conflicts left when the provider counted them, else the plain state.
+    private string ConflictSummary => Change.ConflictBlocks switch
+    {
+        <= 0 => "Unmerged conflict",
+        1 => "1 unresolved conflict",
+        var count => count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " unresolved conflicts"
+    };
+    public string Hint => IsGroupCaption ? GroupCaption! : IsDirectory ? Path : Path + "\n" + (IsRevision ? Describe(Change.WorkingTreeStatus)
+        : Change.IsUntracked ? "New (untracked)" : (IsConflict ? ConflictSummary + "\n" : "") + $"Staged: {Describe(Change.IndexStatus)}\nUnstaged: {Describe(Change.WorkingTreeStatus)}")
         + (Change.OriginalPath is { } original ? "\nPrevious path: " + original : "")
         + (LineSummary is { } summary ? "\n" + char.ToUpperInvariant(summary[0]) + summary[1..] : "");
     public string State => IsRevision ? Change.WorkingTreeStatus switch { "A" => "Added between commits", "D" => "Deleted between commits", "T" => "Type changed between commits", _ => "Modified between commits" } : Change.IsUntracked ? "Untracked" : Change.IndexStatus != "." && Change.WorkingTreeStatus != "." ? "Staged + working" :

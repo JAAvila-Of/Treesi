@@ -17,9 +17,17 @@ public sealed record DiffBlock(int BeforeRow, int BeforeCount, int AfterRow, int
 }
 
 /// <summary>Text shown in a diff editor, the source line behind each row, navigation rows, separators and each changed row's block kind.</summary>
+/// <param name="HunkLines">
+/// The navigation rows: the first row of each run of changed lines, in every context mode. These are the change blocks
+/// the counter and Alt+Up/Down move through.
+/// </param>
+/// <param name="HunkStarts">
+/// The first row of each of the provider's hunks (its separator when it has one), for actions that work on whole hunks,
+/// such as staging a block. A hunk can hold several runs.
+/// </param>
 public sealed record DiffDocument(string Text, IReadOnlyDictionary<int, DiffLine> Lines, IReadOnlyList<int> HunkLines, IReadOnlyList<int>? ChangeLines = null,
     IReadOnlyList<int>? Separators = null, IReadOnlyDictionary<int, DiffBlockKind>? RowKinds = null,
-    IReadOnlyDictionary<int, DiffBlockKind>? Insertions = null);
+    IReadOnlyDictionary<int, DiffBlockKind>? Insertions = null, IReadOnlyList<int>? HunkStarts = null);
 
 /// <summary>
 /// The side-by-side layout: each side shows only its own lines, without filler rows, and <see cref="Blocks"/> connects
@@ -150,6 +158,6 @@ public sealed record SplitDiff(DiffDocument Before, DiffDocument After, IReadOnl
             if (kind is { } value) _kinds[Row] = value;
         }
 
-        public DiffDocument Document() => new(_text.ToString(), _lines, Hunks, Changes, _separators, _kinds, Insertions);
+        public DiffDocument Document() => new(_text.ToString(), _lines, Changes, Changes, _separators, _kinds, Insertions, Hunks);
     }
 }

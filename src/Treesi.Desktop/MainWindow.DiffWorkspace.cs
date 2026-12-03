@@ -24,6 +24,8 @@ public sealed partial class MainWindow
     private FileDiff? _currentDiff;
     private SplitDiff? _splitDiff;
     private IReadOnlyList<int> _unifiedBlocks = [];
+    // The first row of each of Git's hunks in the unified view: block staging works on hunks, which can hold several blocks.
+    private IReadOnlyList<int> _unifiedHunks = [];
     private IReadOnlyDictionary<int, DiffLine> _unifiedLines = new Dictionary<int, DiffLine>();
     private int _blockIndex = -1;
     private TextEditor _activeSplitEditor = null!;
@@ -59,6 +61,7 @@ public sealed partial class MainWindow
     {
         public IReadOnlyDictionary<int, DiffLine> Lines => Document.Lines;
         public IReadOnlyList<int> Blocks => Document.HunkLines;
+        public IReadOnlyList<int> Hunks => Document.HunkStarts ?? [];
         internal static PreparedDiff Create(FileDiff diff) => new(DiffSourceMap.UnifiedDocument(diff), DiffPresentation.Create(diff));
     }
 
@@ -68,6 +71,7 @@ public sealed partial class MainWindow
         HideMergeEditor();
         _currentDiff = result; _splitDiff = null; _blockIndex = -1;
         _unifiedBlocks = prepared.Blocks;
+        _unifiedHunks = prepared.Hunks;
         _unifiedLines = prepared.Lines;
         _presentation = prepared.Presentation;
         ApplyDiffColorScheme(ReferenceEquals(_mergeConflict?.Diff, result) ? DiffColorScheme.Blocks : DiffColorScheme.Classic);
@@ -179,9 +183,8 @@ public sealed partial class MainWindow
         var targets = new List<(TextEditor Editor, DiffDecoration Decoration, int Row)>();
         if (_diffMode.SelectedIndex == 1 && _splitDiff is { } split)
         {
-            var fullContext = diff?.Options?.FullContext == true;
-            var beforeRow = (fullContext ? split.Before.ChangeLines! : split.Before.HunkLines)[_blockIndex];
-            var afterRow = (fullContext ? split.After.ChangeLines! : split.After.HunkLines)[_blockIndex];
+            var beforeRow = split.Before.HunkLines[_blockIndex];
+            var afterRow = split.After.HunkLines[_blockIndex];
             var afterIsInsertion = split.After.Insertions?.ContainsKey(afterRow) == true;
             targets.Add(afterIsInsertion ? (_before, _beforeDecoration, beforeRow) : (_after, _afterDecoration, afterRow));
             targets.Add(afterIsInsertion ? (_after, _afterDecoration, afterRow) : (_before, _beforeDecoration, beforeRow));
@@ -223,7 +226,7 @@ public sealed partial class MainWindow
         _diffSyntax.Cancel();
         _presentation = null;
         _unifiedLines = new Dictionary<int, DiffLine>();
-        _currentDiff = null; _splitDiff = null; _unifiedBlocks = []; _blockIndex = -1;
+        _currentDiff = null; _splitDiff = null; _unifiedBlocks = []; _unifiedHunks = []; _blockIndex = -1;
         _mergeConflict = null;
         HideMergeEditor();
         _splitView.IsVisible = false;

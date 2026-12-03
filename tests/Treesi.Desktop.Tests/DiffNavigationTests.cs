@@ -23,7 +23,8 @@ public sealed class DiffNavigationTests
     [AvaloniaTest]
     public async Task BlockNavigationWrapsAndKeepsItsPositionAcrossLayoutsAndThemes()
     {
-        var inspector = new Inspector();
+        // Both hunks change a line, so each is one change block.
+        var inspector = new Inspector { ChangeFirstLine = true };
         var themes = new ThemeController(Avalonia.Application.Current!, new Preferences());
         var window = new MainWindow(inspector, null, themes);
         try
@@ -33,7 +34,7 @@ public sealed class DiffNavigationTests
             window.FindControl<CheckBox>("ReduceMotionToggle")!.IsChecked = true;
             using var initialFrame = window.CaptureRenderedFrame();
             Click(window, "NextBlockButton");
-            window.FindControl<TextEditor>("DiffEditor")!.SelectedText.Test().Be(" context 1");
+            window.FindControl<TextEditor>("DiffEditor")!.SelectedText.Test().Be("-old 1");
             Click(window, "NextBlockButton");
             window.FindControl<TextBlock>("BlockPosition")!.Text.Test().Be("Block 2 of 2");
             (window.FindControl<TextEditor>("DiffEditor")!.VerticalOffset > 0).Test().BeTrue();
@@ -45,11 +46,12 @@ public sealed class DiffNavigationTests
             using var frame = window.CaptureRenderedFrame();
             var before = window.FindControl<TextEditor>("BeforeEditor")!;
             var after = window.FindControl<TextEditor>("AfterEditor")!;
-            before.SelectedText.Test().Be("\u22ef 839 unchanged lines");
-            after.SelectedText.Test().Be("\u22ef 839 unchanged lines");
+            // A block starts at its first changed row, on both sides.
+            before.SelectedText.Test().Be("-before");
+            after.SelectedText.Test().Be("+after");
             (after.VerticalOffset > 0).Test().BeTrue();
             themes.Apply(ThemeCatalog.Light); Dispatcher.UIThread.RunJobs();
-            after.SelectedText.Test().Be("\u22ef 839 unchanged lines");
+            after.SelectedText.Test().Be("+after");
             SaveFrame(window, "diff-separator-light-split.png");
             Click(window, "NextBlockButton");
             window.FindControl<TextBlock>("BlockPosition")!.Text.Test().Be("Block 1 of 2");
@@ -335,6 +337,7 @@ public sealed class DiffNavigationTests
     private sealed class Inspector : IInspectionService
     {
         public int Calls { get; private set; }
+        public bool ChangeFirstLine { get; init; }
         public Task<RepositorySnapshot> InspectAsync(string path, CancellationToken cancellationToken = default) =>
             Task.FromResult(new RepositorySnapshot("fixture", "sample.txt", [new FileChange("sample.txt", null, ".", "M")]));
         public Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison, CancellationToken cancellationToken = default, DiffOptions? options = null)
@@ -343,6 +346,7 @@ public sealed class DiffNavigationTests
             if (comparison == Comparison.Head) return Task.FromResult(new FileDiff(path, comparison,
                 "diff --git a/sample.txt b/sample.txt\nold mode 100644\nnew mode 100755\n", false, []));
             var context = Enumerable.Range(1, 60).Select(i => new DiffLine(DiffLineKind.Context, i, i, $"context {i}")).ToArray();
+            if (ChangeFirstLine) context = [new(DiffLineKind.Removed, 1, null, "old 1"), new(DiffLineKind.Added, null, 1, "new 1"), .. context[1..]];
             var hunks = new[] { new DiffHunk("@@ -1,60 +1,60 @@", context),
                 new DiffHunk("@@ -900 +900 @@", [new DiffLine(DiffLineKind.Removed, 900, null, "before"), new DiffLine(DiffLineKind.Added, null, 900, "after")]) };
             var patch = string.Join("\n", hunks.SelectMany(hunk => new[] { hunk.Header }.Concat(hunk.Lines.Select(line =>

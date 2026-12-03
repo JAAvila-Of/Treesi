@@ -22,6 +22,43 @@ public sealed class RecentChangesTests
         (await git.ChangesAsync(target, null, null)).Operation.Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1));
     }
 
+    [Test]
+    public async Task RecentSnapshotCountsConflictBlocks()
+    {
+        using var fixture = ConflictPlayground.Create();
+        var git = new GitInspector(); var target = (await git.CatalogAsync(fixture.Root)).Targets.Single(item => item.Branch == "refs/heads/main");
+        var snapshot = await git.ChangesAsync(target, null, null);
+        int Blocks(RepositorySnapshot from, string path) => from.Files.Single(file => file.Path == path).ConflictBlocks;
+        Blocks(snapshot, "src/Orders.cs").Test().Be(3);
+        Blocks(snapshot, "README.md").Test().Be(1);
+        Blocks(snapshot, "config/settings.json").Test().Be(1);
+        // Only conflicted files are read; merged and added files report none.
+        Blocks(snapshot, "src/Util.cs").Test().Be(0);
+        Blocks(snapshot, "docs/pricing.md").Test().Be(0);
+        // A full inspection counts the same way.
+        (await git.InspectAsync(fixture.Root)).Files.Single(file => file.Path == "src/Orders.cs").ConflictBlocks.Test().Be(3);
+
+        // A change reported for one file counts it again: one block resolved by hand, and a marker line that is not a
+        // conflict start (eight '<' or no space) is left out. Other files keep their counts.
+        var orders = Path.Combine(fixture.Root, "src", "Orders.cs");
+        var text = File.ReadAllText(orders);
+        var first = text.IndexOf("<<<<<<< ", StringComparison.Ordinal);
+        var end = text.IndexOf(">>>>>>> ", first, StringComparison.Ordinal);
+        end = text.IndexOf('\n', end) + 1;
+        File.WriteAllText(orders, text[..first] + "<<<<<<<< not a marker\n<<<<<<<x\n" + text[end..]);
+        var edited = await git.ChangesAsync(target, snapshot, new(target.Id, ["src/Orders.cs"]));
+        Blocks(edited, "src/Orders.cs").Test().Be(2);
+        Blocks(edited, "README.md").Test().Be(1);
+
+        // A marker at the end of the file without a line break still counts; CRLF lines count too.
+        fixture.Write("README.md", "start\r\n<<<<<<< HEAD\r\nmine\r\n=======\r\ntheirs\r\n>>>>>>> topic\r\n<<<<<<<");
+        Blocks(await git.ChangesAsync(target, edited, new(target.Id, ["README.md"])), "README.md").Test().Be(2);
+
+        // Larger than 2 MiB: not read, so the count is unknown.
+        File.WriteAllText(orders, text + new string('x', 2 * 1024 * 1024));
+        Blocks(await git.ChangesAsync(target, edited, new(target.Id, ["src/Orders.cs"])), "src/Orders.cs").Test().Be(0);
+    }
+
     [TestCase(false), TestCase(true)]
     public async Task CatalogAndDeltasSeparateWorktreesAndRetainOtherChangedPaths(bool sha256)
     {

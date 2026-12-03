@@ -215,7 +215,9 @@
           <local:FileTreeView Grid.Row="4" x:Name="ChangedFiles" AutomationProperties.AutomationId="ChangedFiles" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Comparison files">
             <local:FileTreeView.Resources><x:Double x:Key="TreeViewItemIndent">8</x:Double></local:FileTreeView.Resources>
             <local:FileTreeView.ItemTemplate><TreeDataTemplate x:DataType="local:ChangedFileItem" ItemsSource="{Binding Children}">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" ToolTip.Tip="{Binding Hint}" MinHeight="30">
+              <Panel>
+              <TextBlock IsVisible="{Binding IsGroupCaption}" Text="{Binding GroupCaption}" Classes="file-group-caption" />
+              <Grid IsVisible="{Binding !IsGroupCaption}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" ToolTip.Tip="{Binding Hint}" MinHeight="30">
                 <Grid Width="16" VerticalAlignment="Center">
                   <Path Classes="review-glyph" IsVisible="{Binding IsDirectory}" Data="{x:Static appearance:ReviewGlyphs.Folder}" />
                   <TextBlock IsVisible="{Binding !IsDirectory}" Text="{Binding FileIcon}" FontFamily="{Binding FileIconFont}" Classes="file-type-glyph" />
@@ -233,6 +235,7 @@
                 </Panel>
                 <Border Grid.ColumnSpan="3" IsVisible="{Binding IsRecent}" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource Border.Default}" Opacity=".72" IsHitTestVisible="False" />
               </Grid>
+              </Panel>
             </TreeDataTemplate></local:FileTreeView.ItemTemplate>
           </local:FileTreeView>
           <Grid x:Name="HistorySidebar" Grid.Row="2" Grid.RowSpan="3" Classes="history-navigation" IsVisible="False" Background="{DynamicResource Surface.Sidebar}" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto" Margin="6,0,6,6" RowSpacing="6">

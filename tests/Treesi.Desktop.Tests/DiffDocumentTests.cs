@@ -39,7 +39,9 @@ public sealed class DiffDocumentTests
         document.Separators!.SequenceEqual([5]).Test().BeTrue();
         document.Lines.ContainsKey(5).Test().BeFalse();
         document.Lines[7].NewLine.Test().Be(61);
-        document.HunkLines.SequenceEqual([1, 5]).Test().BeTrue();
+        // Navigation moves through runs of changed lines; the hunks stay known for actions that apply them.
+        document.HunkLines.SequenceEqual([2, 7]).Test().BeTrue();
+        document.HunkStarts!.SequenceEqual([1, 5]).Test().BeTrue();
         DiffSourceMap.Unified(TwoHunks()).Keys.Order().SequenceEqual(document.Lines.Keys.Order()).Test().BeTrue();
         // A removal followed by an addition reads as one modified block; a lone addition reads as added.
         document.RowKinds![2].Test().Be(DiffBlockKind.Modified); document.RowKinds[3].Test().Be(DiffBlockKind.Modified);
@@ -56,7 +58,8 @@ public sealed class DiffDocumentTests
         before[3].Test().Be("⋯ 56 unchanged lines · namespace Alfa.Reports");
         after[3].Test().Be(before[3]);
         split.Before.Separators!.SequenceEqual([4]).Test().BeTrue();
-        split.After.HunkLines.SequenceEqual([1, 4]).Test().BeTrue();
+        split.After.HunkStarts!.SequenceEqual([1, 4]).Test().BeTrue();
+        split.After.HunkLines.SequenceEqual(split.After.ChangeLines!).Test().BeTrue();
     }
 
     [TestCase("@@ -10,3 +10,4 @@", "⋯ 9 unchanged lines")]

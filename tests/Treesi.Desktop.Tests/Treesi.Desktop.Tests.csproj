@@ -10,5 +10,6 @@
     <PackageReference Include="Avalonia.Headless.NUnit" />
     <ProjectReference Include="../../src/Treesi.Desktop/Treesi.Desktop.csproj" />
     <Compile Include="../Treesi.Tests/GitFixture.cs" Link="GitFixture.cs" />
+    <Compile Include="../Treesi.Tests/ConflictPlayground.cs" Link="ConflictPlayground.cs" />
   </ItemGroup>
 </Project>

@@ -187,6 +187,13 @@ public sealed partial class MainWindow
     private bool ConflictFilterActive => _conflictsOnly && _recentVisible && _revisionComparison is null && _allFiles.Any(file => file.IsConflicted);
 
     /// <summary>
+    /// During an operation, with the conflict filter off, the A–Z list shows the conflicted files first under their own
+    /// heading, then the files already resolved or merged.
+    /// </summary>
+    private bool GroupsConflictedFiles => _recentVisible && _revisionComparison is null && !ConflictFilterActive &&
+        _snapshot?.Operation.Kind is { } kind && kind != RepositoryOperationKind.None;
+
+    /// <summary>
     /// Applies the conflict filter to the text-filtered <paramref name="files"/> and picks the file to select. While the
     /// filter is on, a preferred file it hides gives way to the next conflict in list order.
     /// </summary>

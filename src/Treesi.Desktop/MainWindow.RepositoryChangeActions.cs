@@ -30,20 +30,40 @@ public sealed partial class MainWindow
             _ => false
         };
 
-    private int SelectedWriteBlock => _currentDiff?.Hunks.Count == 1 ? 0 : _blockIndex;
+    // The hunk a block action changes: the one that holds the current change block, or the only hunk there is.
+    private int SelectedWriteBlock => _currentDiff?.Hunks.Count == 1 ? 0 : HunkOfBlock(_blockIndex);
+
+    private int HunkOfBlock(int block)
+    {
+        if (block < 0 || block >= _unifiedBlocks.Count) return -1;
+        var hunk = -1;
+        for (var index = 0; index < _unifiedHunks.Count && _unifiedHunks[index] <= _unifiedBlocks[block]; index++) hunk = index;
+        return hunk;
+    }
+
+    private int BlocksInHunk(int hunk)
+    {
+        if (hunk < 0 || hunk >= _unifiedHunks.Count) return 0;
+        int start = _unifiedHunks[hunk], end = hunk + 1 < _unifiedHunks.Count ? _unifiedHunks[hunk + 1] : int.MaxValue;
+        return _unifiedBlocks.Count(row => row >= start && row < end);
+    }
 
     private void UpdateBlockWriteChrome()
     {
         var button = Required<Button>("ChangeBlockIndexButton");
         var diff = _currentDiff;
         var visible = _snapshot?.MergeInProgress != true && _writer?.SupportsChangeActions == true && CurrentWriteTarget() is not null &&
-            diff is { Hunks.Count: > 0 } && diff.Hunks.Count == _unifiedBlocks.Count && IsCurrentWritableBlockDiff(diff);
+            diff is { Hunks.Count: > 0 } && diff.Hunks.Count == _unifiedHunks.Count && IsCurrentWritableBlockDiff(diff);
         button.IsVisible = visible;
         if (!visible) return;
         var staged = diff!.Comparison == Comparison.Staged;
         button.Content = staged ? "Unstage block" : "Stage block";
-        button.IsEnabled = !_writeBusy && !_cancel.IsVisible && SelectedWriteBlock >= 0;
-        ToolTip.SetTip(button, SelectedWriteBlock < 0 ? "Use the arrows to select a change block."
+        var hunk = SelectedWriteBlock;
+        button.IsEnabled = !_writeBusy && !_cancel.IsVisible && hunk >= 0;
+        // Git keeps nearby blocks in one hunk, and the action applies the whole hunk, so the tooltip names what else moves.
+        var nearby = hunk < 0 ? 0 : BlocksInHunk(hunk) - 1;
+        ToolTip.SetTip(button, hunk < 0 ? "Use the arrows to select a change block."
+            : nearby > 0 ? $"{(staged ? "Unstage" : "Stage")} this change block together with {nearby} nearby {(nearby == 1 ? "block" : "blocks")}"
             : staged ? "Unstage only this change block" : "Stage only this change block");
     }
 
