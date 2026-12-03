@@ -37,7 +37,7 @@ The toolbar, in order:
 - Up and down arrows move to the previous or next change or conflict.
 - **Without conflicts:** **Current**, **Both** and **Incoming** re-apply the non-conflicting changes from that side that you reverted. They are disabled until something has been reverted and act as one undo step.
 - The wand (**Resolve simple conflicts**) is described below.
-- **Accept current** and **Accept incoming** take a whole file, with the same confirmation as before.
+- **Accept current** and **Accept incoming** take a whole file, after an inline confirmation.
 - The counter shows changes and unresolved conflicts, such as `4 changes · 1 conflict`.
 - **Apply** writes the result. It is enabled only when no conflicts remain; a region you edited by hand counts as resolved.
 - The options menu has **Restore Git's result**, which returns the result to its starting state and can be undone.
@@ -55,7 +55,7 @@ On macOS, Cmd replaces Ctrl for undo and redo.
 
 ## The wand
 
-A conflict is simple when a word-level three-way merge of the region has no overlapping or touching edits. For example, one side changed `0.19m` and the other changed text elsewhere on the same line. The wand applies that merge to every simple conflict and marks each as resolved automatically; a click on the mark reverts it. It never decides a conflict where both sides edit the same words, and it skips regions larger than 4,000 tokens. With no simple conflicts left, the button is disabled and its tooltip says so.
+A conflict is simple when a word-level three-way merge of the region has no overlapping or touching edits. For example, one side changed `0.19m` and the other changed text elsewhere on the same line. The wand applies that merge to every simple conflict and marks each as resolved automatically; a click on the mark reverts it. It never decides a conflict where both sides edit the same words, and it skips regions larger than 4,000 tokens. In markers-only mode, a block written without a base section, as Git's default style writes it, has no known base, so the wand leaves it alone. With no simple conflicts left, the button is disabled and its tooltip says so.
 
 ## Apply safety
 
@@ -74,9 +74,9 @@ Treesi normally models the three versions exactly. It falls back to **markers-on
 
 ## Other operations
 
-The editor works for merge, rebase, cherry-pick and revert, and labels the sides to match. In a rebase, Current is the branch being rebuilt and Incoming is the commit being replayed. For a revert, Incoming reads as the revert of the commit.
+The editor works for merge, rebase, cherry-pick and revert, and labels the sides to match. In a rebase, Current is the commit being rebased onto, together with the commits already replayed on it, and Incoming is the commit being replayed from your branch. For a revert, Incoming reads as the revert of the commit.
 
-Only a merge is completed in Treesi, through **Review merge**. For the others, resolving every file shows `All conflicts resolved` with the provider's continue command, such as `git rebase --continue`, and a button to copy it. Treesi never runs it; continue, skip and abort stay in your terminal.
+Only a merge is completed in Treesi, through **Review merge**. For the others, resolving every file shows `All conflicts resolved` with the provider's continue command, such as `git rebase --continue`, and a button to copy it. A stop that had no conflicts in Treesi's view, such as a rebase paused at an `edit` or `break`, reads `No conflicts left` with the same command. Treesi never runs it; continue, skip and abort stay in your terminal.
 
 ## File list
 
@@ -88,4 +88,4 @@ The change-block counter in diffs counts runs of changed lines rather than hunks
 
 `treesi conflict <repository> <path>` returns the same three-way model as JSON, and `inspect` reports `operation.continueCommand`. See [Integration](INTEGRATION.md).
 
-Files with a deleted side, renames, binary data, submodules and special modes are not modelled; they keep the whole-file **Accept current** and **Accept incoming** actions, or your configured Git client.
+Files with a deleted side, renames, binary data, submodules and special modes are not modelled, and a file the editor cannot read in full, such as one too large to open, falls back the same way. During a merge, such a file keeps the two-pane comparison with **Resolve…**, whose panel offers **Keep current** and **Take incoming** for the whole file; a file with a deleted side has no such action. Resolve those, and any unmodelled file during a rebase, cherry-pick or revert, in your configured Git client.
