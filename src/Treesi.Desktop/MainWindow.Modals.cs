@@ -23,7 +23,7 @@ public sealed partial class MainWindow
         void Register(string name, Func<Control> anchor, Action dismiss) => _modals.Register(Required<Border>(name), anchor, dismiss);
         Register("HomeSurface", () => Required<Button>("NewRepositoryTabButton"), () => Required<Control>("HomeSurface").IsVisible = false);
         Register("WorkspacePickerPanel", () => Required<Button>("WorkspacePickerButton"), () => CloseWorkspacePicker(false));
-        Register("WorktreesPanel", () => Required<Button>("DiscoverWorktreesButton"), () => CloseWorktrees(false));
+        Register("WorktreesPanel", () => _worktreesAnchor ?? Required<Button>("DiscoverWorktreesButton"), () => CloseWorktrees(false));
         Register("DiffOptionsPanel", () => Required<Button>("DiffOptionsButton"), () => CloseComparisonOptions(false));
         Register("RevisionPanel", () => _revisionPickerAnchor ?? Required<Button>("CompareRevisionsButton"), () => CloseRevisionPicker(true, false));
         Register("CommitDetailsPanel", () => Required<Button>("RevisionEndpointsButton"), () => Required<Control>("CommitDetailsPanel").IsVisible = false);

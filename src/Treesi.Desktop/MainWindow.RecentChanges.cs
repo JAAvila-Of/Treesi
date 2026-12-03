@@ -524,6 +524,7 @@ public sealed partial class MainWindow
         UpdateRepositoryWriteChrome();
         UpdateRepositoryFilesButton();
         Required<Button>("RecentChangesButton").IsEnabled = _snapshot is not null && _recentReader is not null;
+        Required<Button>("WorktreesButton").IsEnabled = _snapshot is not null && _worktrees is not null;
         Required<Button>("RecentChangesButton").Classes.Set("active-mode", _recentVisible);
         ScrollViewer.SetHorizontalScrollBarVisibility(_files, _recentVisible ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
         Required<Control>("RecentHeader").IsVisible = Required<Control>("RecentNavigationTabs").IsVisible = _recentVisible;

@@ -43,7 +43,7 @@ public sealed class CompareWorkspaceTests
             branchHeader.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == "Branch").FontSize.Test().BeLessThan(14d);
             var actions = Get<Control>(window, "WorkspaceHeader").GetVisualDescendants().OfType<Button>()
                 .Where(button => button.IsEffectivelyVisible).Select(button => button.Name).ToArray();
-            actions.SequenceEqual(["RecentChangesButton", "GraphViewButton", "CompareRevisionsButton", "BrowseFilesViewButton"]).Test().BeTrue();
+            actions.SequenceEqual(["WorktreesButton", "RecentChangesButton", "GraphViewButton", "CompareRevisionsButton", "BrowseFilesViewButton"]).Test().BeTrue();
             Get<Button>(window, "RecentLocationButton").IsVisible.Test().BeFalse();
             Click(window, "CompareRevisionsButton"); await window.PendingInspection; Frame(window, "compare-dialog-" + theme + ".png");
             foreach (var name in new[] { "ComparisonTypeSelector", "BaseRevisionInput", "TargetRevisionInput", "RevisionModeSelector" }) { Get<SearchablePicker>(window, name).IsEffectivelyVisible.Test().BeTrue(); Get<SearchablePicker>(window, name).IsDropDownOpen.Test().BeFalse(); }

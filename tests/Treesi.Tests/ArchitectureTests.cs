@@ -41,6 +41,7 @@ public sealed class ArchitectureTests
         typeof(HistoryService).Test().ImplementInterface<IHistoryService>();
         typeof(InstrumentedHistoryService).Test().ImplementInterface<IHistoryService>();
         typeof(GitInspector).Test().ImplementInterface<IWorktreeReader>();
+        typeof(GitInspector).Test().ImplementInterface<IWorktreeWriter>();
         typeof(WorktreeService).Test().ImplementInterface<IWorktreeService>();
         typeof(InstrumentedWorktreeService).Test().ImplementInterface<IWorktreeService>();
         typeof(CommandLine).Test().NotHaveDependencyOn("Treesi.Git");

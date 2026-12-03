@@ -1,0 +1,138 @@
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia;
+using Avalonia.Headless.NUnit;
+using JAAvila.FluentOperations;
+using NUnit.Framework;
+using Treesi.Desktop.Workspaces;
+using Treesi.Tests;
+using static Treesi.Desktop.Tests.MergeEditorViewTests;
+
+namespace Treesi.Desktop.Tests;
+
+[TestFixture]
+public sealed class WorktreeManagementTests
+{
+    private static void Delete(string folder)
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(folder, recursive: true);
+    }
+
+    private static WorktreeChoice[] Choices(MainWindow window) => Get<ListBox>(window, "RelatedWorktrees").Items.Cast<WorktreeChoice>().ToArray();
+
+    private static async Task OpenFromHeader(MainWindow window)
+    {
+        Click(window, Get<Button>(window, "WorktreesButton"));
+        await window.PendingInspection;
+        Frame(window);
+    }
+
+    [AvaloniaTest]
+    [TestCase("dark")]
+    [TestCase("light")]
+    public async Task TheHeaderOpensWorktreesWhereOneIsAddedLockedAndRemoved(string theme)
+    {
+        using var repo = new GitFixture();
+        var suggested = repo.Root + "-feature-login";
+        var window = CreateWindow(theme, 1200, 760);
+        try
+        {
+            window.Show();
+            await window.OpenRepositoryAsync(repo.Root);
+            Get<Button>(window, "WorktreesButton").IsEnabled.Test().BeTrue();
+            await OpenFromHeader(window);
+            var panel = Get<Control>(window, "WorktreesPanel");
+            panel.IsVisible.Test().BeTrue();
+            var origin = panel.TranslatePoint(default, window)!.Value;
+            (origin.X >= 0 && origin.X + panel.Bounds.Width <= window.ClientSize.Width + 1).Test().BeTrue();
+            Choices(window).Length.Test().Be(1);
+            Get<TextBlock>(window, "WorktreeNotice").Text.Test().Be("Only this folder so far · New worktree adds another.");
+            // The main worktree holds the repository: it is neither removed nor locked from here.
+            Get<Button>(window, "RemoveWorktreeButton").IsEnabled.Test().BeFalse();
+            Get<Button>(window, "LockWorktreeButton").IsEnabled.Test().BeFalse();
+
+            // A new branch from this checkout, in a folder suggested beside the repository, without opening a tab.
+            Click(window, Get<Button>(window, "NewWorktreeButton"));
+            await window.PendingWorktrees;
+            Get<Control>(window, "NewWorktreeForm").IsVisible.Test().BeTrue();
+            Get<ListBox>(window, "RelatedWorktrees").IsVisible.Test().BeFalse();
+            Get<TextBox>(window, "NewWorktreeBranchName").Text = "feature/login";
+            Frame(window);
+            Get<TextBox>(window, "NewWorktreeFolder").Text.Test().Be(suggested);
+            Get<CheckBox>(window, "NewWorktreeOpenTab").IsChecked = false;
+            Frame(window);
+            SaveFrame(window, $"worktree-new-{theme}.png");
+            Click(window, Get<Button>(window, "CreateWorktreeButton"));
+            await window.PendingWorktrees;
+            Frame(window);
+            Directory.Exists(suggested).Test().BeTrue();
+            repo.Git("-C", suggested, "symbolic-ref", "HEAD").Trim().Test().Be("refs/heads/feature/login");
+            Get<Control>(window, "NewWorktreeForm").IsVisible.Test().BeFalse();
+            Choices(window).Length.Test().Be(2);
+            Get<TextBlock>(window, "WorktreeNotice").Text.Test().Be("Created " + Path.GetFileName(suggested) + " with branch feature/login.");
+            var list = Get<ListBox>(window, "RelatedWorktrees");
+            ((WorktreeChoice)list.SelectedItem!).Branch.Test().Be("feature/login");
+            SaveFrame(window, $"worktree-list-{theme}.png");
+
+            // Locked, it cannot be removed until it is unlocked.
+            Click(window, Get<Button>(window, "LockWorktreeButton"));
+            await window.PendingWorktrees;
+            ((WorktreeChoice)list.SelectedItem!).Worktree.IsLocked.Test().BeTrue();
+            Get<Button>(window, "RemoveWorktreeButton").IsEnabled.Test().BeFalse();
+            Get<Button>(window, "LockWorktreeButton").Content.Test().Be("Unlock");
+            Click(window, Get<Button>(window, "LockWorktreeButton"));
+            await window.PendingWorktrees;
+            ((WorktreeChoice)list.SelectedItem!).Worktree.IsLocked.Test().BeFalse();
+
+            // Removing asks first, then deletes the folder and keeps the branch.
+            Click(window, Get<Button>(window, "RemoveWorktreeButton"));
+            Frame(window);
+            var confirmation = Get<Control>(window, "RemoveWorktreeConfirmation");
+            confirmation.IsVisible.Test().BeTrue();
+            Directory.Exists(suggested).Test().BeTrue();
+            SaveFrame(window, $"worktree-remove-{theme}.png");
+            Click(window, Get<Button>(window, "ConfirmRemoveWorktreeButton"));
+            await window.PendingWorktrees;
+            Frame(window);
+            Directory.Exists(suggested).Test().BeFalse();
+            repo.Git("rev-parse", "--verify", "refs/heads/feature/login").Trim().Length.Test().BePositive();
+            Choices(window).Length.Test().Be(1);
+            confirmation.IsVisible.Test().BeFalse();
+        }
+        finally { window.Close(); Delete(suggested); }
+    }
+
+    [AvaloniaTest]
+    public async Task AWorktreeForAnExistingBranchOpensInItsOwnTab()
+    {
+        using var repo = new GitFixture();
+        repo.Git("branch", "topic");
+        var folder = repo.Root + "-topic";
+        var window = CreateWindow("dark", 1200, 760);
+        try
+        {
+            window.Show();
+            await window.OpenRepositoryAsync(repo.Root);
+            await OpenFromHeader(window);
+            Click(window, Get<Button>(window, "NewWorktreeButton"));
+            await window.PendingWorktrees;
+            Get<TabStrip>(window, "NewWorktreeMode").SelectedIndex = 1;
+            var picker = Get<SearchablePicker>(window, "NewWorktreeExistingBranch");
+            // main is checked out here already, so only topic is offered.
+            picker.ItemsSource!.Cast<RevisionOption>().Select(option => option.Value).Test().BeSequenceEqualTo(["topic"]);
+            picker.Text = "topic";
+            Frame(window);
+            Get<TextBox>(window, "NewWorktreeFolder").Text.Test().Be(folder);
+            Click(window, Get<Button>(window, "CreateWorktreeButton"));
+            await window.PendingWorktrees;
+            await window.PendingInspection;
+            Frame(window);
+            Get<Control>(window, "WorktreesPanel").IsVisible.Test().BeFalse();
+            Get<TabStrip>(window, "RepositoryTabs").Items.Count.Test().Be(2);
+            Get<TextBlock>(window, "RepositoryName").Text.Test().Be(Path.GetFileName(folder));
+        }
+        finally { window.Close(); Delete(folder); }
+    }
+}

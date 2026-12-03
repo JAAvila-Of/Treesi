@@ -37,3 +37,72 @@ public sealed class InstrumentedWorktreeService(IWorktreeService inner) : IWorkt
     public Task<RepositoryWorktrees> ListAsync(string repository, CancellationToken cancellationToken = default) =>
         InstrumentedInspectionService.MeasureAsync("worktrees", () => inner.ListAsync(repository, cancellationToken));
 }
+
+/// <summary>A new worktree: a folder that does not exist yet, or is empty, and the local branch it checks out.</summary>
+public sealed record WorktreeAddition(string Path, string Branch, bool CreateBranch);
+
+/// <summary>
+/// Changes the set of worktrees registered with a repository. Adding writes only into the new folder; removing deletes
+/// a clean worktree's folder and keeps its branch and commits. Neither touches the folder the request comes from.
+/// </summary>
+public interface IWorktreeWriter
+{
+    /// <summary>Checks <see cref="WorktreeAddition.Branch"/> out into a new folder; a new branch starts at the repository's current commit.</summary>
+    Task AddWorktreeAsync(string repository, WorktreeAddition addition, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes a linked worktree's folder and its registration. Git refuses one with changes, untracked files or a lock.</summary>
+    Task RemoveWorktreeAsync(string repository, string worktree, CancellationToken cancellationToken = default);
+
+    Task SetWorktreeLockAsync(string repository, string worktree, bool locked, CancellationToken cancellationToken = default);
+
+    /// <summary>Drops the registrations of worktrees whose folders no longer exist.</summary>
+    Task PruneWorktreesAsync(string repository, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Validates worktree changes before they reach the provider.</summary>
+public sealed class WorktreeWriteService(IWorktreeWriter writer)
+{
+    public Task AddAsync(string repository, WorktreeAddition addition, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(addition);
+        ValidateRepository(repository);
+        if (!ValidPath(addition.Path))
+            throw new InspectionException("invalid_worktree_path", "Choose a full folder path for the new worktree.");
+        if (string.IsNullOrWhiteSpace(addition.Branch) || addition.Branch.Length > 256 || addition.Branch.Any(char.IsControl) || addition.Branch.Any(char.IsWhiteSpace))
+            throw new InspectionException("invalid_branch", "Choose a valid local branch name.");
+        return writer.AddWorktreeAsync(repository, addition with { Branch = addition.Branch.Trim() }, cancellationToken);
+    }
+
+    public Task RemoveAsync(string repository, string worktree, CancellationToken cancellationToken = default)
+    {
+        ValidateRepository(repository);
+        ValidateWorktree(worktree);
+        return writer.RemoveWorktreeAsync(repository, worktree, cancellationToken);
+    }
+
+    public Task SetLockAsync(string repository, string worktree, bool locked, CancellationToken cancellationToken = default)
+    {
+        ValidateRepository(repository);
+        ValidateWorktree(worktree);
+        return writer.SetWorktreeLockAsync(repository, worktree, locked, cancellationToken);
+    }
+
+    public Task PruneAsync(string repository, CancellationToken cancellationToken = default)
+    {
+        ValidateRepository(repository);
+        return writer.PruneWorktreesAsync(repository, cancellationToken);
+    }
+
+    private static void ValidateRepository(string repository)
+    {
+        if (!ValidPath(repository)) throw new InspectionException("invalid_path", "Choose an open repository for this action.");
+    }
+
+    private static void ValidateWorktree(string worktree)
+    {
+        if (!ValidPath(worktree)) throw new InspectionException("invalid_worktree_path", "Choose a registered worktree.");
+    }
+
+    private static bool ValidPath(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && path.Length <= RepositoryWorktrees.MaximumPathLength && !path.Contains('\0') && Path.IsPathFullyQualified(path);
+}

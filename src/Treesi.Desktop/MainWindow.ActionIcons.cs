@@ -20,10 +20,11 @@ public sealed partial class MainWindow
         const string history = "M2,5 A6,6 0 1 1 2,11 M1,1 L1,6 L6,6 M8,4 L8,8 L11,10";
         const string branches = "M4,4 L4,12 M4,8 C4,5 12,10 12,4 M6,2 A2,2 0 1 1 2,2 A2,2 0 1 1 6,2 M6,14 A2,2 0 1 1 2,14 A2,2 0 1 1 6,14 M14,2 A2,2 0 1 1 10,2 A2,2 0 1 1 14,2";
         const string graph = "M4,4 V12 M12,4 V6 Q12,9 8,9 H4 M6,2 A2,2 0 1 1 2,2 A2,2 0 1 1 6,2 M6,14 A2,2 0 1 1 2,14 A2,2 0 1 1 6,14 M14,2 A2,2 0 1 1 10,2 A2,2 0 1 1 14,2";
+        const string worktree = "M2,11 H14 V14 H2 Z M4,11 V3 H12 V11 M6,6 H10 M6,8 H10";
         const string compare = "M3,2 H6 V14 H3 Q1,14 1,12 V4 Q1,2 3,2 Z M10,2 H13 Q15,2 15,4 V12 Q15,14 13,14 H10 Z M3,6 H4 M12,9 H13 M12.5,8.5 V9.5";
         foreach (var (name, data, iconOnly) in new (string, string, bool)[]
         {
-            ("SettingsButton", settings, true),
+            ("SettingsButton", settings, true), ("WorktreesButton", worktree, true), ("NewWorktreeButton", plus, false),
             ("RecentChangesButton", "M1,8 H4 L6,2 L10,14 L12,8 H15", true),
             ("RecentRefreshButton", history, true),
             ("OpenFolderButton", folder, false), ("OpenFileButton", file, false), ("ResumeWorkspaceButton", open, false),

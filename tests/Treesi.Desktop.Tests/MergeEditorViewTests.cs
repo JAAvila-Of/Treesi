@@ -628,7 +628,7 @@ public sealed class MergeEditorViewTests
             revisions: new RevisionService(git), history: new HistoryService(git), graphs: new GraphService(git), worktrees: new WorktreeService(git),
             comparisonHistory: new ComparisonHistoryService(git), recentChanges: git, activitySource: null,
             repositoryFiles: git, writer: new RepositoryWriteService(git, git), sync: new RepositorySyncService(git, git), merge: new RepositoryMergeService(merge ?? git),
-            readingPreferences: reading ?? new MergeStore())
+            readingPreferences: reading ?? new MergeStore(), worktreeWriter: new WorktreeWriteService(git))
         { Width = width, Height = height };
     }
 

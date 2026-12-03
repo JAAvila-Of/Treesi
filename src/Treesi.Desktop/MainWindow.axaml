@@ -128,6 +128,8 @@
         </Popup>
       </Grid>
       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="4,0,12,0" VerticalAlignment="Center">
+        <Button x:Name="WorktreesButton" AutomationProperties.AutomationId="WorktreesButton" Content="Worktrees" Classes="icon view-mode" IsEnabled="False" ToolTip.Tip="Worktrees · open, add or remove this repository's working folders" AutomationProperties.Name="Worktrees" />
+        <Border Width="1" Height="18" Margin="2,0" VerticalAlignment="Center" Background="{DynamicResource Border.Default}" />
         <Button x:Name="RecentChangesButton" AutomationProperties.AutomationId="RecentChangesButton" Content="Recent changes" Classes="icon view-mode" IsEnabled="False" ToolTip.Tip="Recent changes · follow saved changes in local worktrees" AutomationProperties.Name="Recent changes" />
         <Button x:Name="GraphViewButton" AutomationProperties.AutomationId="GraphViewButton" Content="Graph" Classes="icon view-mode" IsEnabled="False" ToolTip.Tip="Graph" AutomationProperties.Name="Graph" />
         <Button x:Name="CompareRevisionsButton" AutomationProperties.AutomationId="CompareRevisionsButton" Content="Compare" Classes="icon view-mode" IsEnabled="False" ToolTip.Tip="Compare" AutomationProperties.Name="Compare" />
@@ -589,15 +591,51 @@
         </Grid>
       </Grid>
     </Border>
-    <Border x:Name="WorktreesPanel" Grid.Row="3" IsVisible="False" ZIndex="35" Width="650" Height="400" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 12 32 0 #30000000" AutomationProperties.Name="Related local worktrees">
+    <Border x:Name="WorktreesPanel" Grid.Row="3" IsVisible="False" ZIndex="35" Width="650" Height="440" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="16" CornerRadius="{DynamicResource Radius.Card}" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" BoxShadow="0 12 32 0 #30000000" AutomationProperties.Name="Worktrees">
       <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="10">
-        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8"><TextBlock Text="Related worktrees" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="RefreshWorktreesButton" AutomationProperties.AutomationId="RefreshWorktreesButton" Content="Refresh" Classes="quiet" /></Grid>
-        <TextBlock Grid.Row="1" Text="Other folders of this Git repository, registered with git worktree. Use one to review another branch in parallel without switching this checkout." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+          <TextBlock x:Name="WorktreesTitle" Text="Worktrees" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button Grid.Column="1" x:Name="NewWorktreeButton" AutomationProperties.AutomationId="NewWorktreeButton" Content="New worktree" Classes="quiet" IsEnabled="False" ToolTip.Tip="Check a branch out into another folder, to work on it without switching this checkout" />
+          <Button Grid.Column="2" x:Name="PruneWorktreesButton" AutomationProperties.AutomationId="PruneWorktreesButton" Content="Clean up" Classes="quiet" IsVisible="False" ToolTip.Tip="Drop the records of worktrees whose folder no longer exists. Their branches stay." />
+          <Button Grid.Column="3" x:Name="RefreshWorktreesButton" AutomationProperties.AutomationId="RefreshWorktreesButton" Content="Refresh" Classes="quiet" />
+        </Grid>
+        <TextBlock Grid.Row="1" x:Name="WorktreesIntro" Text="Folders of this repository, each with its own branch checked out. Open one to review or work on that branch in parallel without switching this checkout." Classes="secondary" FontSize="11" TextWrapping="Wrap" />
         <ListBox Grid.Row="2" x:Name="RelatedWorktrees" AutomationProperties.AutomationId="RelatedWorktrees" AutomationProperties.Name="Registered worktree locations" Background="Transparent" BorderThickness="0">
           <ListBox.ItemTemplate><DataTemplate x:DataType="workspaces:WorktreeChoice"><Grid ColumnDefinitions="*,180" ColumnSpacing="12"><StackPanel Spacing="2"><TextBlock Text="{Binding Name}" FontWeight="Medium" FontSize="12" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Location}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Location}" /><TextBlock Text="{Binding State}" Classes="secondary" FontSize="10" TextTrimming="CharacterEllipsis" /></StackPanel><TextBlock Grid.Column="1" Text="{Binding Branch}" Foreground="{DynamicResource Accent.Primary}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" /></Grid></DataTemplate></ListBox.ItemTemplate>
         </ListBox>
-        <TextBlock Grid.Row="3" x:Name="WorktreeDetails" Classes="secondary" FontSize="10" TextWrapping="Wrap" MaxHeight="46" TextTrimming="CharacterEllipsis" />
-        <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="12"><TextBlock x:Name="WorktreeNotice" AutomationProperties.AutomationId="WorktreeNotice" AutomationProperties.LiveSetting="Polite" Classes="secondary" FontSize="10" TextWrapping="Wrap" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="OpenWorktreeButton" AutomationProperties.AutomationId="OpenWorktreeButton" Content="Open selected" Classes="primary" IsEnabled="False" /></Grid>
+        <!-- Adding a worktree takes the list's place, so the panel keeps one size and one focus path. -->
+        <StackPanel Grid.Row="2" x:Name="NewWorktreeForm" IsVisible="False" Spacing="7" AutomationProperties.Name="New worktree">
+          <TabStrip x:Name="NewWorktreeMode" Classes="diff-modes" SelectedIndex="0" HorizontalAlignment="Left" AutomationProperties.Name="Branch for the new worktree">
+            <TabStripItem Content="New branch" />
+            <TabStripItem Content="Existing branch" />
+          </TabStrip>
+          <TextBox x:Name="NewWorktreeBranchName" PlaceholderText="Name of the new branch" AutomationProperties.Name="New branch name" />
+          <local:SearchablePicker x:Name="NewWorktreeExistingBranch" IsVisible="False" AutomationProperties.Name="Existing local branch" />
+          <TextBlock x:Name="NewWorktreeBranchHint" Classes="secondary" FontSize="10" TextWrapping="Wrap" />
+          <TextBlock Text="Folder" Classes="secondary" FontSize="11" Margin="0,4,0,0" />
+          <TextBox x:Name="NewWorktreeFolder" AutomationProperties.Name="Folder for the new worktree" />
+          <TextBlock Text="A new or empty folder outside this repository. Only that folder is written; this checkout stays as it is." Classes="secondary" FontSize="10" TextWrapping="Wrap" />
+          <CheckBox x:Name="NewWorktreeOpenTab" Content="Open it in a new tab" IsChecked="True" />
+          <TextBlock x:Name="NewWorktreeError" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" FontSize="11" AutomationProperties.LiveSetting="Polite" />
+          <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+            <Button x:Name="CancelNewWorktreeButton" Content="Back to list" Classes="quiet" />
+            <Button x:Name="CreateWorktreeButton" AutomationProperties.AutomationId="CreateWorktreeButton" Content="Create worktree" Classes="primary" IsEnabled="False" />
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Grid.Row="3" Spacing="6">
+          <TextBlock x:Name="WorktreeDetails" Classes="secondary" FontSize="10" TextWrapping="Wrap" MaxHeight="46" TextTrimming="CharacterEllipsis" />
+          <!-- Removal asks in place; the panel itself is dismissed like every modal, by Escape or a click outside. -->
+          <StackPanel x:Name="RemoveWorktreeConfirmation" IsVisible="False" Spacing="7" AutomationProperties.Name="Confirm worktree removal">
+            <Border Height="1" Background="{DynamicResource Border.Default}" />
+            <TextBlock x:Name="RemoveWorktreeEffect" TextWrapping="Wrap" FontSize="12" FontWeight="SemiBold" />
+            <TextBlock x:Name="RemoveWorktreeActivity" Classes="secondary" TextWrapping="Wrap" FontSize="11" IsVisible="False" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+              <Button x:Name="KeepWorktreeButton" AutomationProperties.AutomationId="KeepWorktreeButton" Content="Keep folder" Classes="quiet" />
+              <Button x:Name="ConfirmRemoveWorktreeButton" AutomationProperties.AutomationId="ConfirmRemoveWorktreeButton" Content="Remove folder" Classes="primary" />
+            </StackPanel>
+          </StackPanel>
+        </StackPanel>
+        <Grid Grid.Row="4" x:Name="WorktreeActions" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8"><TextBlock x:Name="WorktreeNotice" AutomationProperties.AutomationId="WorktreeNotice" AutomationProperties.LiveSetting="Polite" Classes="secondary" FontSize="10" TextWrapping="Wrap" VerticalAlignment="Center" /><Button Grid.Column="1" x:Name="LockWorktreeButton" AutomationProperties.AutomationId="LockWorktreeButton" Content="Lock" Classes="quiet" IsEnabled="False" ToolTip.Tip="Keep Git from removing or cleaning up this worktree, for example while its folder is on a removable drive" /><Button Grid.Column="2" x:Name="RemoveWorktreeButton" AutomationProperties.AutomationId="RemoveWorktreeButton" Content="Remove…" Classes="quiet" IsEnabled="False" ToolTip.Tip="Delete this worktree's folder. Its branch and commits stay." /><Button Grid.Column="3" x:Name="OpenWorktreeButton" AutomationProperties.AutomationId="OpenWorktreeButton" Content="Open selected" Classes="primary" IsEnabled="False" /></Grid>
       </Grid>
     </Border>
     <Border x:Name="WorkspacePickerPanel" IsVisible="False" Width="720" Height="456" Background="{DynamicResource Surface.Panel}" BorderBrush="{DynamicResource Border.Default}" BorderThickness="1" AutomationProperties.Name="Workspace picker">

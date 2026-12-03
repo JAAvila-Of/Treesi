@@ -34,12 +34,13 @@ public sealed partial class MainWindow : Window
     public Task PendingInspection { get; private set; } = Task.CompletedTask;
     public Task PendingMotion => _motion.Pending;
 
-    public MainWindow(IInspectionService inspector, string? initialPath, ThemeController appearance, IMotionPreferenceStore? motionPreferences = null, IWorkspaceHistoryStore? workspaceHistory = null, IRevisionService? revisions = null, IHistoryService? history = null, IWorkspaceCatalogStore? workspaceCatalog = null, IGraphService? graphs = null, IWorktreeService? worktrees = null, GraphicsPreferences? graphics = null, IRepositoryProfileReader? profiles = null, IRepositoryFolderPicker? folderPicker = null, bool showStartupSplash = false, IComparisonHistoryService? comparisonHistory = null, IRecentChangesReader? recentChanges = null, IRepositoryActivitySource? activitySource = null, IRepositoryFilesReader? repositoryFiles = null, RepositoryWriteService? writer = null, RepositorySyncService? sync = null, RepositoryMergeService? merge = null, ICommitSearchService? commitSearch = null, ISearchPreferenceStore? searchPreferences = null, ITextSearchService? textSearch = null, IReadingPreferenceStore? readingPreferences = null)
+    public MainWindow(IInspectionService inspector, string? initialPath, ThemeController appearance, IMotionPreferenceStore? motionPreferences = null, IWorkspaceHistoryStore? workspaceHistory = null, IRevisionService? revisions = null, IHistoryService? history = null, IWorkspaceCatalogStore? workspaceCatalog = null, IGraphService? graphs = null, IWorktreeService? worktrees = null, GraphicsPreferences? graphics = null, IRepositoryProfileReader? profiles = null, IRepositoryFolderPicker? folderPicker = null, bool showStartupSplash = false, IComparisonHistoryService? comparisonHistory = null, IRecentChangesReader? recentChanges = null, IRepositoryActivitySource? activitySource = null, IRepositoryFilesReader? repositoryFiles = null, RepositoryWriteService? writer = null, RepositorySyncService? sync = null, RepositoryMergeService? merge = null, ICommitSearchService? commitSearch = null, ISearchPreferenceStore? searchPreferences = null, ITextSearchService? textSearch = null, IReadingPreferenceStore? readingPreferences = null, WorktreeWriteService? worktreeWriter = null)
     {
         _inspector = inspector;
         _comparisonHistory = comparisonHistory;
         _profiles = profiles;
         _revisions = revisions;
+        _worktreeWriter = worktreeWriter;
         _history = history;
         _graphs = graphs;
         _worktrees = worktrees;

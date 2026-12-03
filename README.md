@@ -8,7 +8,7 @@ The desktop supports up to eight [repository tabs](docs/REPOSITORY_SESSIONS.md) 
 
 Use [Files](docs/REPOSITORY_FILES.md) to browse a committed tree and inspect a file's contents, history, and line-by-line blame. Press Shift twice to [search everywhere](docs/SEARCH_EVERYWHERE.md) for files, commits, branches, tags and changes.
 
-Use Related worktrees in the workspace chooser to discover the active repository's registered working folders. Open one explicitly in an independent tab, or resume its existing tab. Discovery reads metadata without opening the other locations; see [related worktrees and CLI](docs/RELATED_WORKTREES.md).
+Use **Worktrees** in the header to see the active repository's registered working folders. Open one in an independent tab or resume its existing tab, add a worktree for a new or existing branch, lock it, remove a clean one, or clean up records whose folder is gone. Listing reads metadata without opening the other locations; see [worktrees and CLI](docs/RELATED_WORKTREES.md).
 
 ## Requirements
 
