@@ -666,11 +666,14 @@ public sealed class LocalGitWorkflowTests
             Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeFalse();
             repo.Write("sample.txt", "edited during review\n");
             await ConfirmAccept(window, "AcceptIncomingButton");
-            Get<TextBlock>(window, "ConflictError").Text!.Contains("working file changed", StringComparison.Ordinal).Test().BeTrue();
+            // The refusal shows as the editor's outside-change notice, whose Reload reads the file again.
+            merge.FindControl<Control>("MergeOutsideNotice")!.IsVisible.Test().BeTrue();
+            Get<Control>(window, "MergeWritePanel").IsVisible.Test().BeFalse();
+            Get<TextBlock>(window, "OperationStatus").Text!.Contains("changed outside Treesi", StringComparison.Ordinal).Test().BeTrue();
             File.ReadAllText(Path.Combine(repo.Root, "sample.txt")).Test().Be("edited during review\n");
-            ModalTestActions.Dismiss(window);
-            Click(window, Get<Button>(window, "RecentRefreshButton"));
+            Click(window, merge.FindControl<Button>("MergeReloadButton")!);
             await window.PendingInspection;
+            merge.FindControl<Control>("MergeOutsideNotice")!.IsVisible.Test().BeFalse();
             await SelectFile(window, "sample.txt");
             await ConfirmAccept(window, "AcceptIncomingButton");
             repo.Git("show", ":sample.txt").ReplaceLineEndings("\n").Test().Be("incoming first\n");
@@ -813,7 +816,7 @@ public sealed class LocalGitWorkflowTests
     {
         Click(window, Get<MergeEditorView>(window, "MergeEditor").FindControl<Button>(button)!);
         await window.PendingWrite;
-        var pending = Get<WorkingTreeConfirmation>(window, "ConflictConfirmation");
+        var pending = Get<WorkingTreeConfirmation>(window, "MergeWriteConfirmation");
         pending.IsPending.Test().BeTrue();
         Click(window, pending.FindControl<Button>("ConfirmButton")!);
         await window.PendingWrite;

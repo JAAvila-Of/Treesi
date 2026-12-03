@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Document;
 using Treesi.Domain;
@@ -14,9 +15,9 @@ namespace Treesi.Desktop.Merging;
 /// </summary>
 public sealed partial class MergeEditorView
 {
-    private readonly MergeHistory _history = new();
+    private MergeHistory _history = new();
     private int? _anchorRegion, _targetRegion;
-    private bool _navigating, _canAccept, _compactToolbar;
+    private bool _navigating, _canAccept, _canApply = true, _outsideChange, _compactToolbar;
     private double _fullToolbarWidth;
 
     /// <summary>Raised when the person asks to keep one side's whole file instead of the result.</summary>
@@ -25,6 +26,9 @@ public sealed partial class MergeEditorView
     /// <summary>Raised when the person asks to write the result, which is only possible with no conflict left.</summary>
     public event EventHandler? ApplyRequested;
 
+    /// <summary>Raised when the person asks to drop these decisions and read the file again after it changed outside.</summary>
+    public event EventHandler? ReloadRequested;
+
     /// <summary>Whether keeping a whole side is available; the window decides from the operation and its writes.</summary>
     public bool CanAccept
     {
@@ -32,8 +36,49 @@ public sealed partial class MergeEditorView
         set { _canAccept = value; UpdateToolbar(); }
     }
 
+    /// <summary>Whether writing the result is available; the window decides from the operation and its writes.</summary>
+    public bool CanApply
+    {
+        get => _canApply;
+        set { _canApply = value; UpdateToolbar(); }
+    }
+
+    /// <summary>
+    /// The file changed outside Treesi since this conflict was read. The decisions stay on screen with a notice and
+    /// Reload, and Apply waits for the reload, because the result was built from versions the file no longer has.
+    /// </summary>
+    public bool OutsideChange
+    {
+        get => _outsideChange;
+        set
+        {
+            _outsideChange = value && Model is not null;
+            MergeOutsideNotice.IsVisible = _outsideChange;
+            UpdateToolbar();
+        }
+    }
+
     /// <summary>Where a panel opened by Accept current or Accept incoming anchors.</summary>
     internal Control AcceptAnchor => AcceptCurrentButton;
+
+    /// <summary>Where a panel opened by Apply anchors.</summary>
+    internal Control ApplyAnchor => ApplyMergeButton;
+
+    /// <summary>Where the result was left, so a draft can come back to the same place.</summary>
+    internal MergePlace Place => new(ResultEditor.CaretOffset, ResultEditor.VerticalOffset);
+
+    /// <summary>Puts the caret and the scroll of the result back where a draft was left.</summary>
+    internal void RestorePlace(MergePlace place)
+    {
+        var model = Model;
+        _navigating = true;
+        try { ResultEditor.CaretOffset = Math.Clamp(place.Caret, 0, ResultEditor.Document.TextLength); }
+        finally { _navigating = false; }
+        FollowCaret();
+        // The scroll lands once the panes are laid out; the sides follow the result through the scroll link.
+        ResultEditor.ScrollToVerticalOffset(place.Vertical);
+        Dispatcher.UIThread.Post(() => { if (Model == model) ResultEditor.ScrollToVerticalOffset(place.Vertical); }, DispatcherPriority.Loaded);
+    }
 
     /// <summary>The steps taken on the session shown, shared by actions and typing.</summary>
     internal MergeHistory History => _history;
@@ -74,7 +119,8 @@ public sealed partial class MergeEditorView
         ResolveSimpleButton.Click += (_, _) => Apply(_session.ResolveSimple());
         AcceptCurrentButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Current); };
         AcceptIncomingButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Incoming); };
-        ApplyMergeButton.Click += (_, _) => { if (Model is not null && _session.IsComplete) ApplyRequested?.Invoke(this, EventArgs.Empty); };
+        ApplyMergeButton.Click += (_, _) => { if (CanApplyNow) ApplyRequested?.Invoke(this, EventArgs.Empty); };
+        MergeReloadButton.Click += (_, _) => { if (Model is not null) ReloadRequested?.Invoke(this, EventArgs.Empty); };
         RestoreGitResultItem.Click += (_, _) => RestoreGitResult();
         ResultRuler.Attach(ResultEditor);
         // Undo belongs to the merge, not to the editor, wherever the focus is in the view or its toolbar.
@@ -84,12 +130,22 @@ public sealed partial class MergeEditorView
         UpdateToolbar();
     }
 
-    /// <summary>Drops the steps and the current region, for a newly shown session.</summary>
-    private void ResetActions(MergeSession session)
+    /// <summary>
+    /// Takes <paramref name="history"/> as the steps of the session shown, or a new empty history, and forgets the current
+    /// region. A history handed in belongs to its draft, so it is never reset here.
+    /// </summary>
+    private void UseHistory(MergeHistory? history)
     {
-        _history.Reset(session);
+        if (history is null)
+        {
+            history = new MergeHistory();
+            history.Reset(_session);
+        }
+        _history = history;
         _anchorRegion = _targetRegion = null;
     }
+
+    private bool CanApplyNow => Model is not null && _session.IsComplete && _canApply && !_outsideChange;
 
     /// <summary>Paints every pane, channel, strip and mark for the session shown, and updates the toolbar.</summary>
     private void ShowSession()
@@ -381,8 +437,11 @@ public sealed partial class MergeEditorView
         ResolveSimpleButton.IsEnabled = simple;
         ToolTip.SetTip(ResolveSimpleButton, simple ? "Resolve simple conflicts" : "No simple conflicts left");
         AcceptCurrentButton.IsEnabled = AcceptIncomingButton.IsEnabled = shown && _canAccept;
-        ApplyMergeButton.IsEnabled = shown && session.IsComplete;
-        ToolTip.SetTip(ApplyMergeButton, session.IsComplete ? "Write the result to the file and mark it resolved" : "Resolve every conflict before applying");
+        ApplyMergeButton.IsEnabled = CanApplyNow;
+        ToolTip.SetTip(ApplyMergeButton, !shown ? null
+            : _outsideChange ? "This file changed outside Treesi. Reload it before applying"
+            : !session.IsComplete ? "Resolve every conflict before applying"
+            : $"Write the result to {Model!.Path} and mark it resolved");
         RestoreGitResultItem.IsEnabled = shown;
 
         static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";

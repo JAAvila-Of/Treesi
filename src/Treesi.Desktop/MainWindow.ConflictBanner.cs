@@ -12,11 +12,15 @@ public sealed partial class MainWindow
     private bool _conflictsOnly, _reviewingConflicts, _updatingConflictNavigation;
     internal Task PendingOperationCheck { get; private set; } = Task.CompletedTask;
 
+    /// <summary>The copy of the continue command to the clipboard, for headless tests to wait on.</summary>
+    internal Task PendingCopy { get; private set; } = Task.CompletedTask;
+
     private void InitializeConflictBanner()
     {
         Required<Button>("ReviewConflictsButton").Click += (_, _) => PendingInspection = ReviewConflictsAsync();
         Required<Button>("PreviousConflictButton").Click += (_, _) => SelectAdjacentConflict(-1);
         Required<Button>("NextConflictButton").Click += (_, _) => SelectAdjacentConflict(1);
+        Required<Button>("CopyContinueButton").Click += (_, _) => PendingCopy = CopyContinueCommandAsync();
         var chip = Required<ToggleButton>("ConflictFilterChip");
         chip.IsCheckedChanged += (_, _) =>
         {
@@ -37,8 +41,21 @@ public sealed partial class MainWindow
         UpdateConflictBanner();
     }
 
+    /// <summary>
+    /// The command that goes on with a rebase, cherry-pick or revert once its conflicts are resolved. Treesi completes only
+    /// merges; the others continue in the terminal. Null for a merge or no operation.
+    /// </summary>
+    internal static string? ContinueCommand(RepositoryOperationKind kind) => kind switch
+    {
+        RepositoryOperationKind.Rebase => "git rebase --continue",
+        RepositoryOperationKind.CherryPick => "git cherry-pick --continue",
+        RepositoryOperationKind.Revert => "git revert --continue",
+        _ => null
+    };
+
     internal static string ConflictBannerCopy(RepositoryOperationState state)
     {
+        if (state.ConflictCount == 0 && ContinueCommand(state.Kind) is { } command) return "All conflicts resolved · run " + command;
         var operation = state.Kind switch
         {
             RepositoryOperationKind.Merge => "Merge in progress",
@@ -73,10 +90,27 @@ public sealed partial class MainWindow
             review.Content = mergeReview ? "Review merge" : "Review conflicts";
             ToolTip.SetTip(review, mergeReview ? "Open the merge panel to commit or abort" : "Open Recent changes at the first conflicted file");
             review.IsVisible = _recentReader is not null && (state.ConflictCount > 0 || mergeReview && _merge is not null);
+            var command = state.ConflictCount == 0 ? ContinueCommand(state.Kind) : null;
+            var copyCommand = Required<Button>("CopyContinueButton");
+            copyCommand.IsVisible = command is not null;
+            ToolTip.SetTip(copyCommand, command is null ? null : $"Copy “{command}” to run it in a terminal");
         }
         // No show or hide transition: the row appears at once, so reduced motion needs no special case.
         banner.IsVisible = visible;
         UpdateConflictNavigation();
+    }
+
+    /// <summary>Puts the banner's continue command on the clipboard, exactly as it reads there.</summary>
+    private async Task CopyContinueCommandAsync()
+    {
+        if (ContinueCommand(_snapshot?.Operation.Kind ?? RepositoryOperationKind.None) is not { } command ||
+            TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        try
+        {
+            await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, command);
+            _status.Text = "Command copied · run it in a terminal to continue";
+        }
+        catch (Exception) { _status.Text = "The command could not be copied"; }
     }
 
     /// <summary>

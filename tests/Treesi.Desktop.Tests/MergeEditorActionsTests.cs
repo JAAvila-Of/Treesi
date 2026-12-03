@@ -261,6 +261,12 @@ public sealed class MergeEditorActionsTests
             apply.IsEnabled.Test().BeTrue();
             Click(window, apply);
             requests.Test().Be(1);
+            // Apply asks for confirmation first; cancelling it returns to the editor, where undo works again.
+            var confirmation = Get<WorkingTreeConfirmation>(window, "MergeWriteConfirmation");
+            confirmation.IsPending.Test().BeTrue();
+            Click(window, confirmation.FindControl<Button>("CancelButton")!);
+            Frame(window);
+            Get<Control>(window, "MergeWritePanel").IsVisible.Test().BeFalse();
             Chord(window, Key.Z, RawInputModifiers.Control);
             apply.IsEnabled.Test().BeFalse();
         }
@@ -300,10 +306,12 @@ public sealed class MergeEditorActionsTests
                 view.Result.TranslatePoint(default, view)!.Value.Y.Test().BeLessThanOrEqualTo(26);
                 SaveFrame(window, $"merge-toolbar-{theme}-{width:0}.png");
 
-                // Accept opens the whole-file confirmation the Resolve panel used, for the side chosen.
+                // Accept opens the inline whole-file confirmation, for the side chosen.
                 Click(window, Part<Button>(view, "AcceptIncomingButton"));
-                Get<WorkingTreeConfirmation>(window, "ConflictConfirmation").IsPending.Test().BeTrue();
-                Get<Control>(window, "ResolveConflictPanel").IsVisible.Test().BeTrue();
+                Get<WorkingTreeConfirmation>(window, "MergeWriteConfirmation").IsPending.Test().BeTrue();
+                Get<Control>(window, "MergeWritePanel").IsVisible.Test().BeTrue();
+                Get<TextBlock>(window, "MergeWriteTitle").Text.Test().Be("Accept incoming");
+                Get<Control>(window, "ResolveConflictPanel").IsVisible.Test().BeFalse();
             }
             finally { window.Close(); }
         }

@@ -138,7 +138,7 @@
     <!-- One line in every repository view: an operation or conflicts need attention. Kept to 30 px so the code stays dominant. -->
     <Border x:Name="ConflictBanner" Grid.Row="2" IsVisible="False" Classes="conflict-banner" AutomationProperties.LiveSetting="Polite"
             AutomationProperties.Name="Repository operation in progress">
-      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
         <Path Classes="review-glyph conflict-banner-glyph" Data="{x:Static appearance:ReviewGlyphs.Attention}" />
         <TextBlock Grid.Column="1" x:Name="ConflictBannerText" Classes="conflict-banner-text" />
         <Button Grid.Column="2" x:Name="PreviousConflictButton" Classes="quiet icon conflict-banner-step" Content="↑" IsVisible="False"
@@ -147,6 +147,8 @@
                 ToolTip.Tip="Next conflict (F7)" AutomationProperties.Name="Next conflict" />
         <Button Grid.Column="4" x:Name="ReviewConflictsButton" Classes="conflict-banner-action" Content="Review conflicts"
                 ToolTip.Tip="Open Recent changes at the first conflicted file" />
+        <Button Grid.Column="5" x:Name="CopyContinueButton" Classes="conflict-banner-action" Content="Copy command" IsVisible="False"
+                AutomationProperties.Name="Copy the continue command" />
       </Grid>
     </Border>
     <Border x:Name="WorkspaceFrame" Grid.Row="3" Margin="0" CornerRadius="0" ClipToBounds="True" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Border.Default}">
@@ -971,6 +973,26 @@
           <Button x:Name="TakeIncomingButton" Classes="quiet" AutomationProperties.Name="Take incoming" ToolTip.Tip="Changes the file in this folder"><StackPanel Orientation="Horizontal" Spacing="5"><Path Classes="review-glyph" Width="13" Height="13" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="{x:Static appearance:ReviewGlyphs.FolderWrite}" /><TextBlock Text="Take incoming" /></StackPanel></Button>
         </StackPanel>
         <local:WorkingTreeConfirmation x:Name="ConflictConfirmation" />
+      </StackPanel>
+    </Border>
+    <!-- The merge editor's writes: Apply and Accept current/incoming confirm here, beside the button that asked. -->
+    <Border x:Name="MergeWritePanel" IsVisible="False" Width="350" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Write the merge result">
+      <StackPanel Spacing="9">
+        <TextBlock x:Name="MergeWriteTitle" Text="Apply result" FontSize="17" FontWeight="SemiBold" />
+        <TextBlock x:Name="MergeWritePath" Classes="secondary" TextWrapping="Wrap" />
+        <TextBlock x:Name="MergeWriteError" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        <local:WorkingTreeConfirmation x:Name="MergeWriteConfirmation" />
+      </StackPanel>
+    </Border>
+    <!-- Closing a tab or the window never drops merge decisions that were not applied without asking first. -->
+    <Border x:Name="DiscardDraftsPanel" IsVisible="False" Width="340" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Discard unapplied merge resolutions?">
+      <StackPanel Spacing="9">
+        <TextBlock Text="Discard unapplied merge resolutions?" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <TextBlock x:Name="DiscardDraftsSummary" Classes="secondary" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+          <Button x:Name="KeepDraftsButton" Content="Keep editing" Classes="quiet" />
+          <Button x:Name="DiscardDraftsButton" Content="Discard" Classes="primary" AutomationProperties.Name="Discard unapplied merge resolutions" />
+        </StackPanel>
       </StackPanel>
     </Border>
     <Border x:Name="RemoteSyncPanel" IsVisible="False" Width="425" Background="{DynamicResource Surface.Panel}" AutomationProperties.Name="Sync with upstream">

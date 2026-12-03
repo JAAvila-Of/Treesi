@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Treesi.Application;
+using Treesi.Desktop.Merging;
 using Treesi.Domain;
 
 namespace Treesi.Desktop;
@@ -11,6 +12,7 @@ public sealed partial class MainWindow
     private MergeDraft? _mergeDraft;
     private ConflictReview? _mergeConflict;
     private ResolutionTarget? _resolutionDraft;
+    private MergeSide? _mergeWriteSide;
     private IReadOnlyList<MergeSource> _mergeSources = [];
 
     private void InitializeRepositoryMerge(RepositoryMergeService? merge)
@@ -58,11 +60,16 @@ public sealed partial class MainWindow
     private void UpdateConflictChrome()
     {
         var resolve = Required<Button>("ResolveConflictButton");
-        var available = _recentVisible && _snapshot?.MergeInProgress == true && ShownConflict() is not null;
-        // The merge editor offers the same whole-file choice as Accept current and Accept incoming in its toolbar.
-        resolve.IsVisible = available && _conflictModel is null;
+        var shown = _recentVisible && ShownConflict() is not null;
+        // The merge editor offers the same whole-file choice as Accept current and Accept incoming in its toolbar; the
+        // two-pane comparison keeps Resolve for files the editor cannot show, during a merge.
+        resolve.IsVisible = shown && _snapshot?.MergeInProgress == true && _conflictModel is null;
         resolve.IsEnabled = !_writeBusy && !_cancel.IsVisible;
-        if (_mergeEditor is not null) _mergeEditor.CanAccept = available && _conflictModel is not null && resolve.IsEnabled;
+        if (_mergeEditor is null) return;
+        // The editor writes one file during any operation that stops in a conflict: Apply and Accept alike.
+        var writable = shown && _conflictModel is not null && _merge is not null && resolve.IsEnabled && CurrentWriteTarget() is not null &&
+            _snapshot?.Operation.Kind is RepositoryOperationKind.Merge or RepositoryOperationKind.Rebase or RepositoryOperationKind.CherryPick or RepositoryOperationKind.Revert;
+        _mergeEditor.CanAccept = _mergeEditor.CanApply = writable;
     }
 
     private MergeSource? SelectedMergeSource()
@@ -125,8 +132,72 @@ public sealed partial class MainWindow
     private void CompleteMerge(bool abort)
     {
         if (_merge is not { } merge || CurrentWriteTarget() is not { } target || target != _writeDraftTarget || _mergeDraft is not { } draft) return;
-        PendingWrite = RunRepositoryWriteAsync(target, () => abort ? merge.AbortAsync(target, draft) : merge.CommitAsync(target, draft),
+        var drafts = MergeDrafts;
+        PendingWrite = RunRepositoryWriteAsync(target, async () =>
+            {
+                if (!abort) { await merge.CommitAsync(target, draft); return; }
+                await merge.AbortAsync(target, draft);
+                // Aborting discards the edits to conflicted files, so their unapplied decisions have nothing left to resolve.
+                drafts.RemoveAll(target.Root);
+            },
             abort ? "Merge aborted." : "Merge committed.", Required<TextBlock>("MergeError"), refreshCatalog: !abort);
+    }
+
+    /// <summary>
+    /// Asks to write the merge editor's file: its result when <paramref name="side"/> is null (Apply), or one side's
+    /// whole version (Accept current or Accept incoming). The inline confirmation opens beside the button, with Cancel
+    /// focused, and names the file.
+    /// </summary>
+    private void RequestMergeWrite(MergeSide? side)
+    {
+        if (_writeBusy || _merge is null || _conflictModel is not { } model || ShownConflict() is null || CurrentWriteTarget() is not { } target) return;
+        if (side is null && (!_mergeEditor.Session.IsComplete || _mergeEditor.OutsideChange)) return;
+        CloseRepositoryWritePanels();
+        _writeDraftTarget = target;
+        _mergeWriteSide = side;
+        Required<TextBlock>("MergeWriteTitle").Text = side switch
+        {
+            MergeSide.Current => "Accept current",
+            MergeSide.Incoming => "Accept incoming",
+            _ => "Apply result"
+        };
+        Required<TextBlock>("MergeWritePath").Text = model.Path;
+        Required<TextBlock>("MergeWriteError").Text = null;
+        Required<Control>("MergeWritePanel").IsVisible = true;
+        UpdateRepositoryWriteChrome();
+        RequestWorkingTreeWrite(side is null ? WorkingTreeAction.ApplyResolution : WorkingTreeAction.ResolveConflict, "MergeWriteConfirmation",
+            () => _conflictModel?.Path, model.Path, () => WriteMergeResolution(model, side));
+    }
+
+    /// <summary>
+    /// Writes what was confirmed for <paramref name="model"/>. The provider checks the conflict was not changed since it
+    /// was read; a change found then turns into the editor's outside-change notice rather than an error to dismiss. On
+    /// success the draft goes and the selection moves to the next conflicted file.
+    /// </summary>
+    private void WriteMergeResolution(ConflictModel model, MergeSide? side)
+    {
+        if (_merge is not { } merge || _conflictModel != model || _conflictRoot is not { } root || _conflictDrafts is not { } drafts ||
+            CurrentWriteTarget() is not { } target || target != _writeDraftTarget || !SessionRootComparer.Equals(target.Root, root)) return;
+        var result = _mergeEditor.Session.Result;
+        if (side is null && (!_mergeEditor.Session.IsComplete || _mergeEditor.OutsideChange)) return;
+        PendingWrite = RunRepositoryWriteAsync(target, async () =>
+        {
+            try
+            {
+                if (side is { } chosen) await merge.ResolveAsync(target, model.Path, model.Fingerprint, chosen == MergeSide.Current ? ConflictSide.Current : ConflictSide.Incoming);
+                else await merge.ApplyAsync(target, model, result);
+            }
+            catch (InspectionException error) when (error.Code == "conflict_changed")
+            {
+                if (_conflictModel == model)
+                {
+                    _modals.Dismiss();
+                    _mergeEditor.OutsideChange = true;
+                }
+                throw new InspectionException(error.Code, OutsideChangeStatus);
+            }
+            drafts.Remove(root, model.Path);
+        }, side is null ? "Result applied and marked resolved." : "Resolution staged.", Required<TextBlock>("MergeWriteError"), refreshCatalog: false);
     }
 
     private void OpenConflictResolution()
@@ -155,7 +226,9 @@ public sealed partial class MainWindow
         _resolutionDraft = null;
         _mergeSources = [];
         Required<Control>("MergeSetup").IsVisible = Required<Control>("MergeReviewActions").IsVisible = false;
+        _mergeWriteSide = null;
         Required<Control>("MergePanel").IsVisible = Required<Control>("ResolveConflictPanel").IsVisible = false;
+        Required<Control>("MergeWritePanel").IsVisible = false;
         var picker = Required<SearchablePicker>("MergeSourcePicker");
         picker.IsDropDownOpen = false;
         picker.Text = null;

@@ -129,8 +129,22 @@ public sealed partial class MergeEditorView : UserControl
     /// </summary>
     public void Show(ConflictModel model, MergeSession session)
     {
-        ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(session);
+        var history = new MergeHistory();
+        history.Reset(session);
+        Show(model, history);
+    }
+
+    /// <summary>
+    /// Shows a conflict with the steps already taken on it, such as a draft left when switching files: the result is
+    /// the history's current session, and undo goes on from there. The view keeps adding its steps to
+    /// <paramref name="history"/>.
+    /// </summary>
+    public void Show(ConflictModel model, MergeHistory history)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(history);
+        var session = history.Current ?? throw new ArgumentException("The history has no session to show.", nameof(history));
         Model = model;
         _session = session;
         _layout = MergeLayout.Create(session);
@@ -145,8 +159,11 @@ public sealed partial class MergeEditorView : UserControl
         _settingResult = true;
         try { _resultColors.SetText(session.Result, Tokens(session.Result)); }
         finally { _settingResult = false; }
-        // Undo starts at the text shown, never at the previous file.
-        ResetActions(session);
+        // Undo goes on from the steps of this file, never from the previous file's.
+        UseHistory(history);
+        MergeModeNotice.IsVisible = model.Model.Mode == MergeSourceMode.MarkersOnly;
+        _outsideChange = false;
+        MergeOutsideNotice.IsVisible = false;
         ShowSession();
         foreach (var editor in new TextEditor[] { CurrentEditor, ResultEditor, IncomingEditor }) editor.ScrollToHome();
         _scroll.Hold(0, 0, 0);
@@ -165,7 +182,8 @@ public sealed partial class MergeEditorView : UserControl
         _settingResult = true;
         try { _resultColors.SetText(""); }
         finally { _settingResult = false; }
-        ResetActions(Empty);
+        UseHistory(null);
+        MergeModeNotice.IsVisible = MergeOutsideNotice.IsVisible = _outsideChange = false;
         foreach (var decoration in new[] { _currentDecoration, _resultDecoration, _incomingDecoration }) decoration.Clear();
         CurrentGutter.Show(null, null); IncomingGutter.Show(null, null);
         CurrentFoldMarks.Show(null, null, MergeSide.Current); IncomingFoldMarks.Show(null, null, MergeSide.Incoming);

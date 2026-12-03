@@ -14,6 +14,9 @@ public sealed class RepositoryTab(string root, bool temporary = false) : System.
     public string Avatar => new WorkspaceRepositoryChoice(Root, true).Avatar;
     public Avalonia.Media.IBrush AvatarBrush => new WorkspaceRepositoryChoice(Root, true).AvatarBrush;
     internal RepositorySessionState? State { get; set; }
+
+    /// <summary>The merge editor's unapplied drafts in this tab, dropped with the tab.</summary>
+    internal Merging.MergeDraftStore MergeDrafts { get; } = new();
 }
 
 internal sealed record RepositorySessionState

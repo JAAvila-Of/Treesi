@@ -8,7 +8,7 @@ namespace Treesi.Desktop;
 public sealed partial class MainWindow
 {
     private static readonly string[] WorkingTreeConfirmations =
-        ["BranchConfirmation", "StashConfirmation", "MergeConfirmation", "ConflictConfirmation", "SyncConfirmation"];
+        ["BranchConfirmation", "StashConfirmation", "MergeConfirmation", "ConflictConfirmation", "MergeWriteConfirmation", "SyncConfirmation"];
     private readonly WorkingTreeActivityLog _activityLog = new();
     private PendingWorkingTreeWrite? _pendingWorkingTreeWrite;
 
@@ -42,6 +42,11 @@ public sealed partial class MainWindow
             "MergeConfirmation", () => SelectedMergeSource()?.Name, null, StartMerge);
         Required<Button>("RequestAbortMergeButton").Click += (_, _) => RequestWorkingTreeWrite(WorkingTreeAction.AbortMerge,
             "MergeConfirmation", () => null, null, () => CompleteMerge(abort: true));
+        // The merge editor's write panel holds only its confirmation, so cancelling it closes the panel too.
+        Required<WorkingTreeConfirmation>("MergeWriteConfirmation").Cancelled += () =>
+        {
+            if (Required<Control>("MergeWritePanel").IsVisible) _modals.Dismiss();
+        };
         Required<Button>("KeepCurrentButton").Click += (_, _) => RequestConflictResolution(ConflictSide.Current);
         Required<Button>("TakeIncomingButton").Click += (_, _) => RequestConflictResolution(ConflictSide.Incoming);
         _recentClock.Tick += (_, _) => RefreshWorkingTreeConfirmation();

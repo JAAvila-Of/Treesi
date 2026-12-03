@@ -1,0 +1,432 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Headless.NUnit;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using JAAvila.FluentOperations;
+using NUnit.Framework;
+using Treesi.Application;
+using Treesi.Desktop.Merging;
+using Treesi.Domain;
+using Treesi.Tests;
+using static Treesi.Desktop.Tests.MergeEditorViewTests;
+
+namespace Treesi.Desktop.Tests;
+
+/// <summary>Applying a merge result, drafts kept across files and refreshes, outside changes and the operation hints.</summary>
+[TestFixture]
+public sealed class MergeEditorFlowTests
+{
+    private static readonly string[] Quiet = ["-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "-c", "core.editor=true"];
+    private const string ReadmePath = "README.md";
+
+    [AvaloniaTest]
+    public async Task ApplyResolvesAndMovesToTheNextConflict()
+    {
+        using var repo = TwoFilePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            TakeAll(view, MergeSide.Incoming);
+            view.Session.IsComplete.Test().BeTrue();
+            var result = view.Result.Text;
+            var apply = Part<Button>(view, "ApplyMergeButton");
+            Avalonia.Controls.ToolTip.GetTip(apply).Test().Be("Write the result to src/Orders.cs and mark it resolved");
+            Click(window, apply);
+            Frame(window);
+            // The inline confirmation names the file, opens beside Apply and starts on Cancel.
+            var confirmation = Get<WorkingTreeConfirmation>(window, "MergeWriteConfirmation");
+            confirmation.IsPending.Test().BeTrue();
+            Get<Control>(window, "MergeWritePanel").IsVisible.Test().BeTrue();
+            SaveFrame(window, "merge-apply-confirmation-dark.png");
+            confirmation.FindControl<TextBlock>("EffectText")!.Text.Test().Be("Write the result to src/Orders.cs and mark it resolved.");
+            window.FocusManager!.GetFocusedElement().Test().Be(confirmation.FindControl<Button>("CancelButton"));
+            repo.Git("ls-files", "-u").Contains(OrdersPath, StringComparison.Ordinal).Test().BeTrue();
+
+            Click(window, confirmation.FindControl<Button>("ConfirmButton")!);
+            await window.PendingWrite;
+            await window.PendingInspection;
+            Frame(window);
+            repo.Git("ls-files", "-u").Contains(OrdersPath, StringComparison.Ordinal).Test().BeFalse();
+            (File.ReadAllText(Path.Combine(repo.Root, OrdersPath)) == result).Test().BeTrue();
+            (repo.Git("show", ":" + OrdersPath) == result).Test().BeTrue();
+            Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be(ReadmePath);
+            view.Model!.Path.Test().Be(ReadmePath);
+            Drafts(window).HasUnapplied().Test().BeFalse();
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task DraftSurvivesSwitchingFiles()
+    {
+        using var repo = TwoFilePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Navigate(1);
+            view.TakeCurrentRegion(MergeSide.Incoming).Test().BeTrue();
+            var first = Conflicts(view)[0];
+            var taken = view.Result.Text;
+            var caret = view.Result.CaretOffset;
+            view.Session.Regions[first].Taken.Test().BeSequenceEqualTo([MergeSide.Incoming]);
+
+            // Another file and back, by selection and by F7 / Shift+F7: the decision is still there and can be undone.
+            await SelectFile(window, ReadmePath);
+            view.Model!.Path.Test().Be(ReadmePath);
+            await SelectFile(window, OrdersPath);
+            Frame(window);
+            (view.Result.Text == taken).Test().BeTrue();
+            view.Session.Regions[first].Taken.Test().BeSequenceEqualTo([MergeSide.Incoming]);
+            view.History.CanUndo.Test().BeTrue();
+            view.Result.CaretOffset.Test().Be(caret);
+
+            await Press(window, Key.F7);
+            view.Model!.Path.Test().Be(ReadmePath);
+            await Press(window, Key.F7, RawInputModifiers.Shift);
+            view.Model!.Path.Test().Be(OrdersPath);
+            (view.Result.Text == taken).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(2);
+            // A file left without decisions keeps no draft.
+            Drafts(window).UnappliedPaths().Test().BeSequenceEqualTo([OrdersPath]);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task OutsideChangeKeepsTheDraftAndBlocksApply()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var outside = Part<Control>(view, "MergeOutsideNotice");
+            var apply = Part<Button>(view, "ApplyMergeButton");
+
+            // Without decisions, a change outside reloads the file silently, once no text is selected in the result.
+            var working = File.ReadAllText(Path.Combine(repo.Root, OrdersPath));
+            var handResolved = ResolveFirstBlock(working, "        private readonly decimal _taxRate = 0.20m;\n");
+            view.Result.Select(0, 9);
+            repo.Write(OrdersPath, handResolved);
+            await Refresh(window);
+            view.Model!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+            view.Result.Select(0, 0);
+            Dispatcher.UIThread.RunJobs();
+            await window.PendingRecentChanges;
+            await window.PendingInspection;
+            Frame(window);
+            view.Model!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+            outside.IsVisible.Test().BeFalse();
+            view.Result.Text.Contains("_taxRate = 0.20m;", StringComparison.Ordinal).Test().BeTrue();
+
+            // With decisions, a change outside keeps them on screen, says so and holds Apply until Reload.
+            TakeAll(view, MergeSide.Current);
+            var draft = view.Result.Text;
+            apply.IsEnabled.Test().BeTrue();
+            repo.Write(OrdersPath, OrdersCurrent);
+            await Refresh(window);
+            (view.Result.Text == draft).Test().BeTrue();
+            outside.IsVisible.Test().BeTrue();
+            view.OutsideChange.Test().BeTrue();
+            apply.IsEnabled.Test().BeFalse();
+            Avalonia.Controls.ToolTip.GetTip(apply).Test().Be("This file changed outside Treesi. Reload it before applying");
+            Drafts(window).HasUnapplied().Test().BeTrue();
+            outside.Bounds.Height.Test().BeLessThanOrEqualTo(25);
+            SaveFrame(window, "merge-outside-change-dark.png");
+
+            Click(window, Part<Button>(view, "MergeReloadButton"));
+            await window.PendingInspection;
+            Frame(window);
+            (view.Result.Text == OrdersCurrent).Test().BeTrue();
+            outside.IsVisible.Test().BeFalse();
+            view.History.CanUndo.Test().BeFalse();
+            Drafts(window).HasUnapplied().Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task MarkersOnlyModeKeepsTheUsersEdits()
+    {
+        using var repo = Playground();
+        var handResolved = ResolveFirstBlock(File.ReadAllText(Path.Combine(repo.Root, OrdersPath)), "        private readonly decimal _taxRate = 0.20m; // agreed\n");
+        repo.Write(OrdersPath, handResolved);
+        var window = CreateWindow("light", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Model!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+            var notice = Part<Control>(view, "MergeModeNotice");
+            notice.IsEffectivelyVisible.Test().BeTrue();
+            notice.FindDescendantOfType<TextBlock>()!.Text.Test().Be("Edited outside Treesi: only remaining conflict markers are tracked.");
+            // One thin line, inside the editor, above the panes.
+            notice.Bounds.Height.Test().BeLessThanOrEqualTo(25);
+            // The result is the working file as the person left it; each remaining block shows its base until decided.
+            (view.Result.Text == WithBases(handResolved)).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(2);
+            SaveFrame(window, "merge-markers-only-light.png");
+
+            TakeAll(view, MergeSide.Incoming);
+            var result = view.Result.Text;
+            result.Contains("_taxRate = 0.20m; // agreed", StringComparison.Ordinal).Test().BeTrue();
+            await ConfirmApply(window, view);
+            (File.ReadAllText(Path.Combine(repo.Root, OrdersPath)) == result).Test().BeTrue();
+            repo.Git("ls-files", "-u").Test().Be("");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ClosingTheTabWithDraftsAsks()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Navigate(1);
+            view.TakeCurrentRegion(MergeSide.Incoming);
+            var draft = view.Result.Text;
+            var tabs = Get<TabStrip>(window, "RepositoryTabs");
+            var panel = Get<Control>(window, "DiscardDraftsPanel");
+
+            Click(window, CloseButton(tabs));
+            Frame(window);
+            panel.IsVisible.Test().BeTrue();
+            SaveFrame(window, "merge-discard-drafts-dark.png");
+            Get<TextBlock>(window, "DiscardDraftsSummary").Text!.Contains(OrdersPath, StringComparison.Ordinal).Test().BeTrue();
+            window.FocusManager!.GetFocusedElement().Test().Be(Get<Button>(window, "KeepDraftsButton"));
+            tabs.Items.Count.Test().Be(1);
+            // Keep editing leaves the tab and its decisions as they were.
+            Click(window, Get<Button>(window, "KeepDraftsButton"));
+            Frame(window);
+            panel.IsVisible.Test().BeFalse();
+            tabs.Items.Count.Test().Be(1);
+            (view.Result.Text == draft).Test().BeTrue();
+
+            // Closing the window from its title bar asks the same question instead of closing.
+            UserCloses(window).Test().BeTrue();
+            Frame(window);
+            panel.IsVisible.Test().BeTrue();
+            window.IsVisible.Test().BeTrue();
+            Click(window, Get<Button>(window, "KeepDraftsButton"));
+            Frame(window);
+
+            // Ctrl+W asks too; Discard closes the tab and drops the decisions.
+            await Press(window, Key.W, RawInputModifiers.Control);
+            panel.IsVisible.Test().BeTrue();
+            Click(window, Get<Button>(window, "DiscardDraftsButton"));
+            Frame(window);
+            panel.IsVisible.Test().BeFalse();
+            tabs.Items.Count.Test().Be(0);
+            // Nothing is left to lose, so the window closes without asking.
+            UserCloses(window).Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task RebaseShowsContinueHintWhenDone()
+    {
+        using var repo = RebasePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Model!.Operation.Test().Be(RepositoryOperationKind.Rebase);
+            // Whole-file resolution works during a rebase too.
+            Part<Button>(view, "AcceptCurrentButton").IsEnabled.Test().BeTrue();
+            Part<Button>(view, "AcceptIncomingButton").IsEnabled.Test().BeTrue();
+            var copy = Get<Button>(window, "CopyContinueButton");
+            copy.IsVisible.Test().BeFalse();
+            TakeAll(view, MergeSide.Incoming);
+            var result = view.Result.Text;
+            await ConfirmApply(window, view);
+            (File.ReadAllText(Path.Combine(repo.Root, OrdersPath)) == result).Test().BeTrue();
+            repo.Git("ls-files", "-u").Test().Be("");
+
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("All conflicts resolved · run git rebase --continue");
+            Get<Button>(window, "ReviewConflictsButton").IsVisible.Test().BeFalse();
+            copy.IsEffectivelyVisible.Test().BeTrue();
+            SaveFrame(window, "merge-continue-hint-dark.png");
+            Click(window, copy);
+            await window.PendingCopy;
+            (await window.Clipboard!.TryGetTextAsync()).Test().Be("git rebase --continue");
+        }
+        finally { window.Close(); }
+    }
+
+    [Test]
+    public void DraftsAreKeptPerWorktreeFileAndConflict()
+    {
+        var store = new MergeDraftStore();
+        var model = Model("src/a.cs", "fingerprint-1");
+        var history = new MergeHistory();
+        history.Reset(MergeSession.Start(model.Model));
+        store.Save(@"C:\repo", model, history);
+        store.TryGet(@"C:\repo", "src/a.cs", model.Fingerprint, out var found).Test().BeTrue();
+        ReferenceEquals(found, history).Test().BeTrue();
+        // Another reading of the conflict is another conflict; another file or working tree has no draft.
+        store.TryGet(@"C:\repo", "src/a.cs", Model("src/a.cs", "fingerprint-2").Fingerprint, out _).Test().BeFalse();
+        store.TryGet(@"C:\repo", "src/b.cs", model.Fingerprint, out _).Test().BeFalse();
+        store.TryGet(@"C:\other", "src/a.cs", model.Fingerprint, out _).Test().BeFalse();
+        store.TryGet(@"C:\repo", "SRC/a.cs", model.Fingerprint, out _).Test().BeFalse();
+        store.TryGet(@"c:\REPO", "src/a.cs", model.Fingerprint, out _).Test().Be(OperatingSystem.IsWindows());
+
+        // Unapplied means something to undo.
+        store.HasUnapplied(@"C:\repo").Test().BeFalse();
+        history.Push(history.Current!.Take(0, MergeSide.Incoming));
+        store.HasUnapplied(@"C:\repo").Test().BeTrue();
+        store.HasUnapplied(@"C:\other").Test().BeFalse();
+        store.HasUnapplied().Test().BeTrue();
+        store.UnappliedPaths().Test().BeSequenceEqualTo(["src/a.cs"]);
+        store.Remove(@"C:\repo", "src/a.cs");
+        store.HasUnapplied(@"C:\repo").Test().BeFalse();
+    }
+
+    // Resolves every conflict by stepping through the changes and conflicts and taking one side in each.
+    private static void TakeAll(MergeEditorView view, MergeSide side)
+    {
+        var stops = view.Session.Regions.Count(state => state.Region.Kind != MergeRegionKind.Unchanged);
+        for (var step = 0; step < stops; step++)
+        {
+            view.Navigate(1);
+            view.TakeCurrentRegion(side);
+        }
+        view.Session.IsComplete.Test().BeTrue();
+    }
+
+    private static async Task ConfirmApply(MainWindow window, MergeEditorView view)
+    {
+        Click(window, Part<Button>(view, "ApplyMergeButton"));
+        Frame(window);
+        var confirmation = Get<WorkingTreeConfirmation>(window, "MergeWriteConfirmation");
+        confirmation.IsPending.Test().BeTrue();
+        Click(window, confirmation.FindControl<Button>("ConfirmButton")!);
+        await window.PendingWrite;
+        await window.PendingInspection;
+        Frame(window);
+    }
+
+    // A live refresh, as returning to the window starts it.
+    private static async Task Refresh(MainWindow window)
+    {
+        window.Activate();
+        Dispatcher.UIThread.RunJobs();
+        await window.PendingRecentChanges;
+        await window.PendingInspection;
+        Frame(window);
+    }
+
+    private static async Task Press(MainWindow window, Key key, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPress(key, modifiers, PhysicalKey.None, null);
+        window.KeyRelease(key, modifiers, PhysicalKey.None, null);
+        Dispatcher.UIThread.RunJobs();
+        await window.PendingInspection;
+        Frame(window);
+    }
+
+    // What the title bar's close button does: the platform asks the window through its closing handler, which may
+    // cancel. True when it cancelled. The handler is not public, so it is reached the way the platform reaches it.
+    private static bool UserCloses(Window window) =>
+        (bool)typeof(Window).GetMethod("HandleClosing", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(window, [WindowCloseReason.WindowClosing])!;
+
+    private static Button CloseButton(TabStrip tabs) =>
+        tabs.ContainerFromIndex(0)!.GetVisualDescendants().OfType<Button>().Single(button => button.Content as string == "×");
+
+    private static MergeDraftStore Drafts(MainWindow window) =>
+        window.ActiveMergeDrafts;
+
+    private static int[] Conflicts(MergeEditorView view) =>
+        Enumerable.Range(0, view.Session.Regions.Count).Where(index => view.Session.Regions[index].Region.Kind == MergeRegionKind.Conflict).ToArray();
+
+    // Replaces the first conflict block Git wrote with the given text, as a person editing the file would.
+    private static string ResolveFirstBlock(string text, string resolution)
+    {
+        var start = text.IndexOf("<<<<<<<", StringComparison.Ordinal);
+        var close = text.IndexOf(">>>>>>>", start, StringComparison.Ordinal);
+        var end = text.IndexOf('\n', close) + 1;
+        return text[..start] + resolution + text[end..];
+    }
+
+    // The working text with every conflict block replaced by its base section (none in Git's default style).
+    private static string WithBases(string text)
+    {
+        var output = new StringBuilder();
+        string? section = null;
+        foreach (var line in Regex.Split(text, "(?<=\n)").Where(line => line.Length > 0))
+        {
+            if (line.StartsWith("<<<<<<<", StringComparison.Ordinal)) section = "current";
+            else if (section is not null && line.StartsWith("|||||||", StringComparison.Ordinal)) section = "base";
+            else if (section is not null && line.StartsWith("=======", StringComparison.Ordinal)) section = "incoming";
+            else if (section is not null && line.StartsWith(">>>>>>>", StringComparison.Ordinal)) section = null;
+            else if (section is null or "base") output.Append(line);
+        }
+        return output.ToString();
+    }
+
+    private static ConflictModel Model(string path, string working)
+    {
+        var model = new MergeModel([new MergeRegion(MergeRegionKind.Conflict, "base\n", "current\n", "incoming\n")], MergeSourceMode.Exact);
+        var side = new MergeSideInfo("main", "refs/heads/main", "1111111aaaaaaa", "Subject", "Author", "2026-01-01");
+        return new ConflictModel(path, RepositoryOperationKind.Merge, model, side, side, new ConflictFingerprint("head", "index", working));
+    }
+
+    // The playground's merge with README.md conflicting too, so applying Orders.cs has a next conflict to move to.
+    private static GitFixture TwoFilePlayground()
+    {
+        var repo = new GitFixture();
+        Directory.CreateDirectory(Path.Combine(repo.Root, "src"));
+        repo.Write(OrdersPath, OrdersBase);
+        repo.Write(ReadmePath, "# Orders\n\nThe base readme.\n");
+        repo.Git("add", "--", OrdersPath, ReadmePath);
+        repo.Git([.. Quiet, "commit", "-m", "chore: add the order service"]);
+        repo.Git("switch", "-c", "topic");
+        repo.Write(OrdersPath, OrdersIncoming);
+        repo.Write(ReadmePath, "# Orders\n\nThe topic readme.\n");
+        repo.Git([.. Quiet, "commit", "-am", "feat: apply discounts to order totals"]);
+        repo.Git("switch", "main");
+        repo.Write(OrdersPath, OrdersCurrent);
+        repo.Write(ReadmePath, "# Orders\n\nThe main readme.\n");
+        repo.Git([.. Quiet, "commit", "-am", "fix: use the regional tax rate"]);
+        repo.GitAllowingFailure([.. Quiet, "merge", "topic"]);
+        return repo;
+    }
+
+    // The playground's branches, with topic rebased onto main instead: the rebase stops on Orders.cs.
+    private static GitFixture RebasePlayground()
+    {
+        var repo = new GitFixture();
+        Directory.CreateDirectory(Path.Combine(repo.Root, "src"));
+        repo.Write(OrdersPath, OrdersBase);
+        repo.Git("add", "--", OrdersPath);
+        repo.Git([.. Quiet, "commit", "-m", "chore: add the order service"]);
+        repo.Git("switch", "-c", "topic");
+        repo.Write(OrdersPath, OrdersIncoming);
+        repo.Git([.. Quiet, "commit", "-am", "feat: apply discounts to order totals"]);
+        repo.Git("switch", "main");
+        repo.Write(OrdersPath, OrdersCurrent);
+        repo.Git([.. Quiet, "commit", "-am", "fix: use the regional tax rate"]);
+        repo.Git("switch", "topic");
+        repo.GitAllowingFailure([.. Quiet, "rebase", "main"]);
+        return repo;
+    }
+}

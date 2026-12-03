@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:Treesi.Desktop" xmlns:merging="using:Treesi.Desktop.Merging"
              x:Class="Treesi.Desktop.Merging.MergeEditorView" Background="{DynamicResource Diff.Canvas}" ClipToBounds="True">
-  <Grid RowDefinitions="Auto,*">
+  <Grid RowDefinitions="Auto,Auto,*">
     <!-- One row of merge actions. A window hosts it in its own comparison header, so the code keeps this row too. -->
     <Border x:Name="MergeToolbar" Classes="merge-toolbar">
       <Grid x:Name="MergeToolbarItems" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="2" VerticalAlignment="Center">
@@ -32,7 +32,21 @@
                 AutomationProperties.Name="Apply the result" ToolTip.Tip="Resolve every conflict before applying" />
       </Grid>
     </Border>
-    <Grid x:Name="MergePanes" Grid.Row="1" ColumnDefinitions="*,Auto,2*,Auto,*" RowDefinitions="24,*">
+    <!-- Thin one-line notices above the panes, shown only when they apply, so the code keeps every other row. -->
+    <StackPanel x:Name="MergeNotices" Grid.Row="1">
+      <Border x:Name="MergeModeNotice" Classes="merge-notice" IsVisible="False">
+        <TextBlock Text="Edited outside Treesi: only remaining conflict markers are tracked." Classes="merge-notice-text" />
+      </Border>
+      <Border x:Name="MergeOutsideNotice" Classes="merge-notice outside" IsVisible="False"
+              AutomationProperties.Name="This file changed outside Treesi." AutomationProperties.LiveSetting="Assertive">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBlock Text="This file changed outside Treesi." Classes="merge-notice-text" />
+          <Button x:Name="MergeReloadButton" Grid.Column="1" Content="Reload" Classes="merge-notice-action"
+                  AutomationProperties.Name="Reload the file" ToolTip.Tip="Drop these merge decisions and read the file again" />
+        </Grid>
+      </Border>
+    </StackPanel>
+    <Grid x:Name="MergePanes" Grid.Row="2" ColumnDefinitions="*,Auto,2*,Auto,*" RowDefinitions="24,*">
       <Button x:Name="CurrentHeader" Classes="merge-pane-header side" ToolTip.ShowDelay="350">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
           <TextBlock x:Name="CurrentHeaderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />

@@ -580,6 +580,23 @@
   <Style Selector="Button.merge-action:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Surface.Hover}" /><Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
   </Style>
+  <!-- A notice above the merge panes: one quiet 24 px line; an outside change takes the warning tint and a Reload action. -->
+  <Style Selector="Border.merge-notice">
+    <Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="10,0,4,0" /><Setter Property="Background" Value="{DynamicResource Diff.Gutter}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+  </Style>
+  <Style Selector="Border.merge-notice.outside"><Setter Property="Background" Value="{DynamicResource Status.WarningSoft}" /></Style>
+  <Style Selector="TextBlock.merge-notice-text">
+    <Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="TextWrapping" Value="NoWrap" /><Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="Border.merge-notice.outside TextBlock.merge-notice-text">
+    <Setter Property="Foreground" Value="{DynamicResource Status.Warning}" /><Setter Property="FontWeight" Value="Medium" />
+  </Style>
+  <Style Selector="Button.merge-notice-action">
+    <Setter Property="Height" Value="20" /><Setter Property="MinHeight" Value="20" /><Setter Property="Padding" Value="10,0" />
+    <Setter Property="FontSize" Value="11" /><Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
   <Style Selector="Button.merge-pane-header">
     <Setter Property="Background" Value="{DynamicResource Diff.Gutter}" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="BorderThickness" Value="0,0,0,1" />

@@ -413,17 +413,10 @@ public sealed partial class MainWindow : Window
         try
         {
             var revisions = _revisionComparison;
-            if (await ReadConflictModelAsync(item.Change, cancellation.Token) is { } model)
-            {
-                if (_closed || _loading != cancellation) return;
-                cancellation.Token.ThrowIfCancellationRequested();
-                if (live && _conflictModel is { } shown && shown.Path == model.Path && shown.Fingerprint == model.Fingerprint)
-                { _status.Text = "Live · no new differences"; return; }
-                ShowMergeEditor(model);
-                var conflicts = model.Model.ConflictCount;
-                _status.Text = $"{conflicts} {(conflicts == 1 ? "conflict" : "conflicts")} · {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms";
-                return;
-            }
+            var model = await ReadConflictModelAsync(item.Change, cancellation.Token);
+            if (_closed || _loading != cancellation) return;
+            if (model is not null) cancellation.Token.ThrowIfCancellationRequested();
+            if (ShowConflictRead(item.Path, model, live, replaceSelectedDiff, start)) return;
             ConflictReview? reviewed = null;
             var result = _merge is { } mergeService && _snapshot.MergeInProgress && item.Change.IsConflicted && CurrentWriteTarget() is { } mergeTarget
                 ? (reviewed = await mergeService.ReadConflictAsync(mergeTarget, item.Path, requestedOptions, cancellation.Token)).Diff

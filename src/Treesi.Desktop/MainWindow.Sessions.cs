@@ -18,8 +18,9 @@ public sealed partial class MainWindow
     private static readonly StringComparer SessionRootComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private readonly ObservableCollection<RepositoryTab> _repositoryTabs = [];
     private RepositoryTab? _activeRepositoryTab;
-    private bool _updatingTabs;
+    private bool _updatingTabs, _closeConfirmed;
     private long _sessionVersion;
+    private Action? _discardMergeDrafts;
 
     private void InitializeSessions()
     {
@@ -42,6 +43,48 @@ public sealed partial class MainWindow
             { ActivateRepositoryTab(active); args.Handled = true; }
         }, RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(KeyDownEvent, (_, args) => HandleSessionNavigation(args), RoutingStrategies.Tunnel);
+        Required<Button>("KeepDraftsButton").Click += (_, _) => _modals.Dismiss();
+        Required<Button>("DiscardDraftsButton").Click += (_, _) =>
+        {
+            var discard = _discardMergeDrafts;
+            _modals.Dismiss();
+            discard?.Invoke();
+        };
+        // Closing the window from its title bar asks first while merge decisions are not applied; a close from code,
+        // such as an application shutdown, goes ahead.
+        Closing += (_, args) =>
+        {
+            if (_closeConfirmed || args.IsProgrammatic || args.CloseReason != WindowCloseReason.WindowClosing) return;
+            var paths = _repositoryTabs.SelectMany(tab => tab.MergeDrafts.UnappliedPaths()).Concat(_windowDrafts.UnappliedPaths()).ToArray();
+            if (paths.Length == 0) return;
+            args.Cancel = true;
+            AskToDiscardMergeDrafts(paths, () => { _closeConfirmed = true; Close(); });
+        };
+    }
+
+    /// <summary>
+    /// Shows the inline question before <paramref name="discard"/> drops merge decisions that were not applied, with
+    /// Keep editing focused so a held Enter cannot discard them unread.
+    /// </summary>
+    private void AskToDiscardMergeDrafts(IReadOnlyCollection<string> paths, Action discard)
+    {
+        var shown = paths.Distinct(StringComparer.Ordinal).ToArray();
+        var names = string.Join(", ", shown.Take(3)) + (shown.Length > 3 ? $" and {shown.Length - 3} more" : "");
+        Required<TextBlock>("DiscardDraftsSummary").Text = shown.Length == 1
+            ? $"Merge decisions in {names} have not been applied to the file."
+            : $"Merge decisions in {shown.Length} files have not been applied: {names}.";
+        Required<Control>("DiscardDraftsPanel").IsVisible = true;
+        _discardMergeDrafts = discard;
+        var keep = Required<Button>("KeepDraftsButton");
+        Dispatcher.UIThread.Post(() => { if (_discardMergeDrafts == discard) keep.Focus(); }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Closes <paramref name="tab"/>, asking first while its merge editor holds decisions that were not applied.</summary>
+    private void RequestCloseRepositorySession(RepositoryTab tab)
+    {
+        if (!_repositoryTabs.Contains(tab)) return;
+        if (tab.MergeDrafts.HasUnapplied()) AskToDiscardMergeDrafts(tab.MergeDrafts.UnappliedPaths(), () => CloseRepositorySession(tab));
+        else CloseRepositorySession(tab);
     }
 
     private static string SessionRoot(string root) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
@@ -225,7 +268,7 @@ public sealed partial class MainWindow
     {
         args.Handled = true;
         if (sender is not Button { Tag: RepositoryTab tab }) return;
-        CloseRepositorySession(tab);
+        RequestCloseRepositorySession(tab);
     }
 
     private void CloseRepositorySession(RepositoryTab tab)
@@ -242,6 +285,7 @@ public sealed partial class MainWindow
         try { _repositoryTabs.Remove(tab); }
         finally { _updatingTabs = false; }
         tab.State = null;
+        tab.MergeDrafts.Clear();
         if (_activeRepositoryTab is not null) { SelectRepositoryTab(_activeRepositoryTab); return; }
         if (_repositoryTabs.Count > 0)
         {
@@ -293,7 +337,7 @@ public sealed partial class MainWindow
             SelectRepositoryTab(next); ActivateRepositoryTab(next); args.Handled = true; return true;
         }
         if (args.Key == Key.T) { ShowRecentWorkspaces(); args.Handled = true; return true; }
-        if (args.Key == Key.W && _activeRepositoryTab is { } active) { CloseRepositorySession(active); args.Handled = true; return true; }
+        if (args.Key == Key.W && _activeRepositoryTab is { } active) { RequestCloseRepositorySession(active); args.Handled = true; return true; }
         return false;
     }
 }

@@ -4,7 +4,7 @@ using Treesi.Application;
 namespace Treesi.Desktop;
 
 /// <summary>Actions that rewrite files in the working folder or move its checked-out commit.</summary>
-public enum WorkingTreeAction { Switch, Pull, SaveStash, ApplyStash, StartMerge, ResolveConflict, AbortMerge }
+public enum WorkingTreeAction { Switch, Pull, SaveStash, ApplyStash, StartMerge, ResolveConflict, AbortMerge, ApplyResolution }
 
 internal static class WorkingTreeCopy
 {
@@ -17,6 +17,7 @@ internal static class WorkingTreeCopy
         WorkingTreeAction.StartMerge => $"Files in this folder will combine with {subject}. Conflicts are marked in place.",
         WorkingTreeAction.ResolveConflict => $"{subject} will be replaced with the chosen version.",
         WorkingTreeAction.AbortMerge => "Staged changes and edits to conflicted files in this folder will be discarded.",
+        WorkingTreeAction.ApplyResolution => $"Write the result to {subject} and mark it resolved.",
         _ => throw new ArgumentOutOfRangeException(nameof(action)),
     };
 

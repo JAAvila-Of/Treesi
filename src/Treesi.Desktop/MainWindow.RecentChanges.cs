@@ -28,7 +28,7 @@ public sealed partial class MainWindow
     private void InitializeRecentChanges(IRecentChangesReader? reader, IRepositoryActivitySource? source)
     {
         _recentReader = reader; _activitySource = source;
-        foreach (var editor in new[] { _diff, _before, _after }) editor.TextArea.SelectionChanged += (_, _) =>
+        foreach (var editor in new[] { _diff, _before, _after, _mergeEditor.Result }) editor.TextArea.SelectionChanged += (_, _) =>
         {
             if (!_recentVisible || !_recentDiffPending || _recentSelectionQueued || HasRecentTextSelection()) return;
             _recentSelectionQueued = true;
@@ -401,7 +401,8 @@ public sealed partial class MainWindow
         catch (Exception error) { if (RecentRequestCurrent(version, token)) ShowState("Location unavailable.", error is InspectionException known ? known.Message : "Refresh to retry this location."); }
     }
 
-    private bool HasRecentTextSelection() => new[] { _diff, _before, _after }.Any(editor => editor.SelectionLength > 0);
+    private bool HasRecentTextSelection() => new[] { _diff, _before, _after }.Any(editor => editor.SelectionLength > 0) ||
+        _conflictModel is not null && _mergeEditor.Result.SelectionLength > 0;
     private void PulseRecentRow(RecentChangeItem row)
     {
         if (_motion.Reduced) return;

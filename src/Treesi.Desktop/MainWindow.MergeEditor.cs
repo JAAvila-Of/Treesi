@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Treesi.Application;
@@ -12,6 +13,19 @@ public sealed partial class MainWindow
     private Control _mergeToolbar = null!;
     private double _selectorsMinWidth;
     private ConflictModel? _conflictModel;
+    // The drafts and working tree of the conflict shown, kept from when it was shown: a tab switch changes the active
+    // tab's store before the editor is hidden.
+    private MergeDraftStore? _conflictDrafts;
+    private string? _conflictRoot;
+    private readonly MergeDraftStore _windowDrafts = new();
+
+    private const string OutsideChangeStatus = "This file changed outside Treesi. Reload it to review the latest version.";
+
+    /// <summary>The active repository tab's merge drafts.</summary>
+    private MergeDraftStore MergeDrafts => _activeRepositoryTab?.MergeDrafts ?? _windowDrafts;
+
+    /// <summary>The active repository tab's merge drafts, for inspection.</summary>
+    internal MergeDraftStore ActiveMergeDrafts => MergeDrafts;
 
     /// <summary>The conflicted file shown in the three-pane merge editor, if any.</summary>
     internal ConflictModel? ShownConflictModel => _conflictModel;
@@ -27,12 +41,10 @@ public sealed partial class MainWindow
         Grid.SetColumn(toolbar, 2);
         Grid.SetColumnSpan(toolbar, 6);
         Required<Grid>("ComparisonToolbarItems").Children.Add(toolbar);
-        // Accept keeps a whole side through the Resolve panel's confirmation; Apply is wired with the result's write.
-        _mergeEditor.AcceptRequested += (_, side) =>
-        {
-            OpenConflictResolution();
-            if (_resolutionDraft is not null) RequestConflictResolution(side == MergeSide.Current ? ConflictSide.Current : ConflictSide.Incoming);
-        };
+        // Accept keeps a whole side and Apply writes the result, both after the inline confirmation.
+        _mergeEditor.AcceptRequested += (_, side) => RequestMergeWrite(side);
+        _mergeEditor.ApplyRequested += (_, _) => RequestMergeWrite(null);
+        _mergeEditor.ReloadRequested += (_, _) => ReloadMergeDraft();
     }
 
     /// <summary>True while the merge editor shows a conflicted file.</summary>
@@ -51,8 +63,45 @@ public sealed partial class MainWindow
         return await merge.ReadConflictModelAsync(target, change.Path, token);
     }
 
-    /// <summary>Replaces the comparison with the merge editor for <paramref name="model"/>, starting from what Git left.</summary>
-    private void ShowMergeEditor(ConflictModel model)
+    /// <summary>
+    /// Shows the merge editor for the file just read, or keeps it, and returns false when the file is not one for the
+    /// editor, so the comparison loads instead. A draft with edits is never replaced by what was read: when its file
+    /// changed outside Treesi (another conflict, or none), the draft stays with a notice and Reload, and Apply waits for
+    /// the reload. A live refresh that would replace the editor waits while text is selected in the result or the
+    /// window is minimised.
+    /// </summary>
+    private bool ShowConflictRead(string path, ConflictModel? model, bool live, bool replaceSelected, long started)
+    {
+        var root = CurrentWriteTarget()?.Root;
+        var draft = root is not null && MergeDrafts.TryGetDraft(root, path, out var saved) && saved.HasEdits ? saved : null;
+        var outside = draft is not null && draft.Model.Fingerprint != model?.Fingerprint;
+        if (root is null || model is null && !outside) return false;
+        if (live && _conflictModel is { } shown && shown.Path == path && (outside ? ReferenceEquals(shown, draft!.Model) : shown.Fingerprint == model!.Fingerprint))
+        {
+            // The same draft or the same conflict: only the notice follows the latest read.
+            _mergeEditor.OutsideChange = outside;
+            _status.Text = outside ? OutsideChangeStatus : "Live · no new differences";
+            return true;
+        }
+        if (live && ((!replaceSelected && HasRecentTextSelection()) || WindowState == WindowState.Minimized))
+        { _recentDiffPending = true; UpdateRecentChrome(); return true; }
+        ShowMergeEditor(outside ? draft!.Model : model!, root, outside ? draft : null);
+        if (outside)
+        {
+            _mergeEditor.OutsideChange = true;
+            _status.Text = OutsideChangeStatus;
+            return true;
+        }
+        var conflicts = _mergeEditor.Session.UnresolvedConflicts;
+        _status.Text = $"{conflicts} {(conflicts == 1 ? "conflict" : "conflicts")} · {Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms";
+        return true;
+    }
+
+    /// <summary>
+    /// Replaces the comparison with the merge editor for <paramref name="model"/>: its draft when one was taken on the
+    /// same conflict (or <paramref name="draft"/> itself), otherwise a new draft starting from what Git left.
+    /// </summary>
+    private void ShowMergeEditor(ConflictModel model, string root, MergeDraftEntry? draft = null)
     {
         ClearDiffWorkspace();
         _decoration.Clear();
@@ -60,13 +109,21 @@ public sealed partial class MainWindow
         _search.IsEnabled = _findNext.IsEnabled = false;
         _added.Text = "+0"; _removed.Text = "−0";
         _motion.Stop();
-        _conflictModel = model;
-        _mergeEditor.Show(model, MergeSession.Start(model.Model));
+        var drafts = MergeDrafts;
+        if (draft is null && (!drafts.TryGetDraft(root, model.Path, out draft) || draft.Model.Fingerprint != model.Fingerprint))
+        {
+            var history = new MergeHistory();
+            history.Reset(MergeSession.Start(model.Model));
+            draft = drafts.Save(root, model, history);
+        }
+        _conflictModel = draft.Model; _conflictDrafts = drafts; _conflictRoot = root;
+        _mergeEditor.Show(draft.Model, draft.History);
+        if (draft.Place is { } place) _mergeEditor.RestorePlace(place);
         _mergeEditor.IsVisible = true;
         ShowDiffNavigation(false);
         // Comparison options reload the file, which would drop the merge's decisions, and none of them apply to it.
         Required<Button>("DiffOptionsButton").IsEnabled = false;
-        _comparisonLabel.Text = MergeDescription(model);
+        _comparisonLabel.Text = MergeDescription(draft.Model);
         UpdateConflictChrome();
         UpdateRecentDiffModeVisibility();
         UpdateAccessibleComparison();
@@ -75,7 +132,14 @@ public sealed partial class MainWindow
     private void HideMergeEditor()
     {
         if (_mergeEditor is null || _conflictModel is null && !_mergeEditor.IsVisible) return;
-        _conflictModel = null;
+        // A draft with edits keeps where the result was left; one without edits has nothing to come back to.
+        if (_conflictModel is { } shown && _conflictDrafts is { } drafts && _conflictRoot is { } root &&
+            drafts.TryGetDraft(root, shown.Path, out var draft) && ReferenceEquals(draft.History, _mergeEditor.History))
+        {
+            if (draft.HasEdits) draft.Place = _mergeEditor.Place;
+            else drafts.Remove(root, shown.Path);
+        }
+        _conflictModel = null; _conflictDrafts = null; _conflictRoot = null;
         _mergeEditor.IsVisible = false;
         _mergeEditor.Clear();
         ShowDiffNavigation(true);
@@ -90,6 +154,14 @@ public sealed partial class MainWindow
         Required<Control>("ComparisonSelectors").MinWidth = visible ? _selectorsMinWidth : 0;
         _mergeToolbar.IsVisible = !visible;
         Required<Control>("ApplyRecentUpdatesButton").IsVisible = visible && _recentVisible && _recentDiffPending;
+    }
+
+    /// <summary>Drops the shown draft, whose file changed outside Treesi, and reads the file again.</summary>
+    private void ReloadMergeDraft()
+    {
+        if (_conflictModel is not { } model || _conflictDrafts is not { } drafts || _conflictRoot is not { } root) return;
+        drafts.Remove(root, model.Path);
+        PendingInspection = LoadDiffAsync();
     }
 
     /// <summary>Alt+Up/Down move between the merge's changes and conflicts; Alt+Left/Right take a side in the current one.</summary>

@@ -28,6 +28,9 @@ public sealed class ConflictAccessTests
     [TestCase(RepositoryOperationKind.Rebase, 1, "Rebase in progress · 1 conflict")]
     [TestCase(RepositoryOperationKind.None, 2, "2 conflicts")]
     [TestCase(RepositoryOperationKind.Merge, 0, "Merge in progress · no conflicts left")]
+    [TestCase(RepositoryOperationKind.Rebase, 0, "All conflicts resolved · run git rebase --continue")]
+    [TestCase(RepositoryOperationKind.CherryPick, 0, "All conflicts resolved · run git cherry-pick --continue")]
+    [TestCase(RepositoryOperationKind.Revert, 0, "All conflicts resolved · run git revert --continue")]
     public void ConflictBannerCopy(RepositoryOperationKind kind, int conflicts, string expected) =>
         MainWindow.ConflictBannerCopy(new RepositoryOperationState(kind, conflicts)).Test().Be(expected);
 
@@ -188,8 +191,8 @@ public sealed class ConflictAccessTests
             Get<TextBlock>(window, "ConflictBannerText").Text!.StartsWith("Rebase in progress", StringComparison.Ordinal).Test().BeTrue();
             await Review(window);
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
-            // Whole-file resolution stays with merges: the merge editor's Accept buttons are shown but unavailable.
-            AcceptsWholeFiles(window, false);
+            // The merge editor's whole-file resolution works during a rebase too.
+            AcceptsWholeFiles(window, true);
             // A rebase stops on a conflict too, and its conflict opens in the merge editor like a merge's.
             ShowsMergeEditor(window, "sample.txt");
             window.ShownConflictModel!.Operation.Test().Be(RepositoryOperationKind.Rebase);
@@ -656,7 +659,7 @@ public sealed class ConflictAccessTests
         Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be(path);
         Click(window, Get<MergeEditorView>(window, "MergeEditor").FindControl<Button>(keepCurrent ? "AcceptCurrentButton" : "AcceptIncomingButton")!);
         await window.PendingWrite;
-        var pending = Get<WorkingTreeConfirmation>(window, "ConflictConfirmation");
+        var pending = Get<WorkingTreeConfirmation>(window, "MergeWriteConfirmation");
         pending.IsPending.Test().BeTrue();
         Click(window, pending.FindControl<Button>("ConfirmButton")!);
         await window.PendingWrite;
