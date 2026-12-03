@@ -69,6 +69,40 @@ public sealed class MergeChecksTests
     }
 
     [Test]
+    public void ANameTheBaseOnlyMentionsInACommentIsStillNew()
+    {
+        // The playground's S20: a comment above the conflict already names the field incoming goes on to declare.
+        var model = new MergeModel(
+        [
+            Unchanged("class Engine\n{\n    // Incoming declares _surcharge here and uses it below.\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "    const decimal Handling = 2.50m;\n", "    const decimal Handling = 3.00m;\n",
+                "    const decimal Handling = 2.50m;\n    readonly decimal _surcharge = 0.05m;\n"),
+            Unchanged("    /* _surcharge */\n"),
+            new MergeRegion(MergeRegionKind.Incoming, "    decimal With(decimal total) => total + Handling;\n", "    decimal With(decimal total) => total + Handling;\n",
+                "    decimal With(decimal total) => total * (1 + _surcharge) + Handling;\n"),
+            Unchanged("}\n")
+        ], MergeSourceMode.Exact);
+        var session = MergeSession.Start(model).Take(1, MergeSide.Current).Discard(1, MergeSide.Incoming);
+        var warning = MergeChecks.Check(session, "src/Billing/Engine.cs").Single();
+        warning.Region.Test().Be(3);
+        warning.Names.Test().BeSequenceEqualTo(["_surcharge"]);
+        warning.RelatedRegion.Test().Be(1);
+    }
+
+    [Test]
+    public void ANameABlockOnlyMentionsInACommentIsNotAUse()
+    {
+        var model = new MergeModel(
+        [
+            new MergeRegion(MergeRegionKind.Conflict, "    int a;\n", "    int b;\n", "    int a;\n    int _limit;\n"),
+            Unchanged("\n"),
+            new MergeRegion(MergeRegionKind.Incoming, "    // Base.\n", "    // Base.\n", "    // Bounded by _limit.\n")
+        ], MergeSourceMode.Exact);
+        var session = MergeSession.Start(model).Take(0, MergeSide.Current).Discard(0, MergeSide.Incoming);
+        MergeChecks.Check(session, "Limits.cs").Test().BeEmpty();
+    }
+
+    [Test]
     public void DependenciesAreOnlyCheckedInCode()
     {
         var session = MergeSession.Start(Orders)

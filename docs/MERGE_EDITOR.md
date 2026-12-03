@@ -64,7 +64,7 @@ A conflict is simple when a word-level three-way merge of the region has no over
 
 While you decide, Treesi checks the result for problems your choices may have caused. The checks read only the three versions and the result. They do not compile anything, run the project's tools or read other files, so they finish at once and can be wrong. A warning never blocks Apply.
 
-- **Names left out:** a name one side introduced in several of its blocks, such as a field declared in one block and used in another, that the result keeps in some of those blocks and drops from another you already decided. Undecided conflicts are not counted yet. Code files only.
+- **Names left out:** a name one side introduced in several of its blocks, such as a field declared in one block and used in another, that the result keeps in some of those blocks and drops from another you already decided. Undecided conflicts are not counted yet. A name mentioned only in a comment counts as neither, so a comment in the base that already names it does not hide the warning. Code files only.
 - **Brackets:** the result opens more `(`, `[` or `{` than it closes, or the other way round, while all three versions balance them. Strings and comments are skipped.
 - **JSON and XML:** the result does not parse while all three versions do. XML is read without document types or external entities.
 - **Repeated lines:** taking both sides of a conflict that bring the same line.

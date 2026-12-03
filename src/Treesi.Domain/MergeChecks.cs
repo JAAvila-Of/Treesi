@@ -61,7 +61,7 @@ public static class MergeChecks
         if (language.IsCode)
         {
             token.ThrowIfCancellationRequested();
-            warnings.AddRange(MissingCounterparts(session, versions, token));
+            warnings.AddRange(MissingCounterparts(session, versions, language, token));
             token.ThrowIfCancellationRequested();
             warnings.AddRange(UnbalancedBrackets(session, versions, language));
         }
@@ -76,11 +76,12 @@ public static class MergeChecks
     // A name one side introduced (absent from the base) in two or more of its blocks is something those blocks share, such
     // as a field declared in one and used in another. When the result keeps it in some of those blocks but a block already
     // decided leaves it out, the blocks the result keeps it in are flagged. Undecided conflicts are not counted yet.
-    private static IEnumerable<MergeWarning> MissingCounterparts(MergeSession session, Versions versions, CancellationToken token)
+    private static IEnumerable<MergeWarning> MissingCounterparts(MergeSession session, Versions versions, MergeCheckLanguage language,
+        CancellationToken token)
     {
         var regions = session.Regions;
-        var baseNames = versions.BaseNames;
-        var resultNames = regions.Select(state => Versions.Names(state.Text)).ToArray();
+        var baseNames = versions.BaseNames(language);
+        var resultNames = regions.Select(state => Versions.Names(state.Text, language)).ToArray();
         var found = new Dictionary<(int Region, MergeSide Side, int Related), SortedSet<string>>();
         foreach (var side in new[] { MergeSide.Current, MergeSide.Incoming })
         {
@@ -88,7 +89,7 @@ public static class MergeChecks
             for (var index = 0; index < regions.Count; index++)
             {
                 if (!Changes(regions[index].Region, side)) continue;
-                foreach (var name in Versions.Names(SideText(regions[index].Region, side)))
+                foreach (var name in Versions.Names(SideText(regions[index].Region, side), language))
                 {
                     if (baseNames.Contains(name)) continue;
                     if (!introduced.TryGetValue(name, out var places)) introduced[name] = places = [];
@@ -166,17 +167,11 @@ public static class MergeChecks
     }
 
     // The end of a comment or string starting at index, or index itself when none starts there.
-    private static int SkipQuoted(string text, int index, MergeCheckLanguage language)
+    internal static int SkipQuoted(string text, int index, MergeCheckLanguage language)
     {
+        var comment = SkipComment(text, index, language);
+        if (comment != index) return comment;
         var character = text[index];
-        var next = index + 1 < text.Length ? text[index + 1] : '\0';
-        if (language.SlashComments && character == '/' && next == '/') return LineEnd(text, index);
-        if (language.SlashComments && character == '/' && next == '*')
-        {
-            var end = text.IndexOf("*/", index + 2, StringComparison.Ordinal);
-            return end < 0 ? text.Length : end + 2;
-        }
-        if (language.HashComments && character == '#') return LineEnd(text, index);
         if (character is '"' or '`' || character == '\'' && language.SingleQuoteStrings)
         {
             var position = index + 1;
@@ -188,6 +183,21 @@ public static class MergeChecks
             }
             return Math.Min(position + 1, text.Length);
         }
+        return index;
+    }
+
+    // The end of a comment starting at index, or index itself when none starts there.
+    internal static int SkipComment(string text, int index, MergeCheckLanguage language)
+    {
+        var character = text[index];
+        var next = index + 1 < text.Length ? text[index + 1] : '\0';
+        if (language.SlashComments && character == '/' && next == '/') return LineEnd(text, index);
+        if (language.SlashComments && character == '/' && next == '*')
+        {
+            var end = text.IndexOf("*/", index + 2, StringComparison.Ordinal);
+            return end < 0 ? text.Length : end + 2;
+        }
+        if (language.HashComments && character == '#') return LineEnd(text, index);
         return index;
 
         static int LineEnd(string text, int from)
@@ -310,8 +320,7 @@ public static class MergeChecks
 internal sealed class Versions
 {
     private static readonly ConditionalWeakTable<MergeModel, Versions> Known = new();
-    private static readonly ConditionalWeakTable<string, HashSet<string>> NamesOf = new();
-    private readonly Lazy<HashSet<string>> _baseNames;
+    private static readonly ConcurrentDictionary<(bool Slash, bool Hash), ConditionalWeakTable<string, HashSet<string>>> NamesOf = new();
     private readonly Lazy<HashSet<string>> _markers;
 
     private Versions(MergeModel model)
@@ -323,7 +332,6 @@ internal sealed class Versions
             string.Concat(model.Regions.Select(region => region.Incoming))
         ];
         TooLarge = Texts.Any(text => text.Length > MergeChecks.CharacterLimit);
-        _baseNames = new(() => Names(Texts[0]));
         _markers = new(() => Texts.SelectMany(MergeChecks.Markers).ToHashSet(StringComparer.Ordinal));
     }
 
@@ -334,7 +342,8 @@ internal sealed class Versions
 
     public bool TooLarge { get; }
 
-    public HashSet<string> BaseNames => _baseNames.Value;
+    /// <summary>The names in the base, outside its comments.</summary>
+    public HashSet<string> BaseNames(MergeCheckLanguage language) => Names(Texts[0], language);
 
     /// <summary>The marker lines the versions themselves contain, which the result may keep.</summary>
     public HashSet<string> Markers => _markers.Value;
@@ -343,16 +352,29 @@ internal sealed class Versions
 
     public ConcurrentDictionary<MergeStructure, bool> Parse { get; } = new();
 
-    /// <summary>The names in a text, kept per text object: region texts are shared by every session of a model.</summary>
-    public static HashSet<string> Names(string text) => NamesOf.GetValue(text, static key => Scan(key));
+    /// <summary>
+    /// The names in a text outside its comments, kept per text object: region texts are shared by every session of a model.
+    /// A comment that mentions a name neither declares nor uses it. Strings are read, since interpolation uses names in them.
+    /// </summary>
+    public static HashSet<string> Names(string text, MergeCheckLanguage language) =>
+        NamesOf.GetOrAdd((language.SlashComments, language.HashComments), static _ => new())
+            .GetValue(text, key => Scan(key, language));
 
     // Identifiers: a letter or underscore followed by letters, digits or underscores, at least three characters long.
-    private static HashSet<string> Scan(string text)
+    private static HashSet<string> Scan(string text, MergeCheckLanguage language)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         var index = 0;
         while (index < text.Length)
         {
+            // A string is skipped whole so a comment opener inside it is not taken for one, then its names are read.
+            var skipped = MergeChecks.SkipQuoted(text, index, language);
+            if (skipped != index)
+            {
+                if (MergeChecks.SkipComment(text, index, language) == index) names.UnionWith(Scan(text[(index + 1)..skipped], Plain));
+                index = skipped;
+                continue;
+            }
             if (!(char.IsLetter(text[index]) || text[index] == '_')) { index++; continue; }
             var start = index;
             while (index < text.Length && (char.IsLetterOrDigit(text[index]) || text[index] == '_')) index++;
@@ -361,6 +383,8 @@ internal sealed class Versions
         }
         return names;
     }
+
+    private static readonly MergeCheckLanguage Plain = new(false, false, false, false, MergeStructure.None);
 }
 
 /// <summary>Which structured format a file is parsed as, if any.</summary>
