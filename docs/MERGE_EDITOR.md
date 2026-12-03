@@ -70,7 +70,7 @@ While you decide, Treesi checks the result for problems your choices may have ca
 - **Repeated lines:** taking both sides of a conflict that bring the same line.
 - **Leftover markers:** a conflict marker line in the result that none of the versions has.
 
-A region with a warning gets an amber bar at the result's right edge and an amber mark on the overview. The amber button in the toolbar shows how many there are and moves to the next one. On a block with a warning, a one-line notice above the panes says what was found and, for a name left out, offers **Go to block N**. Results over 2 MB are not checked.
+A region with a warning gets an amber bar at the result's right edge and an amber mark on the overview. The amber button in the toolbar shows how many there are and moves to the next one. On a block with a warning, a one-line notice above the panes says what was found and, for a name left out, offers **Go to block N**. The block whose decision left the name out shows the notice too, as soon as you decide it, and leads to where the name is still used. Results over 2 MB are not checked.
 
 ## Apply safety
 

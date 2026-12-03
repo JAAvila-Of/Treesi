@@ -533,18 +533,30 @@ public sealed partial class MergeEditorView
         ScheduleFit();
     }
 
-    // A one-line notice above the panes for the target region's problems, with a way to the block it points at.
+    // A one-line notice above the panes for the target region's problems, with a way to the block it points at. A block
+    // whose decision left a name out shows the problem too, from its side, so it is told right where the decision was made.
     private void UpdateWarningNotice()
     {
-        var here = Model is not null && _target is { } target ? _warnings.Where(warning => warning.Region == target).ToArray() : [];
-        MergeWarningNotice.IsVisible = here.Length > 0;
-        if (here.Length == 0) return;
-        MergeWarningText.Text = Describe(here[0]) + (here.Length > 1 ? $" (+{here.Length - 1} more)" : "");
-        ToolTip.SetTip(MergeWarningNotice, string.Join("\n", here.Select(Describe)));
-        var related = here[0].RelatedRegion;
-        MergeWarningGoButton.IsVisible = related is not null;
-        MergeWarningGoButton.Tag = related;
-        MergeWarningGoButton.Content = related is { } place ? "Go to " + BlockName(place) : null;
+        var target = Model is not null ? _target : null;
+        var here = target is { } at ? _warnings.Where(warning => warning.Region == at).ToArray() : [];
+        var caused = here.Length == 0 && target is { } from ? _warnings.Where(warning => warning.RelatedRegion == from).ToArray() : [];
+        MergeWarningNotice.IsVisible = here.Length + caused.Length > 0;
+        if (here.Length + caused.Length == 0) return;
+        var lines = here.Length > 0 ? here.Select(Describe).ToArray() : caused.Select(DescribeFromCause).ToArray();
+        MergeWarningText.Text = lines[0] + (lines.Length > 1 ? $" (+{lines.Length - 1} more)" : "");
+        ToolTip.SetTip(MergeWarningNotice, string.Join("\n", lines));
+        int? place = here.Length > 0 ? here[0].RelatedRegion : caused[0].Region;
+        MergeWarningGoButton.IsVisible = place is not null;
+        MergeWarningGoButton.Tag = place;
+        MergeWarningGoButton.Content = place is { } region ? "Go to " + BlockName(region) : null;
+    }
+
+    /// <summary>A name left out, told from the block that leaves it out, which is where the decision was made.</summary>
+    internal string DescribeFromCause(MergeWarning warning)
+    {
+        var one = warning.Names.Count == 1;
+        return $"The result leaves {Quoted(warning.Names)} out here, but {BlockName(warning.Region)} still has {(one ? "it" : "them")} " +
+            $"from {(warning.Side == MergeSide.Current ? "current" : "incoming")}.";
     }
 
     /// <summary>A warning in words, naming blocks the way the position beside the arrows counts them.</summary>
@@ -564,15 +576,15 @@ public sealed partial class MergeEditorView
                 (one ? "" : $" and {warning.Names.Count - 1} more {(warning.Names.Count == 2 ? "line" : "lines")}") + ", so it appears twice.",
             _ => "A conflict marker is left in the result."
         };
+    }
 
-        static string Quoted(IReadOnlyList<string> names)
-        {
-            var shown = names.Take(3).Select(name => $"“{name}”").ToArray();
-            var rest = names.Count - shown.Length;
-            return shown.Length == 1 ? shown[0]
-                : rest > 0 ? $"{string.Join(", ", shown)} and {rest} more"
-                : $"{string.Join(", ", shown[..^1])} and {shown[^1]}";
-        }
+    private static string Quoted(IReadOnlyList<string> names)
+    {
+        var shown = names.Take(3).Select(name => $"“{name}”").ToArray();
+        var rest = names.Count - shown.Length;
+        return shown.Length == 1 ? shown[0]
+            : rest > 0 ? $"{string.Join(", ", shown)} and {rest} more"
+            : $"{string.Join(", ", shown[..^1])} and {shown[^1]}";
     }
 
     // "block 3" for a change or conflict, numbered like the position beside the arrows; "line 40" for unchanged text.

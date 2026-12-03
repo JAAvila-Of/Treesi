@@ -243,6 +243,13 @@ public sealed class MergeEditorActionsTests
                 var text = view.Result.TextArea.TextView;
                 RowPixel(window, view.Result, view.Layout.Result[use].Start, text.Bounds.Width - 2).Test().Be(Resource(window, "Status.Warning"));
                 Part<DiffOverviewRuler>(view, "ResultRuler").Marks.Count(mark => mark.Tone == DiffTone.Warning).Test().Be(1);
+                // The block just decided is still the target, and the notice already tells it there, without moving.
+                view.Target.Test().Be(declaration);
+                Part<Control>(view, "MergeWarningNotice").IsVisible.Test().BeTrue();
+                Part<TextBlock>(view, "MergeWarningText").Text.Test().Be(
+                    "The result leaves “_discount” out here, but block 3 still has it from incoming.");
+                Part<Button>(view, "MergeWarningGoButton").Content.Test().Be("Go to block 3");
+                SaveFrame(window, $"merge-warning-decided-{theme}.png");
 
                 // The button goes to it; the notice says what is wrong and leads to the block that leaves the name out.
                 Click(window, button);
@@ -257,7 +264,7 @@ public sealed class MergeEditorActionsTests
                 Click(window, go);
                 Frame(window);
                 view.Target.Test().Be(declaration);
-                Part<Control>(view, "MergeWarningNotice").IsVisible.Test().BeFalse();
+                go.Content.Test().Be("Go to block 3");
 
                 // Taking the incoming declaration as well settles it.
                 Click(window, Action(view, MergeSide.Incoming, declaration, "Take incoming"));
