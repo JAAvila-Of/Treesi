@@ -145,9 +145,9 @@ public sealed partial class GitInspector : IRepositoryMerge
     // The file's unmerged entries and working bytes, or null when a side is missing or not a regular file, or when the
     // operation does not name its incoming commit. The base keeps whatever mode it has; it is absent when both sides added
     // the file.
-    private async Task<ConflictState?> ReadConflictEntriesAsync(string root, string path, CancellationToken token)
+    private async Task<ConflictState?> ReadConflictEntriesAsync(string root, string path, CancellationToken token, string? gitDirectory = null)
     {
-        var gitDirectory = (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
+        gitDirectory ??= (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
         var operation = ReadOperationKind(gitDirectory);
         var headName = operation switch
         {
@@ -157,8 +157,17 @@ public sealed partial class GitInspector : IRepositoryMerge
             RepositoryOperationKind.Revert => "REVERT_HEAD",
             _ => throw new InspectionException("merge_changed", "There is no active merge, rebase, cherry-pick or revert to resolve.")
         };
+        // The operation's head, the index entries and the working file's hash are independent reads, so Git answers them
+        // side by side; they are still judged in this order.
+        var headRead = ReadOperationHeadAsync(root, headName, token);
+        var entriesRead = RunAsync(root, ["ls-files", "-u", "-z", "--", path], token);
+        // A link in the working tree is only hashed once the entries are known to be regular files: it may point at a
+        // device or a pipe that would keep Git reading.
+        var full = Path.Combine(root, path);
+        var workingRead = File.Exists(full) && !IsLink(full) ? RunAsync(root, ["hash-object", "--no-filters", "--", path], token) : null;
+        await Settled(workingRead is null ? [headRead, entriesRead] : [headRead, entriesRead, workingRead]);
         string? head;
-        try { head = await ReadOperationHeadAsync(root, headName, token); }
+        try { head = await headRead; }
         catch (InspectionException error) when (error.Code == "unsupported_merge" && operation != RepositoryOperationKind.Merge) { head = null; }
         if (head is null)
         {
@@ -166,7 +175,7 @@ public sealed partial class GitInspector : IRepositoryMerge
             // An am-based rebase can stop without REBASE_HEAD; without an incoming commit there is nothing to fingerprint.
             return null;
         }
-        var entries = await RunAsync(root, ["ls-files", "-u", "-z", "--", path], token);
+        var entries = await entriesRead;
         ConflictVersion? @base = null, current = null, incoming = null;
         foreach (var entry in entries.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -179,12 +188,30 @@ public sealed partial class GitInspector : IRepositoryMerge
             if (fields[2] == "2") current = new(fields[0], fields[1]);
             if (fields[2] == "3") incoming = new(fields[0], fields[1]);
         }
-        if (current is null || incoming is null || !File.Exists(Path.Combine(root, path))) return null;
-        var working = (await RunAsync(root, ["hash-object", "--no-filters", "--", path], token)).Output.Trim();
+        if (current is null || incoming is null || !File.Exists(full)) return null;
+        var working = (await (workingRead ?? RunAsync(root, ["hash-object", "--no-filters", "--", path], token))).Output.Trim();
         return new(new ConflictFingerprint(head, entries.Output, working), operation, @base, current, incoming);
     }
 
     private static bool IsRegularFile(string mode) => mode is "100644" or "100755";
+
+    private static bool IsLink(string path)
+    {
+        try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    /// <summary>
+    /// Waits until every task has finished, whatever its outcome. Reads started side by side are then judged one by one,
+    /// awaiting each again, so the first error in the original order is the one raised and no failure goes unobserved.
+    /// </summary>
+    private static async Task Settled(params Task[] tasks)
+    {
+        try { await Task.WhenAll(tasks).ConfigureAwait(false); }
+#pragma warning disable CA1031 // Each task's own outcome is raised by the caller when it awaits that task.
+        catch (Exception) { }
+#pragma warning restore CA1031
+    }
 
     private static InspectionException ConflictChanged() =>
         new("conflict_changed", "The conflict or working file changed. Refresh and review the file before resolving it.");

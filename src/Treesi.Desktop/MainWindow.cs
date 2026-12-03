@@ -177,6 +177,7 @@ public sealed partial class MainWindow : Window
             SaveCurrentWorkspace();
             _repositoryTabs.Clear(); _activeRepositoryTab = null;
             _closed = true;
+            DropConflictPrefetch();
             _diffSyntax.Cancel();
             ExitRepositoryFiles();
             CloseWorktrees(false);
@@ -422,10 +423,20 @@ public sealed partial class MainWindow : Window
                 return;
             }
             if (_closed || _loading != cancellation) return;
-            var model = await ReadConflictModelAsync(item.Change, cancellation.Token);
+            var (model, prefetched) = await ReadConflictForShowingAsync(item.Change, live, cancellation.Token);
             if (_closed || _loading != cancellation) return;
             if (model is not null) cancellation.Token.ThrowIfCancellationRequested();
-            if (ShowConflictRead(item.Path, model, live, replaceSelectedDiff, start)) return;
+            if (ShowConflictRead(item.Path, model, live, replaceSelectedDiff, start))
+            {
+                // A conflict opened from the background read is confirmed against the working tree, then the next one
+                // is read ahead in turn.
+                if (!live && _conflictModel?.Path == item.Path)
+                {
+                    if (prefetched) PendingConflictConfirmation = ConfirmThenPrefetchAsync(item);
+                    else PrefetchNextConflict(item.Path);
+                }
+                return;
+            }
             ConflictReview? reviewed = null;
             var result = _merge is { } mergeService && _snapshot.MergeInProgress && item.Change.IsConflicted && CurrentWriteTarget() is { } mergeTarget
                 ? (reviewed = await mergeService.ReadConflictAsync(mergeTarget, item.Path, requestedOptions, cancellation.Token)).Diff

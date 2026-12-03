@@ -528,6 +528,7 @@ public sealed class MergeEditorFlowTests
         await window.PendingRecentChanges;
         await window.PendingGraphReferences;
         await window.PendingGraphColumn;
+        await window.PendingConflictConfirmation;
         await window.PendingInspection;
         Frame(window);
     }
@@ -594,21 +595,98 @@ public sealed class MergeEditorFlowTests
         finally { await Settled(window); window.Close(); }
     }
 
+    [AvaloniaTest]
+    public async Task NextConflictIsReadAheadAndOpensWithoutAnotherRead()
+    {
+        using var repo = TwoFilePlayground();
+        var merge = new CountingMerge(new Treesi.Git.GitInspector());
+        var window = CreateWindow("dark", 1400, 800, merge: merge);
+        try
+        {
+            await OpenConflict(window, repo);
+            window.ShownConflictModel!.Path.Test().Be(OrdersPath);
+            // While the first conflict is shown, the next one in the list is read in the background.
+            var prefetch = window.PendingConflictPrefetch;
+            prefetch.Test().NotBeNull();
+            prefetch!.Value.Path.Test().Be(ReadmePath);
+            var ahead = await prefetch.Value.Read;
+            ahead.Test().NotBeNull();
+            var readmeModels = merge.ModelPaths.Count(path => path == ReadmePath);
+            var readmeFingerprints = merge.FingerprintPaths.Count(path => path == ReadmePath);
+
+            await Press(window, Key.F7);
+            await Settled(window);
+            // It opens from that read: only its fingerprint is read again, to confirm it did not move meanwhile.
+            window.ShownConflictModel.Test().BeSameAs(ahead);
+            merge.ModelPaths.Count(path => path == ReadmePath).Test().Be(readmeModels);
+            merge.FingerprintPaths.Count(path => path == ReadmePath).Test().BeGreaterThan(readmeFingerprints);
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AReadAheadIsNotUsedForAFileResolvedOutsideTreesi()
+    {
+        using var repo = TwoFilePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            (await window.PendingConflictPrefetch!.Value.Read).Test().NotBeNull();
+            // The next file is resolved in a terminal after it was read ahead.
+            repo.Git("checkout", "--theirs", "--", ReadmePath);
+            repo.Git("add", "--", ReadmePath);
+            await Refresh(window);
+            await SelectFile(window, ReadmePath);
+            await Settled(window);
+            // It is no longer a conflict, so it opens as a comparison, not in the merge editor with the old conflict.
+            window.ShownConflictModel.Test().BeNull();
+            Get<MergeEditorView>(window, "MergeEditor").IsVisible.Test().BeFalse();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AConflictChangedAfterItWasReadAheadIsReadAgain()
+    {
+        using var repo = TwoFilePlayground();
+        var merge = new CountingMerge(new Treesi.Git.GitInspector());
+        var window = CreateWindow("dark", 1400, 800, merge: merge);
+        try
+        {
+            await OpenConflict(window, repo);
+            var ahead = await window.PendingConflictPrefetch!.Value.Read;
+            ahead.Test().NotBeNull();
+            // The next file changes outside Treesi after it was read ahead, but before the person opens it.
+            File.AppendAllText(Path.Combine(repo.Root, ReadmePath), "Edited outside.\n");
+            var models = merge.Models;
+
+            await Press(window, Key.F7);
+            await Settled(window);
+            window.ShownConflictModel!.Path.Test().Be(ReadmePath);
+            merge.Models.Test().BeGreaterThan(models);
+            window.ShownConflictModel!.Fingerprint.Test().NotBe(ahead!.Fingerprint);
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
     // Reads through Git and counts the reads of whole conflict models and of fingerprints alone.
     private sealed class CountingMerge(Treesi.Git.GitInspector git) : IRepositoryMerge
     {
-        public int Models { get; private set; }
-        public int Fingerprints { get; private set; }
+        public int Models => ModelPaths.Count;
+        public int Fingerprints => FingerprintPaths.Count;
+        public List<string> ModelPaths { get; } = [];
+        public List<string> FingerprintPaths { get; } = [];
 
         public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token)
         {
-            Models++;
+            ModelPaths.Add(path);
             return git.ReadConflictModelAsync(target, path, token);
         }
 
         public Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token)
         {
-            Fingerprints++;
+            FingerprintPaths.Add(path);
             return git.ReadConflictFingerprintAsync(target, path, token);
         }
 

@@ -58,6 +58,98 @@ public sealed partial class MainWindow
     private async Task<ConflictModel?> ReadConflictModelAsync(FileChange change, CancellationToken token) =>
         ConflictSource(change) is var (merge, target) ? await merge.ReadConflictModelAsync(target, change.Path, token) : null;
 
+    // The next conflicted file, read in the background while the person works on the one shown.
+    private sealed record ConflictPrefetch(RepositoryWriteTarget Target, string Path, Task<ConflictModel?> Read, CancellationTokenSource Cancellation);
+    private ConflictPrefetch? _conflictPrefetch;
+
+    /// <summary>The background read of the next conflicted file and its path, for inspection; null when none is running or kept.</summary>
+    internal (string Path, Task<ConflictModel?> Read)? PendingConflictPrefetch => _conflictPrefetch is { } prefetch ? (prefetch.Path, prefetch.Read) : null;
+
+    /// <summary>The check of a conflict opened from the background read, for inspection; completed when none is running.</summary>
+    internal Task PendingConflictConfirmation { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// Reads a conflict for showing, taking the background read of the next conflicted file when it is that file, so
+    /// stepping to it opens without waiting for Git. Any other read cancels the background one first: reads share the
+    /// working tree's write gate, and the person's choice must not queue behind a guess. Returns whether the model came
+    /// from the background read, which the caller confirms afterwards.
+    /// </summary>
+    private async Task<(ConflictModel? Model, bool Prefetched)> ReadConflictForShowingAsync(FileChange change, bool live, CancellationToken token)
+    {
+        // The background read only stands for this file while it is still a conflict of the same working tree, branch and
+        // commit it was read from; a file resolved or an operation ended meanwhile is read the usual way.
+        if (!live && _conflictPrefetch is { } prefetch && prefetch.Path == change.Path && ConflictSource(change) is var (_, target) &&
+            target == prefetch.Target)
+        {
+            ConflictModel? model = null;
+            try { model = await prefetch.Read.WaitAsync(token); }
+            catch (Exception error) when (error is InspectionException or OperationCanceledException && !token.IsCancellationRequested) { }
+            finally
+            {
+                if (ReferenceEquals(_conflictPrefetch, prefetch)) _conflictPrefetch = null;
+                // Left for another file while waiting, or nothing usable: the read must not keep the write gate.
+                if (model is null) Release(prefetch);
+                else prefetch.Cancellation.Dispose();
+            }
+            if (model is not null) return (model, true);
+        }
+        // A live check of the file shown waits its turn instead: the background read is for the file the person goes to next.
+        else if (!live) DropConflictPrefetch();
+        return (await ReadConflictModelAsync(change, token), false);
+    }
+
+    /// <summary>Starts reading the conflicted file after <paramref name="shown"/> in the list, unless one is already being read.</summary>
+    private void PrefetchNextConflict(string shown)
+    {
+        DropConflictPrefetch();
+        var items = _files.FileItems;
+        var index = items.ToList().FindIndex(item => item.Path == shown);
+        if (index < 0 || AdjacentConflict(items, index, 1) is not { } next || next.Path == shown ||
+            ConflictSource(next.Change) is not var (merge, target)) return;
+        var cancellation = new CancellationTokenSource();
+        var read = merge.ReadConflictModelAsync(target, next.Path, cancellation.Token);
+        // A background read that fails or is cancelled only means the next file is read when it is opened.
+        _ = read.ContinueWith(static done => _ = done.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+        _conflictPrefetch = new ConflictPrefetch(target, next.Path, read, cancellation);
+    }
+
+    private void DropConflictPrefetch()
+    {
+        if (_conflictPrefetch is not { } prefetch) return;
+        _conflictPrefetch = null;
+        Release(prefetch);
+    }
+
+    private static void Release(ConflictPrefetch prefetch)
+    {
+        prefetch.Cancellation.Cancel();
+        // The read may still be running; its token source is released once it has stopped.
+        _ = prefetch.Read.ContinueWith(_ => prefetch.Cancellation.Dispose(), TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// After a conflict opened from the background read, checks its fingerprint against the working tree now; when the
+    /// conflict moved since the read, a live reload replaces it the usual way (or keeps a draft with the outside notice).
+    /// </summary>
+    private async Task ConfirmPrefetchedConflictAsync(ChangedFileItem item)
+    {
+        try
+        {
+            if (_closed || _files.SelectedFile?.Path != item.Path || _conflictModel?.Path != item.Path) return;
+            if (await ShownConflictUnchangedAsync(item.Change, CancellationToken.None)) return;
+        }
+        catch (InspectionException) { }
+        if (!_closed && _files.SelectedFile?.Path == item.Path) await LoadDiffAsync(live: true);
+    }
+
+    // The next file is read ahead only once the file just opened is confirmed, so a reload of it never queues behind
+    // the read of another.
+    private async Task ConfirmThenPrefetchAsync(ChangedFileItem item)
+    {
+        await ConfirmPrefetchedConflictAsync(item);
+        if (!_closed && _conflictModel?.Path == item.Path && _files.SelectedFile?.Path == item.Path) PrefetchNextConflict(item.Path);
+    }
+
     /// <summary>
     /// On a live refresh of the conflict the merge editor shows, reads only its fingerprint, which takes a few Git
     /// processes instead of the whole model's; true when it is unchanged, so the editor stays as it is.

@@ -15,11 +15,12 @@ public sealed partial class GitInspector
     internal GitInspector(Func<IReadOnlyList<string>, GitResult?> substitute) : this() => _git.Substitute = substitute;
 
     public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
-        WithWriteScopeAsync(target, [], token, root => ReadConflictModelCoreAsync(root, path, token), WriteOperationScope.Resolution);
+        WithWriteScopeAsync(target, [], token, (root, gitDirectory) => ReadConflictModelCoreAsync(root, path, token, gitDirectory, target),
+            WriteOperationScope.Resolution);
 
     public Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
-        WithWriteScopeAsync(target, [], token, async root => (await ReadConflictEntriesAsync(root, ValidateWritePath(root, path), token))?.Fingerprint,
-            WriteOperationScope.Resolution);
+        WithWriteScopeAsync(target, [], token, async (root, gitDirectory) =>
+            (await ReadConflictEntriesAsync(root, ValidateWritePath(root, path), token, gitDirectory))?.Fingerprint, WriteOperationScope.Resolution);
 
     public async Task<ConflictModel?> ReadConflictModelAsync(string root, string path, CancellationToken cancellationToken = default)
     {
@@ -78,32 +79,88 @@ public sealed partial class GitInspector
         };
     }
 
-    private async Task<ConflictModel?> ReadConflictModelCoreAsync(string root, string path, CancellationToken token)
+    private async Task<ConflictModel?> ReadConflictModelCoreAsync(string root, string path, CancellationToken token, string? gitDirectory = null,
+        RepositoryWriteTarget? target = null)
     {
         path = ValidateWritePath(root, path);
-        var state = await ReadConflictEntriesAsync(root, path, token);
+        var state = await ReadConflictEntriesAsync(root, path, token, gitDirectory);
         if (state is null || state.Base is { Mode: var mode } && !IsRegularFile(mode)) return null;
+        // A working file too large for the editor goes back to the previous comparison before any merge work starts.
+        var full = Path.Combine(root, path);
+        try { if (new FileInfo(full).Length > GitProcess.OutputLimit) return null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+
+        // Everything below depends only on the conflict's entries, so the Git processes run side by side instead of one
+        // after another. The outcomes are then judged in the order the reads used to run, so the same error wins. The
+        // first version that cannot be used stops the rest: the file goes back to the previous comparison anyway.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var work = stop.Token;
+        var workingRead = ReadWorkingBytesAsync(full, work);
+        var currentRead = ReadBlobTextAsync(root, state.Current.Blob, work);
+        var incomingRead = ReadBlobTextAsync(root, state.Incoming.Blob, work);
+        var baseRead = state.Base is null ? Task.FromResult<string?>("") : ReadBlobTextAsync(root, state.Base.Blob, work);
+        StopOnUnusable(workingRead, stop);
+        foreach (var read in new[] { currentRead, incomingRead, baseRead }) StopOnUnusable(read, stop);
+        var markerSizeRead = ReadMarkerSizeAsync(root, path, work);
+        var exactRead = ReadExactModelAsync(root, state, baseRead, currentRead, incomingRead, workingRead, markerSizeRead, work);
+        var sidesRead = ReadSidesCachedAsync(root, state, target, work);
+        await Settled(workingRead, currentRead, incomingRead, baseRead, markerSizeRead, exactRead, sidesRead);
+        var stopped = stop.IsCancellationRequested && !token.IsCancellationRequested;
+
         string? working, current, incoming, baseText;
         // A file too large for the editor, or a version Git cannot read, leaves the file to the previous comparison instead
         // of an error; cancellation still propagates.
         try
         {
-            working = DecodeText(await ReadWorkingBytesAsync(Path.Combine(root, path), token));
-            current = await ReadBlobTextAsync(root, state.Current.Blob, token);
-            incoming = await ReadBlobTextAsync(root, state.Incoming.Blob, token);
-            baseText = state.Base is null ? "" : await ReadBlobTextAsync(root, state.Base.Blob, token);
+            working = DecodeText(await workingRead);
+            current = await currentRead;
+            incoming = await incomingRead;
+            baseText = await baseRead;
         }
         catch (InspectionException error) when (error.Code is "output_limit" or "git_failed") { return null; }
+        catch (OperationCanceledException) when (stopped) { return null; }
         if (working is null || current is null || incoming is null || baseText is null) return null;
 
-        var workingMarkerSize = await ReadMarkerSizeAsync(root, path, token);
+        var workingMarkerSize = await markerSizeRead;
         MergeModel? exact;
         // Any Git failure while rebuilding the merge (an older Git, a timeout, an output limit) leaves the markers to read.
-        try { exact = await ReadExactModelAsync(root, state, baseText, current, incoming, working, workingMarkerSize, token); }
+        try { exact = await exactRead; }
         catch (InspectionException) { exact = null; }
         var model = exact ?? MergeModelBuilder.FromMarkers(working, workingMarkerSize);
-        var (currentSide, incomingSide) = await ReadSidesAsync(root, state, token);
+        var (currentSide, incomingSide) = await sidesRead;
         return new ConflictModel(path, state.Operation, model, currentSide, incomingSide, state.Fingerprint);
+    }
+
+    // Stops the other reads once this one fails or reads a version the editor cannot open (binary or not UTF-8).
+    private static void StopOnUnusable<T>(Task<T> read, CancellationTokenSource stop) =>
+        _ = read.ContinueWith(done =>
+        {
+            if (!done.IsFaulted && !(done.IsCompletedSuccessfully && done.Result is null)) return;
+            try { stop.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    // The sides' commit details do not change while the operation waits, so a write target's reads keep them per working
+    // tree, operation, incoming commit and checked-out commit; the next conflicted file of the same operation reuses them.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Root, RepositoryOperationKind Operation, string Head, string? Branch, string? Revision),
+        (MergeSideInfo Current, MergeSideInfo Incoming)> _conflictSides = new();
+
+    private async Task<(MergeSideInfo Current, MergeSideInfo Incoming)> ReadSidesCachedAsync(string root, ConflictState state, RepositoryWriteTarget? target,
+        CancellationToken token)
+    {
+        if (target is null) return await ReadSidesAsync(root, state, token);
+        var key = (root, state.Operation, state.Fingerprint.OperationHead, target.Branch, target.Revision);
+        // A reference is only kept while it still points at its commit, which a fetch or another worktree can change, so a
+        // kept one is checked again; the commit details themselves cannot change.
+        if (_conflictSides.TryGetValue(key, out var sides) && (sides.Incoming.Reference is not { } reference ||
+            (await _git.RunAsync(root, ["rev-parse", "--verify", "--quiet", reference + "^{commit}"], token)) is { ExitCode: 0 } resolved &&
+            resolved.Output.Trim() == sides.Incoming.CommitId))
+            return sides;
+        sides = await ReadSidesAsync(root, state, token);
+        // Only a handful of operations are ever live at once; a long session must not keep every one it saw.
+        if (_conflictSides.Count >= 16) _conflictSides.Clear();
+        _conflictSides[key] = sides;
+        return sides;
     }
 
     // The two sides as the operation names them. A merge, cherry-pick or revert lands on the checked-out branch; a rebase
@@ -164,25 +221,46 @@ public sealed partial class GitInspector
 
     // Git's own merge of the three blobs, attributed side by side. It counts as exact only when the working file is still
     // that merge's output in one of Git's conflict styles; any failure (an older Git, an edited file) returns null.
-    private async Task<MergeModel?> ReadExactModelAsync(string root, ConflictState state, string baseText, string current, string incoming,
-        string working, int workingMarkerSize, CancellationToken token)
+    // The texts arrive as reads still running, so Git's merge, diffs and configured style are asked for at the same time.
+    private async Task<MergeModel?> ReadExactModelAsync(string root, ConflictState state, Task<string?> baseRead, Task<string?> currentRead,
+        Task<string?> incomingRead, Task<byte[]> workingRead, Task<int> markerSizeRead, CancellationToken token)
     {
         var markers = NewMarkers();
         var baseObject = state.Base?.Blob ?? await EmptyBlobAsync(root, token);
         if (baseObject is null) return null;
-        var diff3 = await MergeFileAsync(root, "diff3", markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
+        var diff3Read = MergeFileAsync(root, "diff3", markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
+        // Git's default style is the likeliest match for the working file, so its output is asked for alongside.
+        var mergeStyleRead = MergeFileAsync(root, "merge", markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
+        var stylesRead = ConflictStylesAsync(root, token);
+        var currentHunksRead = state.Base is null ? null : BlobHunksAsync(root, state.Base.Blob, state.Current.Blob, token);
+        var incomingHunksRead = state.Base is null ? null : BlobHunksAsync(root, state.Base.Blob, state.Incoming.Blob, token);
+        await Settled(new Task?[] { diff3Read, mergeStyleRead, stylesRead, currentHunksRead, incomingHunksRead, baseRead, currentRead, incomingRead,
+            workingRead, markerSizeRead }.OfType<Task>().ToArray());
+
+        var diff3 = await diff3Read;
         if (diff3 is null) return null;
-        var currentHunks = state.Base is null ? AddedHunks(current) : await BlobHunksAsync(root, state.Base.Blob, state.Current.Blob, token);
-        var incomingHunks = state.Base is null ? AddedHunks(incoming) : await BlobHunksAsync(root, state.Base.Blob, state.Incoming.Blob, token);
+        var current = await currentRead;
+        var incoming = await incomingRead;
+        var baseText = await baseRead;
+        var working = DecodeText(await workingRead);
+        if (current is null || incoming is null || baseText is null || working is null) return null;
+        var currentHunks = currentHunksRead is null ? AddedHunks(current) : await currentHunksRead;
+        var incomingHunks = incomingHunksRead is null ? AddedHunks(incoming) : await incomingHunksRead;
         if (currentHunks is null || incomingHunks is null) return null;
         var model = MergeModelBuilder.FromGit(diff3, markers, currentHunks, incomingHunks, baseText);
         if (model is null) return null;
 
         // The merge may have run with a style Treesi cannot see (user-level config, `git -c`), so after the repository's own
         // style every other one is tried; the first output the working file still matches makes the model exact.
-        foreach (var style in await ConflictStylesAsync(root, token))
+        var workingMarkerSize = await markerSizeRead;
+        foreach (var style in await stylesRead)
         {
-            var styled = style == "diff3" ? diff3 : await MergeFileAsync(root, style, markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
+            var styled = style switch
+            {
+                "diff3" => diff3,
+                "merge" => await mergeStyleRead,
+                _ => await MergeFileAsync(root, style, markers, state.Current.Blob, baseObject, state.Incoming.Blob, token)
+            };
             if (styled is not null && MergeModelBuilder.MatchesWorkingFile(styled, markers, working, workingMarkerSize)) return model;
         }
         return null;

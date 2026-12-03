@@ -92,8 +92,13 @@ public sealed partial class GitInspector : IRepositoryWriter
     // cherry-pick or revert (resolving one of their conflicted files).
     private enum WriteOperationScope { None, Merge, Resolution }
 
-    private async Task<T> WithWriteScopeAsync<T>(RepositoryWriteTarget target, string[] relevantHooks, CancellationToken token, Func<string, Task<T>> action,
-        WriteOperationScope scope = WriteOperationScope.None)
+    private Task<T> WithWriteScopeAsync<T>(RepositoryWriteTarget target, string[] relevantHooks, CancellationToken token, Func<string, Task<T>> action,
+        WriteOperationScope scope = WriteOperationScope.None) =>
+        WithWriteScopeAsync(target, relevantHooks, token, (root, _) => action(root), scope);
+
+    // The action also receives the repository's Git directory, which the scope has already read.
+    private async Task<T> WithWriteScopeAsync<T>(RepositoryWriteTarget target, string[] relevantHooks, CancellationToken token,
+        Func<string, string, Task<T>> action, WriteOperationScope scope = WriteOperationScope.None)
     {
         await _writeGate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -103,27 +108,40 @@ public sealed partial class GitInspector : IRepositoryWriter
             if (!string.Equals(root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.Root)),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InspectionException("repository_changed", "The selected working folder changed. Reopen it before writing.");
-            var gitDirectory = (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
+            // These reads do not depend on one another, so Git answers them side by side; the checks below still run in the
+            // same order and raise the same first error.
+            var gitDirectoryRead = RunAsync(root, ["rev-parse", "--absolute-git-dir"], token);
+            var hooksRead = RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"], token);
+            var branchRead = _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
+            var revisionRead = _git.RunAsync(root, ["rev-parse", "--verify", "HEAD"], token);
+            await Settled(gitDirectoryRead, hooksRead, branchRead, revisionRead).ConfigureAwait(false);
+            var gitDirectory = (await gitDirectoryRead).Output.TrimEnd('\r', '\n');
             if (scope != WriteOperationScope.Resolution &&
                 ((scope != WriteOperationScope.Merge && Path.Exists(Path.Combine(gitDirectory, "MERGE_HEAD"))) ||
                 new[] { "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer" }
                     .Any(name => Path.Exists(Path.Combine(gitDirectory, name)))))
                 throw new InspectionException("operation_in_progress", "Finish or abort the Git operation before making changes here.");
 
-            var hooks = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"], token)).Output.TrimEnd('\r', '\n');
+            var hooks = (await hooksRead).Output.TrimEnd('\r', '\n');
             if (relevantHooks.Any(name => Path.Exists(Path.Combine(hooks, name))))
                 throw new InspectionException("hooks_configured", "This repository has Git hooks for write operations. Use your configured Git client.");
 
-            await VerifyWriteHeadAsync(root, target, token);
-            return await action(root);
+            VerifyWriteHead(await branchRead, await revisionRead, target);
+            return await action(root, gitDirectory);
         }
         finally { _writeGate.Release(); }
     }
 
     private async Task VerifyWriteHeadAsync(string root, RepositoryWriteTarget target, CancellationToken token)
     {
-        var branch = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
-        var revision = await _git.RunAsync(root, ["rev-parse", "--verify", "HEAD"], token);
+        var branch = _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
+        var revision = _git.RunAsync(root, ["rev-parse", "--verify", "HEAD"], token);
+        await Settled(branch, revision).ConfigureAwait(false);
+        VerifyWriteHead(await branch, await revision, target);
+    }
+
+    private static void VerifyWriteHead(GitResult branch, GitResult revision, RepositoryWriteTarget target)
+    {
         if ((branch.ExitCode == 0 ? branch.Output.TrimEnd('\r', '\n') : null) != target.Branch ||
             (revision.ExitCode == 0 ? revision.Output.TrimEnd('\r', '\n') : null) != target.Revision)
             throw new InspectionException("repository_changed", "The checked-out revision changed. Refresh before trying again.");
