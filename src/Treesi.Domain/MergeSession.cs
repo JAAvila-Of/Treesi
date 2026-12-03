@@ -8,9 +8,10 @@ public enum MergeSide { Current, Incoming }
 
 /// <summary>
 /// Where a region of a <see cref="MergeSession"/> stands. Non-conflict changes are <see cref="Applied"/> or
-/// <see cref="Reverted"/>; conflicts are <see cref="Pending"/> until a side is taken, both are discarded
-/// (<see cref="Resolved"/>) or a word merge settles them (<see cref="AutoResolved"/>). Hand-edited regions are
-/// <see cref="Edited"/> and count as resolved.
+/// <see cref="Reverted"/>; conflicts are <see cref="Pending"/> until each side is taken or discarded
+/// (<see cref="Resolved"/>) or a word merge settles them (<see cref="AutoResolved"/>). A pending conflict may already
+/// show a side taken while the other side waits for a decision. Hand-edited regions are <see cref="Edited"/> and count
+/// as resolved.
 /// </summary>
 public enum MergeRegionStatus { Unchanged, Applied, Reverted, Pending, Resolved, AutoResolved, Edited }
 
@@ -83,8 +84,9 @@ public sealed class MergeSession
 
     /// <summary>
     /// For a conflict, appends <paramref name="side"/> to the sides taken (dropping it from the discarded ones) and
-    /// shows the taken sides in the order taken; taking a side already taken changes nothing, and taking a side of an
-    /// auto-resolved conflict replaces the word merge. For a reverted change of that side, re-applies it.
+    /// shows the taken sides in the order taken. The conflict stays pending until the other side is taken or discarded
+    /// too. Taking a side already taken changes nothing, and taking a side of an auto-resolved conflict replaces the
+    /// word merge. For a reverted change of that side, re-applies it.
     /// </summary>
     public MergeSession Take(int region, MergeSide side)
     {
@@ -100,8 +102,8 @@ public sealed class MergeSession
 
     /// <summary>
     /// For a conflict, adds <paramref name="side"/> to the sides discarded (dropping it from the taken ones). With no
-    /// side taken the conflict shows its base and stays pending until both sides are discarded, which resolves it. For
-    /// an applied change of that side, reverts it to the base.
+    /// side taken the conflict shows its base. It is resolved once the other side is taken or discarded too. For an
+    /// applied change of that side, reverts it to the base.
     /// </summary>
     public MergeSession Discard(int region, MergeSide side)
     {
@@ -216,13 +218,12 @@ public sealed class MergeSession
 
     private static MergeRegionState Pending(MergeRegion region) => new(region, MergeRegionStatus.Pending, [], [], region.Base);
 
-    // A conflict after a take or discard: the taken sides in order, or the base when none is taken. It stays pending
-    // until a side is taken or both are discarded.
+    // A conflict after a take or discard: the taken sides in order, or the base when none is taken. It is resolved
+    // only when every side is taken or discarded, so a side nobody looked at is never settled by a click on the other.
     private MergeRegionState Decided(MergeRegion region, MergeSide[] taken, MergeSide[] discarded)
     {
-        if (taken.Length > 0) return new MergeRegionState(region, MergeRegionStatus.Resolved, taken, discarded, JoinSides(region, taken));
-        var status = discarded.Length == 2 ? MergeRegionStatus.Resolved : MergeRegionStatus.Pending;
-        return new MergeRegionState(region, status, [], discarded, region.Base);
+        var status = taken.Length + discarded.Length == 2 ? MergeRegionStatus.Resolved : MergeRegionStatus.Pending;
+        return new MergeRegionState(region, status, taken, discarded, taken.Length > 0 ? JoinSides(region, taken) : region.Base);
     }
 
     // The taken sides' texts in order. A side whose last line has no line break (the end of the file) gets one before

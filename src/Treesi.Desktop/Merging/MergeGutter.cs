@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using AvaloniaEdit;
 using AvaloniaEdit.Rendering;
+using Treesi.Desktop.Appearance;
 using Treesi.Domain;
 
 namespace Treesi.Desktop.Merging;
@@ -138,6 +139,20 @@ public sealed class MergeGutter : Control
         _ => automatic ? "✦" : "✓"
     };
 
+    // The drawn shape of each glyph: a path centred in the square, so it sits on the middle of its row in any font.
+    private static Geometry Shape(string glyph) => glyph switch
+    {
+        "»" => ReviewGlyphs.TakeRight,
+        "«" => ReviewGlyphs.TakeLeft,
+        "×" => ReviewGlyphs.Close,
+        "✦" => ReviewGlyphs.Sparkle,
+        _ => ReviewGlyphs.Check
+    };
+
+    /// <summary>The glyph an action button shows, such as "»" or "✓"; null for a button not standing for an action.</summary>
+    internal static string? GlyphOf(Button button) =>
+        button.Tag is Slot slot ? Glyph(slot.Action, slot.Name.EndsWith("current", StringComparison.Ordinal) ? MergeSide.Current : MergeSide.Incoming, slot.Automatic) : null;
+
     /// <summary>Raised when the focused action went away and no other action of its region is left to take the focus.</summary>
     public event Action? FocusReleased;
 
@@ -204,7 +219,7 @@ public sealed class MergeGutter : Control
         KeyboardNavigation.SetTabIndex(button, order);
         if (Equals(button.Tag, slot)) return;
         button.Tag = slot;
-        button.Content = Glyph(slot.Action, Side, slot.Automatic);
+        button.Content = new Avalonia.Controls.Shapes.Path { Data = Shape(Glyph(slot.Action, Side, slot.Automatic)) };
         button.Classes.Set("applied", slot.Action == MergeAction.Revert);
         button.Classes.Set("automatic", slot.Automatic);
         AutomationProperties.SetName(button, slot.Name);

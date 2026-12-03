@@ -19,6 +19,7 @@ When a merge, rebase, cherry-pick or revert leaves a regular text file in confli
 | Grey rule | A place where one side removed lines present in the base. |
 | Faint purple with a check mark | A change already applied to the result. |
 | Sparkle mark | A conflict resolved automatically by the wand. |
+| Grey background | A conflict side you discarded. |
 
 Blue is reserved for interaction. Both light and dark themes are supported.
 
@@ -29,7 +30,8 @@ The result starts as Git's own merge: changes without a conflict are already app
 Each region has actions in the channel between panes:
 
 - `»` takes the current side and `«` takes the incoming side. Taking both sides of a conflict, one after the other, keeps both in the order taken.
-- `×` discards a side. Discarding both sides keeps the base text and counts as resolved.
+- `×` discards a side, which turns grey. Discarding both sides keeps the base text.
+- A conflict counts as resolved only when each side is taken or discarded. Taking one side shows its text in the result right away, but the conflict stays red and in the counter until you decide the other side as well. The wand and editing the region by hand resolve it in one step.
 - The check mark marks an applied change. Click it to revert the change.
 
 The toolbar, in order:

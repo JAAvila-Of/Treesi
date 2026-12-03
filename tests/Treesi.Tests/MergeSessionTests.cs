@@ -89,6 +89,29 @@ public sealed class MergeSessionTests
     }
 
     [Test]
+    public void TakingOneSideLeavesTheConflictPendingUntilTheOtherIsDecided()
+    {
+        var taken = MergeSession.Start(Orders).Take(Return, MergeSide.Current);
+        // The result already shows the side taken, but the incoming side has not been decided.
+        taken.Regions[Return].Text.Test().Be(ReturnCurrent);
+        taken.Regions[Return].Status.Test().Be(MergeRegionStatus.Pending);
+        taken.UnresolvedConflicts.Test().Be(3);
+        taken.IsComplete.Test().BeFalse();
+
+        var discarded = taken.Discard(Return, MergeSide.Incoming);
+        discarded.Regions[Return].Status.Test().Be(MergeRegionStatus.Resolved);
+        discarded.Regions[Return].Text.Test().Be(ReturnCurrent);
+        string.Join(",", discarded.Regions[Return].Taken).Test().Be("Current");
+        string.Join(",", discarded.Regions[Return].Discarded).Test().Be("Incoming");
+        discarded.UnresolvedConflicts.Test().Be(2);
+
+        // Discarding first and taking the other side afterwards resolves it the same way.
+        var otherOrder = MergeSession.Start(Orders).Discard(Return, MergeSide.Incoming).Take(Return, MergeSide.Current);
+        otherOrder.Regions[Return].Status.Test().Be(MergeRegionStatus.Resolved);
+        otherOrder.Regions[Return].Text.Test().Be(ReturnCurrent);
+    }
+
+    [Test]
     public void DiscardingATakenSideReturnsToPending()
     {
         var taken = MergeSession.Start(Orders).Take(Return, MergeSide.Current);
@@ -100,7 +123,8 @@ public sealed class MergeSessionTests
         discarded.Regions[Return].Text.Test().Be(ReturnBase);
         discarded.Regions[Return].Taken.Count.Test().Be(0);
         string.Join(",", discarded.Regions[Return].Discarded).Test().Be("Current");
-        switched.Regions[Return].Status.Test().Be(MergeRegionStatus.Resolved);
+        // Taking it back shows it again, but the incoming side is still undecided.
+        switched.Regions[Return].Status.Test().Be(MergeRegionStatus.Pending);
         switched.Regions[Return].Discarded.Count.Test().Be(0);
         switched.Regions[Return].Text.Test().Be(ReturnCurrent);
     }

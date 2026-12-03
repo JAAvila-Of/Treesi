@@ -555,24 +555,34 @@
   <Style Selector="Button.merge-tool">
     <Setter Property="MinHeight" Value="26" /><Setter Property="Height" Value="28" /><Setter Property="Padding" Value="7,0" />
     <Setter Property="FontSize" Value="11" /><Setter Property="VerticalAlignment" Value="Center" />
+    <!-- Content fills the button's height and centres itself, so a glyph lands on the same line with or without a label. -->
+    <Setter Property="VerticalContentAlignment" Value="Stretch" />
   </Style>
   <Style Selector="Button.merge-tool.icon"><Setter Property="Width" Value="30" /><Setter Property="Padding" Value="0" /></Style>
-  <!-- Toolbar glyphs are drawn on their own 16 px grid, not typed, so they read at the size of the window's other header icons. -->
+  <!-- Toolbar glyphs are drawn, not typed, so they read at the size of the window's other header icons. Each is scaled to
+       fit its box and centred both ways, so every glyph sits on the row's middle line whatever its shape. -->
   <Style Selector="Path.merge-tool-glyph">
-    <Setter Property="Width" Value="16" /><Setter Property="Height" Value="16" /><Setter Property="Stretch" Value="None" /><Setter Property="StrokeThickness" Value="1.6" />
+    <Setter Property="MaxWidth" Value="15" /><Setter Property="MaxHeight" Value="15" /><Setter Property="StrokeThickness" Value="1.5" />
   </Style>
+  <Style Selector="Path.merge-tool-glyph.wand"><Setter Property="MaxWidth" Value="16" /><Setter Property="MaxHeight" Value="16" /><Setter Property="StrokeThickness" Value="1.2" /></Style>
+  <Style Selector="Path.merge-tool-glyph.small"><Setter Property="MaxWidth" Value="10" /><Setter Property="MaxHeight" Value="8" /></Style>
+  <Style Selector="Path.merge-tool-glyph.dots"><Setter Property="MaxWidth" Value="14" /><Setter Property="MaxHeight" Value="4" /></Style>
   <Style Selector="Button.merge-tool:pointerover Path.merge-tool-glyph"><Setter Property="Stroke" Value="{DynamicResource Text.Primary}" /></Style>
   <Style Selector="Button.merge-tool:disabled Path.merge-tool-glyph"><Setter Property="Opacity" Value="0.4" /></Style>
   <Style Selector="Button.merge-wand Path.merge-tool-glyph"><Setter Property="Stroke" Value="{DynamicResource Merge.ChangeMarker}" /></Style>
   <Style Selector="StackPanel.merge-tool-label">
-    <Setter Property="Orientation" Value="Horizontal" /><Setter Property="Spacing" Value="5" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Orientation" Value="Horizontal" /><Setter Property="Spacing" Value="5" /><Setter Property="VerticalAlignment" Value="Stretch" />
   </Style>
-  <Style Selector="StackPanel.merge-tool-label > TextBlock"><Setter Property="VerticalAlignment" Value="Center" /></Style>
+  <!-- Text centred in a button's even height lands a pixel below the row's other labels; lifting it without changing
+       layout keeps the icons beside it where they are. -->
+  <Style Selector="TextBlock.merge-tool-text"><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="RenderTransform" Value="translate(0px, -1px)" /></Style>
   <Style Selector="TextBlock.merge-position">
     <Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
     <Setter Property="VerticalAlignment" Value="Center" /><Setter Property="Margin" Value="2,0,8,0" />
   </Style>
-  <Style Selector="Button.merge-apply"><Setter Property="Padding" Value="12,0" /><Setter Property="Margin" Value="4,0,0,0" /></Style>
+  <Style Selector="Button.merge-apply">
+    <Setter Property="Padding" Value="12,0" /><Setter Property="Margin" Value="4,0,0,0" /><Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
   <Style Selector="TextBlock.merge-counter">
     <Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
     <Setter Property="VerticalAlignment" Value="Center" /><Setter Property="HorizontalAlignment" Value="Right" />
@@ -582,11 +592,20 @@
   <Style Selector="Button.merge-action">
     <Setter Property="MinWidth" Value="0" /><Setter Property="MinHeight" Value="0" /><Setter Property="Padding" Value="0" />
     <Setter Property="CornerRadius" Value="4" /><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
-    <Setter Property="FontSize" Value="15" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
     <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="Cursor" Value="Hand" />
   </Style>
-  <Style Selector="Button.merge-action.applied"><Setter Property="Foreground" Value="{DynamicResource Merge.ChangeMarker}" /></Style>
+  <!-- The glyph is a drawn path centred in the square, so it sits on the middle of the row it acts on. -->
+  <Style Selector="Button.merge-action Path">
+    <Setter Property="Stretch" Value="Uniform" /><Setter Property="MaxWidth" Value="10" /><Setter Property="MaxHeight" Value="9" />
+    <Setter Property="StrokeThickness" Value="1.6" /><Setter Property="StrokeLineCap" Value="Round" /><Setter Property="StrokeJoin" Value="Round" />
+    <Setter Property="HorizontalAlignment" Value="Center" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Stroke" Value="{DynamicResource Text.Secondary}" />
+  </Style>
+  <Style Selector="Button.merge-action.applied Path"><Setter Property="Stroke" Value="{DynamicResource Merge.ChangeMarker}" /></Style>
+  <Style Selector="Button.merge-action.automatic Path"><Setter Property="Fill" Value="{DynamicResource Merge.ChangeMarker}" /></Style>
+  <Style Selector="Button.merge-action:pointerover Path, Button.merge-action:focus-visible Path"><Setter Property="Stroke" Value="{DynamicResource Text.Primary}" /></Style>
   <Style Selector="Button.merge-action:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Surface.Hover}" /><Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
   </Style>

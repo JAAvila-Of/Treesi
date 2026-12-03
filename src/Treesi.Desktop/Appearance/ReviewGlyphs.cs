@@ -31,9 +31,11 @@ public static class ReviewGlyphs
     /// <summary>Take toward the left: a double chevron, the incoming side's arrow into the result.</summary>
     public static Geometry TakeLeft { get; } = Geometry.Parse("M13.5,3.5 L9,8 L13.5,12.5 M7.5,3.5 L3,8 L7.5,12.5");
     /// <summary>Take from both sides: two chevrons meeting in the middle.</summary>
-    public static Geometry TakeBoth { get; } = Geometry.Parse("M1.5,3.5 L6,8 L1.5,12.5 M14.5,3.5 L10,8 L14.5,12.5");
-    /// <summary>Resolve automatically: a wand with a sparkle at its tip.</summary>
-    public static Geometry Wand { get; } = Geometry.Parse("M2,14 L10,6 M11.5,1 V5 M9.5,3 H13.5 M14.5,7 V9.5 M13.25,8.25 H15.75 M5.5,1.5 V3.5 M4.5,2.5 H6.5");
+    public static Geometry TakeBoth { get; } = Geometry.Parse("M2.5,3.5 L6.5,8 L2.5,12.5 M13.5,3.5 L9.5,8 L13.5,12.5");
+    /// <summary>Resolve automatically: a hollow wand with a band near its tip and two four-pointed sparkles.</summary>
+    public static Geometry Wand { get; } = Geometry.Parse("M1.69,11.69 L10.69,2.69 L12.81,4.81 L3.81,13.81 Z M8.99,4.39 L11.11,6.51 M3.6,2.1 Q3.94,3.46 5.3,3.8 Q3.94,4.14 3.6,5.5 Q3.26,4.14 1.9,3.8 Q3.26,3.46 3.6,2.1 Z M12.4,9.5 Q12.82,11.18 14.5,11.6 Q12.82,12.02 12.4,13.7 Q11.98,12.02 10.3,11.6 Q11.98,11.18 12.4,9.5 Z");
+    /// <summary>Resolved automatically: one four-pointed sparkle, the wand's mark on a conflict it merged.</summary>
+    public static Geometry Sparkle { get; } = Geometry.Parse("M8,2 Q9.2,6.8 14,8 Q9.2,9.2 8,14 Q6.8,9.2 2,8 Q6.8,6.8 8,2 Z");
     /// <summary>More actions: three small round dots.</summary>
     public static Geometry More { get; } = Geometry.Parse("M4.2,8 A1.2,1.2 0 1 1 1.8,8 A1.2,1.2 0 1 1 4.2,8 Z M9.2,8 A1.2,1.2 0 1 1 6.8,8 A1.2,1.2 0 1 1 9.2,8 Z M14.2,8 A1.2,1.2 0 1 1 11.8,8 A1.2,1.2 0 1 1 14.2,8 Z");
     public static Geometry Close { get; } = Geometry.Parse("M4,4 L12,12 M12,4 L4,12");

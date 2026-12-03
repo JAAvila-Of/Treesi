@@ -20,7 +20,7 @@ namespace Treesi.Desktop.Tests;
 public sealed class MergeEditorActionsTests
 {
     [AvaloniaTest]
-    public async Task ChannelTakeIncomingResolvesTheConflict()
+    public async Task ChannelTakeAndDiscardResolveTheConflict()
     {
         using var repo = Playground();
         var window = CreateWindow("dark", 1400, 800);
@@ -36,16 +36,41 @@ public sealed class MergeEditorActionsTests
             // The region shows the incoming text exactly, line breaks included.
             (RegionText(view, first) == incoming).Test().BeTrue();
             (view.Result.Text == view.Session.Result).Test().BeTrue();
-            view.Session.Regions[first].Status.Test().Be(MergeRegionStatus.Resolved);
-            Counter(view).Test().Be("2 changes · 2 conflicts");
+            // The current side is still undecided, so the conflict still counts and stays red in the result.
+            view.Session.Regions[first].Status.Test().Be(MergeRegionStatus.Pending);
+            Counter(view).Test().Be("2 changes · 3 conflicts");
+            var layout = view.Layout;
+            RowPixel(window, view.Result, layout.Result[first].Start).Test().Be(Resource(window, "Merge.ConflictBackground"));
+            RowPixel(window, view.IncomingSide, layout.Incoming[first].Start).Test().Be(Resource(window, "Merge.ChangeAppliedBackground"));
             var check = Action(view, MergeSide.Incoming, first, "Revert change");
-            check.Content.Test().Be("✓");
+            MergeGutter.GlyphOf(check).Test().Be("✓");
             check.Bounds.Width.Test().BeGreaterThanOrEqualTo(16);
             check.Bounds.Height.Test().BeGreaterThanOrEqualTo(16);
             // The current side is still on offer: take it after the incoming one, or discard it.
-            Action(view, MergeSide.Current, first, "Take current").Content.Test().Be("»");
-            Action(view, MergeSide.Current, first, "Discard current").Content.Test().Be("×");
+            MergeGutter.GlyphOf(Action(view, MergeSide.Current, first, "Take current")).Test().Be("»");
+            MergeGutter.GlyphOf(Action(view, MergeSide.Current, first, "Discard current")).Test().Be("×");
             SaveFrame(window, "merge-actions-take-incoming.png");
+            // Each glyph is centred on the first row of the region it acts on, in its side's pane.
+            foreach (var (side, editor, name) in new[] { (MergeSide.Current, (AvaloniaEdit.TextEditor)view.CurrentSide, "Take current"), (MergeSide.Current, view.CurrentSide, "Discard current"), (MergeSide.Incoming, view.IncomingSide, "Revert change") })
+            {
+                var row = (side == MergeSide.Current ? layout.Current : layout.Incoming)[first].Start;
+                var text = editor.TextArea.TextView;
+                var rowMiddle = text.TranslatePoint(new Point(0, text.GetVisualTopByDocumentLine(row) - text.VerticalOffset + text.DefaultLineHeight / 2), window)!.Value.Y;
+                var glyph = Action(view, side, first, name).GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
+                Math.Abs(InkMiddle(window, glyph) - rowMiddle).Test().BeLessThanOrEqualTo(1);
+            }
+            // Discarding the current side settles the conflict, and the discarded side turns grey.
+            Click(window, Action(view, MergeSide.Current, first, "Discard current"));
+            Frame(window);
+            view.Session.Regions[first].Status.Test().Be(MergeRegionStatus.Resolved);
+            (RegionText(view, first) == incoming).Test().BeTrue();
+            Counter(view).Test().Be("2 changes · 2 conflicts");
+            RowPixel(window, view.CurrentSide, view.Layout.Current[first].Start).Test().Be(Resource(window, "Diff.DeletedBackground"));
+            (RowPixel(window, view.Result, view.Layout.Result[first].Start) == Resource(window, "Merge.ConflictBackground")).Test().BeFalse();
+            // Only taking it back is offered on the discarded side.
+            MergeGutter.GlyphOf(Action(view, MergeSide.Current, first, "Take current")).Test().Be("»");
+            Part<MergeGutter>(view, "CurrentGutter").Action(first, "Discard current").Test().BeNull();
+            SaveFrame(window, "merge-actions-discard-current.png");
         }
         finally { window.Close(); }
     }
@@ -104,7 +129,7 @@ public sealed class MergeEditorActionsTests
             ToolTip.GetShowOnDisabled(wand).Test().BeTrue();
             // The word merge carries the wand's mark instead of ✓, and reverts from the channel like any other.
             var mark = Action(view, MergeSide.Current, first, "Revert change");
-            mark.Content.Test().Be("✦");
+            MergeGutter.GlyphOf(mark).Test().Be("✦");
             Click(window, mark);
             Frame(window);
             view.Session.UnresolvedConflicts.Test().Be(2);
@@ -271,6 +296,7 @@ public sealed class MergeEditorActionsTests
             var view = Get<MergeEditorView>(window, "MergeEditor");
             var start = view.Result.Text;
             Click(window, Action(view, MergeSide.Incoming, Conflicts(view)[0], "Take incoming"));
+            Click(window, Action(view, MergeSide.Current, Conflicts(view)[0], "Discard current"));
             Type(window, view, view.Session.Spans[Conflicts(view)[1]].Start, "edit");
             var worked = view.Result.Text;
             Part<MenuItem>(view, "RestoreGitResultItem").Header.Test().Be("Restore Git's result");
@@ -302,6 +328,10 @@ public sealed class MergeEditorActionsTests
             {
                 apply.IsEnabled.Test().BeFalse();
                 Click(window, Action(view, MergeSide.Current, conflict, "Take current"));
+                Frame(window);
+                // One side taken is not a decision on the other.
+                apply.IsEnabled.Test().BeFalse();
+                Click(window, Action(view, MergeSide.Incoming, conflict, "Discard incoming"));
                 Frame(window);
             }
             Counter(view).Test().Be("2 changes · no conflicts");
@@ -338,12 +368,15 @@ public sealed class MergeEditorActionsTests
                     "ReapplyIncomingButton", "ResolveSimpleButton", "AcceptCurrentButton", "AcceptIncomingButton", "MergeOptionsButton", "MergeCounter", "ApplyMergeButton"]);
                 // No caption before the re-apply buttons: the arrows and the names say what they do.
                 view.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text?.Contains("Without conflicts", StringComparison.Ordinal) == true).Test().BeFalse();
-                // The toolbar's icons are drawn glyphs at the header's icon size, not small typed characters.
-                foreach (var name in new[] { "MergePreviousButton", "MergeNextButton", "ResolveSimpleButton", "MergeOptionsButton", "ReapplyCurrentButton", "ReapplyBothButton", "ReapplyIncomingButton" })
-                {
-                    var glyph = Part<Button>(view, name).GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
-                    glyph.Bounds.Height.Test().BeGreaterThanOrEqualTo(12);
-                }
+                // Every drawn icon in the row is centred on the row's middle line, and the labels share one baseline.
+                Frame(window);
+                var middle = Middle(window, toolbar);
+                foreach (var glyph in Part<Panel>(view, "MergeToolbarItems").GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Where(path => path.IsEffectivelyVisible))
+                    Math.Abs(InkMiddle(window, glyph) - middle).Test().BeLessThanOrEqualTo(0.75);
+                var baselines = Part<Panel>(view, "MergeToolbarItems").GetVisualDescendants().OfType<TextBlock>()
+                    .Where(text => text.IsEffectivelyVisible && !string.IsNullOrEmpty(text.Text))
+                    .Select(text => text.TranslatePoint(new Point(0, text.TextLayout.TextLines[0].Baseline), window)!.Value.Y).ToArray();
+                (baselines.Max() - baselines.Min()).Test().BeLessThanOrEqualTo(0.5);
                 // One row: the merge actions replace the diff layout, block navigation and Resolve in the comparison header.
                 toolbar.IsEffectivelyVisible.Test().BeTrue();
                 toolbar.FindAncestorOfType<Border>()!.Name.Test().Be("ComparisonToolbar");
@@ -411,8 +444,10 @@ public sealed class MergeEditorActionsTests
             await DiffMotion.Pending;
             Frame(window);
             view.Result.TextArea.Caret.Line.Test().Be(view.Layout.Result[last].Start);
-            // Taking a side turns its mark from conflict to change.
+            // Taking a side keeps the conflict's mark until the other side is decided too; then it becomes a change.
             Click(window, Action(view, MergeSide.Incoming, last, "Take incoming"));
+            ruler.Marks.Count(mark => mark.Tone == DiffTone.Conflict).Test().Be(3);
+            Click(window, Action(view, MergeSide.Current, last, "Discard current"));
             ruler.Marks.Count(mark => mark.Tone == DiffTone.Conflict).Test().Be(2);
             ruler.Marks.Count(mark => mark.Tone == DiffTone.Change).Test().Be(3);
         }
@@ -782,6 +817,27 @@ public sealed class MergeEditorActionsTests
 
     // The channel action for a region, shown on screen and labelled for assistive technology. Only regions on screen
     // have actions, so the result scrolls to the region first when it is out of view.
+    private static double Middle(Window window, Control control) =>
+        control.TranslatePoint(new Point(0, control.Bounds.Height / 2), window)!.Value.Y;
+
+    // The vertical middle of what a control paints, in window units: the rows holding pixels that differ from the
+    // control's most common colour, which is its background.
+    internal static double InkMiddle(Window window, Control control)
+    {
+        var origin = control.TranslatePoint(default, window)!.Value;
+        using var frame = window.CaptureRenderedFrame(); using var pixels = frame!.Lock();
+        var scaleX = frame.PixelSize.Width / window.ClientSize.Width; var scaleY = frame.PixelSize.Height / window.ClientSize.Height;
+        int left = (int)Math.Ceiling(origin.X * scaleX), right = (int)Math.Floor((origin.X + control.Bounds.Width) * scaleX);
+        int top = (int)Math.Ceiling(origin.Y * scaleY), bottom = (int)Math.Floor((origin.Y + control.Bounds.Height) * scaleY);
+        uint Read(int x, int y) => (uint)System.Runtime.InteropServices.Marshal.ReadInt32(pixels.Address + y * pixels.RowBytes + x * 4);
+        var background = Enumerable.Range(top, bottom - top).SelectMany(y => Enumerable.Range(left, right - left).Select(x => Read(x, y)))
+            .GroupBy(value => value).OrderByDescending(group => group.Count()).First().Key;
+        static int Distance(uint a, uint b) => Math.Abs((int)(a & 0xFF) - (int)(b & 0xFF)) + Math.Abs((int)(a >> 8 & 0xFF) - (int)(b >> 8 & 0xFF)) + Math.Abs((int)(a >> 16 & 0xFF) - (int)(b >> 16 & 0xFF));
+        var rows = Enumerable.Range(top, bottom - top).Where(y => Enumerable.Range(left, right - left).Any(x => Distance(Read(x, y), background) > 90)).ToArray();
+        rows.Length.Test().BeGreaterThan(0);
+        return (rows[0] + rows[^1] + 1) / 2.0 / scaleY;
+    }
+
     private static Button Action(MergeEditorView view, MergeSide side, int region, string name)
     {
         var gutter = Part<MergeGutter>(view, side == MergeSide.Current ? "CurrentGutter" : "IncomingGutter");

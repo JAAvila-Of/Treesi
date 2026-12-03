@@ -96,7 +96,8 @@ public sealed class MergeEditorFlowTests
             await Press(window, Key.F7, RawInputModifiers.Shift);
             view.Model!.Path.Test().Be(OrdersPath);
             (view.Result.Text == taken).Test().BeTrue();
-            view.Session.UnresolvedConflicts.Test().Be(2);
+            // The incoming side is taken but the current side is still undecided, so all three conflicts remain.
+            view.Session.UnresolvedConflicts.Test().Be(3);
             // A file left without decisions keeps no draft.
             Drafts(window).UnappliedPaths().Test().BeSequenceEqualTo([OrdersPath]);
         }
@@ -223,7 +224,7 @@ public sealed class MergeEditorFlowTests
             await OpenConflict(window, repo);
             var view = Get<MergeEditorView>(window, "MergeEditor");
             view.Navigate(1);
-            view.TakeCurrentRegion(MergeSide.Incoming);
+            Decide(view, MergeSide.Incoming);
             var draft = view.Result.Text;
             var first = Conflicts(view)[0];
 
@@ -483,9 +484,17 @@ public sealed class MergeEditorFlowTests
         for (var step = 0; step < stops; step++)
         {
             view.Navigate(1);
-            view.TakeCurrentRegion(side);
+            Decide(view, side);
         }
         view.Session.IsComplete.Test().BeTrue();
+    }
+
+    // Takes a side of the current region; a conflict also needs the other side discarded before it counts as resolved.
+    private static void Decide(MergeEditorView view, MergeSide side)
+    {
+        view.TakeCurrentRegion(side).Test().BeTrue();
+        if (view.Target is { } region && view.Session.Regions[region].Region.Kind == MergeRegionKind.Conflict)
+            view.DiscardCurrentRegion(side == MergeSide.Current ? MergeSide.Incoming : MergeSide.Current).Test().BeTrue();
     }
 
     private static async Task ConfirmApply(MainWindow window, MergeEditorView view)

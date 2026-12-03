@@ -15,7 +15,8 @@ internal readonly record struct MergeTone(string Background, string Marker);
 
 /// <summary>
 /// Chooses each region's colour in each pane. Red is an unresolved conflict in all three panes. A side's own change
-/// without conflict is purple, or green when it only adds lines. In the result, whatever is applied keeps the purple
+/// without conflict is purple, or green when it only adds lines. A conflict side taken is purple and one discarded is
+/// grey; the result stays red until both sides are decided. In the result, whatever is applied keeps the purple
 /// family, fainter. Blue stays reserved for interaction.
 /// </summary>
 internal static class MergeTones
@@ -24,6 +25,8 @@ internal static class MergeTones
     public static readonly MergeTone Change = new("Merge.ChangeBackground", "Merge.ChangeMarker");
     public static readonly MergeTone Added = new("Diff.AddBackground", "Diff.AddMarker");
     public static readonly MergeTone Applied = new("Merge.ChangeAppliedBackground", "Merge.ChangeMarker");
+    /// <summary>A conflict side the person discarded: grey, so it reads as set aside.</summary>
+    public static readonly MergeTone Discarded = new("Diff.DeletedBackground", "Diff.DeletedMarker");
 
     /// <summary>The rule drawn where a region has no rows in a pane: red for a conflict, grey where lines were removed.</summary>
     public const string DeletionRule = "Merge.DeletionRule";
@@ -41,8 +44,11 @@ internal static class MergeTones
                 _ => Applied
             };
         var side = pane == MergePane.Current ? MergeSide.Current : MergeSide.Incoming;
+        // A conflict side shows the decision on it: grey once discarded, purple once taken, red while undecided.
         if (region.Kind == MergeRegionKind.Conflict)
-            return state.Status == MergeRegionStatus.Pending ? Conflict : state.Taken.Contains(side) ? Applied : null;
+            return state.Discarded.Contains(side) ? Discarded
+                : state.Taken.Contains(side) ? Applied
+                : state.Status == MergeRegionStatus.Pending ? Conflict : null;
         var changed = region.Kind == MergeRegionKind.Both || region.Kind == (side == MergeSide.Current ? MergeRegionKind.Current : MergeRegionKind.Incoming);
         if (!changed) return null;
         return region.Base.Length == 0 ? Added : Change;

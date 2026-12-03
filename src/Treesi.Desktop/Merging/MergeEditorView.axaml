@@ -16,34 +16,38 @@
         <Button x:Name="ReapplyCurrentButton" Grid.Column="3" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
                 AutomationProperties.Name="Re-apply current changes" ToolTip.Tip="Re-apply the current side's reverted changes that have no conflict">
           <StackPanel Classes="merge-tool-label">
-            <Path Data="{x:Static appearance:ReviewGlyphs.TakeRight}" Classes="review-glyph merge-tool-glyph" />
-            <TextBlock Text="Current" />
+            <Path Data="{x:Static appearance:ReviewGlyphs.TakeRight}" Classes="review-glyph merge-tool-glyph small" />
+            <TextBlock Text="Current" Classes="merge-tool-text" />
           </StackPanel>
         </Button>
         <Button x:Name="ReapplyBothButton" Grid.Column="4" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
                 AutomationProperties.Name="Re-apply changes from both sides" ToolTip.Tip="Re-apply the reverted changes from both sides that have no conflict">
           <StackPanel Classes="merge-tool-label">
-            <Path Data="{x:Static appearance:ReviewGlyphs.TakeBoth}" Classes="review-glyph merge-tool-glyph" />
-            <TextBlock Text="Both" />
+            <Path Data="{x:Static appearance:ReviewGlyphs.TakeBoth}" Classes="review-glyph merge-tool-glyph small" />
+            <TextBlock Text="Both" Classes="merge-tool-text" />
           </StackPanel>
         </Button>
         <Button x:Name="ReapplyIncomingButton" Grid.Column="5" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
                 AutomationProperties.Name="Re-apply incoming changes" ToolTip.Tip="Re-apply the incoming side's reverted changes that have no conflict">
           <StackPanel Classes="merge-tool-label">
-            <Path Data="{x:Static appearance:ReviewGlyphs.TakeLeft}" Classes="review-glyph merge-tool-glyph" />
-            <TextBlock Text="Incoming" />
+            <Path Data="{x:Static appearance:ReviewGlyphs.TakeLeft}" Classes="review-glyph merge-tool-glyph small" />
+            <TextBlock Text="Incoming" Classes="merge-tool-text" />
           </StackPanel>
         </Button>
         <Button x:Name="ResolveSimpleButton" Grid.Column="6" Classes="quiet icon merge-tool merge-wand" ToolTip.ShowOnDisabled="True"
                 AutomationProperties.Name="Resolve simple conflicts" ToolTip.Tip="Resolve simple conflicts">
-          <Path Data="{x:Static appearance:ReviewGlyphs.Wand}" Classes="review-glyph merge-tool-glyph" />
+          <Path Data="{x:Static appearance:ReviewGlyphs.Wand}" Classes="review-glyph merge-tool-glyph wand" />
         </Button>
-        <Button x:Name="AcceptCurrentButton" Grid.Column="7" Content="Accept current" Classes="quiet merge-tool" IsEnabled="False"
-                AutomationProperties.Name="Accept current" ToolTip.Tip="Keep the whole current file" />
-        <Button x:Name="AcceptIncomingButton" Grid.Column="8" Content="Accept incoming" Classes="quiet merge-tool" IsEnabled="False"
-                AutomationProperties.Name="Accept incoming" ToolTip.Tip="Take the whole incoming file" />
+        <Button x:Name="AcceptCurrentButton" Grid.Column="7" Classes="quiet merge-tool" IsEnabled="False"
+                AutomationProperties.Name="Accept current" ToolTip.Tip="Keep the whole current file">
+          <TextBlock Text="Accept current" VerticalAlignment="Center" />
+        </Button>
+        <Button x:Name="AcceptIncomingButton" Grid.Column="8" Classes="quiet merge-tool" IsEnabled="False"
+                AutomationProperties.Name="Accept incoming" ToolTip.Tip="Take the whole incoming file">
+          <TextBlock Text="Accept incoming" VerticalAlignment="Center" />
+        </Button>
         <Button x:Name="MergeOptionsButton" Grid.Column="9" Classes="quiet icon merge-tool" AutomationProperties.Name="Merge options" ToolTip.Tip="More merge actions">
-          <Path Data="{x:Static appearance:ReviewGlyphs.More}" Classes="review-glyph merge-tool-glyph" />
+          <Path Data="{x:Static appearance:ReviewGlyphs.More}" Classes="review-glyph merge-tool-glyph dots" />
           <Button.Flyout>
             <MenuFlyout Placement="BottomEdgeAlignedRight">
               <!-- In a narrow header the whole-file actions move here from the toolbar. -->
@@ -55,8 +59,10 @@
           </Button.Flyout>
         </Button>
         <TextBlock x:Name="MergeCounter" Grid.Column="10" Classes="merge-counter" AutomationProperties.LiveSetting="Polite" />
-        <Button x:Name="ApplyMergeButton" Grid.Column="11" Content="Apply" Classes="primary merge-tool merge-apply" IsEnabled="False" ToolTip.ShowOnDisabled="True"
-                AutomationProperties.Name="Apply the result" ToolTip.Tip="Resolve every conflict before applying" />
+        <Button x:Name="ApplyMergeButton" Grid.Column="11" Classes="primary merge-tool merge-apply" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Apply the result" ToolTip.Tip="Resolve every conflict before applying">
+          <TextBlock Text="Apply" Classes="merge-tool-text" />
+        </Button>
       </Grid>
     </Border>
     <!-- Thin one-line notices above the panes, shown only when they apply, so the code keeps every other row. -->

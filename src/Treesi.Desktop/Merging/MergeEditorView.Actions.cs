@@ -184,6 +184,14 @@ public sealed partial class MergeEditorView
         return true;
     }
 
+    /// <summary>Discards <paramref name="side"/> in the current region, as its channel's × does.</summary>
+    internal bool DiscardCurrentRegion(MergeSide side)
+    {
+        if (Model is null || TargetRegion is not { } region || region >= _session.Regions.Count) return false;
+        Apply(_session.Discard(region, side));
+        return true;
+    }
+
     /// <summary>Moves the caret to the next or previous change or conflict, wrapping around, and brings it to the reading line.</summary>
     internal void Navigate(int direction)
     {

@@ -752,7 +752,8 @@ public sealed class MergeEditorGitTests
     {
         var session = MergeSession.Start(model);
         for (var index = 0; index < model.Regions.Count; index++)
-            if (model.Regions[index].Kind == MergeRegionKind.Conflict) session = session.Take(index, side);
+            if (model.Regions[index].Kind == MergeRegionKind.Conflict)
+                session = session.Take(index, side).Discard(index, side == MergeSide.Current ? MergeSide.Incoming : MergeSide.Current);
         session.IsComplete.Test().BeTrue();
         return session.Result;
     }
