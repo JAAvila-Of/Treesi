@@ -1,0 +1,91 @@
+# Merge editor
+
+When a merge, rebase, cherry-pick or revert leaves a regular text file in conflict, selecting it in Recent changes opens a three-pane merge editor: **Current | Result | Incoming**. Treesi starts from the file Git left, shows what still needs a decision, and writes the result only when you apply it. See [Review conflicts](RECENT_CHANGES.md#review-conflicts) for the banner, the **Conflicts (n)** filter and file navigation.
+
+## Layout
+
+- **Result** takes half the width and is the text that will be saved. You can edit it by hand. **Current** and **Incoming** are read-only.
+- Each side header shows the reference and short commit, such as `main · 4f2a1c9`. The **(i)** button opens a flyout with the subject, author, date and full commit ID, with a copy action.
+- Click a side header to fold that side into a 22 px strip. The strip still marks where conflicts are, and another click unfolds it. Drag a separator to resize; the sides are capped at one third of the width each and the two separators behave symmetrically. Arrow keys adjust a focused separator and a double-click resets it. Side widths and folding are saved as a reading preference.
+- The toolbar shares the comparison header row, so code keeps the screen. A ruler beside the result marks conflicts and changes; a click jumps to them.
+
+## Colours
+
+| Colour | Meaning |
+|---|---|
+| Red | Unresolved conflict. The result shows the base text until you choose. |
+| Purple | A change made on one side only, with no conflict. |
+| Green | Added lines. |
+| Grey rule | A place where one side removed lines present in the base. |
+| Faint purple with a check mark | A change already applied to the result. |
+| Sparkle mark | A conflict resolved automatically by the wand. |
+
+Blue is reserved for interaction. Both light and dark themes are supported.
+
+## Starting point and actions
+
+The result starts as Git's own merge: changes without a conflict are already applied and marked with a check mark. Only conflicts remain to decide.
+
+Each region has actions in the channel between panes:
+
+- `»` takes the current side and `«` takes the incoming side. Taking both sides of a conflict, one after the other, keeps both in the order taken.
+- `×` discards a side. Discarding both sides keeps the base text and counts as resolved.
+- The check mark marks an applied change. Click it to revert the change.
+
+The toolbar, in order:
+
+- Up and down arrows move to the previous or next change or conflict.
+- **Without conflicts:** **Current**, **Both** and **Incoming** re-apply the non-conflicting changes from that side that you reverted. They are disabled until something has been reverted and act as one undo step.
+- The wand (**Resolve simple conflicts**) is described below.
+- **Accept current** and **Accept incoming** take a whole file, with the same confirmation as before.
+- The counter shows changes and unresolved conflicts, such as `4 changes · 1 conflict`.
+- **Apply** writes the result. It is enabled only when no conflicts remain; a region you edited by hand counts as resolved.
+- The options menu has **Restore Git's result**, which returns the result to its starting state and can be undone.
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| Alt+Up / Alt+Down | Previous or next change or conflict |
+| Alt+Left / Alt+Right | Take Current or Incoming for the block at the caret |
+| Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z also redoes) | Undo and redo, including channel actions and the wand, as one history |
+| F7 / Shift+F7 | Next or previous conflicted file |
+
+On macOS, Cmd replaces Ctrl for undo and redo.
+
+## The wand
+
+A conflict is simple when a word-level three-way merge of the region has no overlapping or touching edits. For example, one side changed `0.19m` and the other changed text elsewhere on the same line. The wand applies that merge to every simple conflict and marks each as resolved automatically; a click on the mark reverts it. It never decides a conflict where both sides edit the same words, and it skips regions larger than 4,000 tokens. With no simple conflicts left, the button is disabled and its tooltip says so.
+
+## Apply safety
+
+- **Apply** first asks for an inline confirmation that states what will be written and lists changes made outside Treesi in the last few minutes, as for other [actions that change the folder](RECENT_CHANGES.md#actions-that-change-the-folder).
+- Before writing, Treesi verifies the conflict fingerprint and the working file's bytes. If the file or the conflict changed since you opened it, nothing is written and the editor shows that the file changed outside Treesi.
+- Conflict markers are written only when a version of the file already contained them. The result never shows markers for pending conflicts.
+- A byte order mark, CRLF line endings and the executable mode are kept. The file is then marked resolved in the index, and the selection moves to the next conflicted file.
+
+## Drafts
+
+Decisions are kept per file while you move between files, refresh, or press F7. If the file changes outside Treesi, your draft is kept, Apply is disabled, and a notice offers **Reload**, which drops the draft and reads the file again. Closing a tab or the window with unapplied decisions asks for confirmation before discarding them. Aborting a merge through Treesi clears its drafts.
+
+## Markers-only mode
+
+Treesi normally models the three versions exactly. It falls back to **markers-only** when it cannot: the working file was edited after Git wrote it, the installed Git is older than 2.44, or Git's file merge fails for that file. The editor then opens the working file as it is, recognises only conflict blocks still marked in it in any Git conflict style, treats other text as edited by hand, and says so in the toolbar. Reverting individual changes and **Both** are unavailable because the origin of each change is unknown. Resolving the remaining blocks and applying works as usual.
+
+## Other operations
+
+The editor works for merge, rebase, cherry-pick and revert, and labels the sides to match. In a rebase, Current is the branch being rebuilt and Incoming is the commit being replayed. For a revert, Incoming reads as the revert of the commit.
+
+Only a merge is completed in Treesi, through **Review merge**. For the others, resolving every file shows `All conflicts resolved` with the provider's continue command, such as `git rebase --continue`, and a button to copy it. Treesi never runs it; continue, skip and abort stay in your terminal.
+
+## File list
+
+During an operation the list groups files as **Conflicts (n)** and **Resolved or merged (n)**. Each conflicted file shows its number of conflict blocks in place of a generic mark. That count comes from the markers in the file, so it can differ from the editor's, because Git joins nearby conflicts into one block.
+
+The change-block counter in diffs counts runs of changed lines rather than hunks, so a file shown with full context no longer counts as one block. When a hunk holds several runs, the stage action reads **Stage N blocks**.
+
+## Command line
+
+`treesi conflict <repository> <path>` returns the same three-way model as JSON, and `inspect` reports `operation.continueCommand`. See [Integration](INTEGRATION.md).
+
+Files with a deleted side, renames, binary data, submodules and special modes are not modelled; they keep the whole-file **Accept current** and **Accept incoming** actions, or your configured Git client.
