@@ -65,6 +65,7 @@ public sealed partial class MainWindow
     private void SetWorkspaceDiff(FileDiff result, bool animate = true, PreparedDiff? prepared = null)
     {
         prepared ??= PreparedDiff.Create(result);
+        HideMergeEditor();
         _currentDiff = result; _splitDiff = null; _blockIndex = -1;
         _unifiedBlocks = prepared.Blocks;
         _unifiedLines = prepared.Lines;
@@ -224,6 +225,7 @@ public sealed partial class MainWindow
         _unifiedLines = new Dictionary<int, DiffLine>();
         _currentDiff = null; _splitDiff = null; _unifiedBlocks = []; _blockIndex = -1;
         _mergeConflict = null;
+        HideMergeEditor();
         _splitView.IsVisible = false;
         _diffMode.IsEnabled = _previousBlock.IsEnabled = _nextBlock.IsEnabled = false;
         _blockPosition.Text = "No change blocks";

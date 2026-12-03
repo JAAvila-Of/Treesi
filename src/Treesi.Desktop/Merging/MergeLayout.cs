@@ -1,0 +1,91 @@
+using Treesi.Domain;
+
+namespace Treesi.Desktop.Merging;
+
+/// <summary>A run of rows in one pane: the first row, from 1, and how many rows it has. A run without rows sits before <see cref="Start"/>.</summary>
+public readonly record struct MergeRows(int Start, int Count);
+
+/// <summary>
+/// Where each region of a merge sits in the three panes. Every pane shows only its own lines, without filler rows, so a
+/// region can be taller in one pane than in another; the channels and the scrolling join regions across panes instead.
+/// </summary>
+public sealed class MergeLayout
+{
+    private MergeLayout(IReadOnlyList<MergeRows> current, IReadOnlyList<MergeRows> result, IReadOnlyList<MergeRows> incoming, IReadOnlyList<MergeRegionKind> kinds)
+    {
+        Current = current; Result = result; Incoming = incoming; _kinds = kinds;
+    }
+
+    private readonly IReadOnlyList<MergeRegionKind> _kinds;
+    private IReadOnlyList<DiffBlock>? _currentBlocks, _incomingBlocks;
+
+    /// <summary>Each region's rows in the current side, which shows the current text of every region.</summary>
+    public IReadOnlyList<MergeRows> Current { get; }
+
+    /// <summary>Each region's rows in the result, which shows the session's text of every region.</summary>
+    public IReadOnlyList<MergeRows> Result { get; }
+
+    /// <summary>Each region's rows in the incoming side, which shows the incoming text of every region.</summary>
+    public IReadOnlyList<MergeRows> Incoming { get; }
+
+    public static MergeLayout Create(MergeSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var states = session.Regions;
+        return new(Runs(states.Select(state => state.Region.Current)), Runs(states.Select(state => state.Text)),
+            Runs(states.Select(state => state.Region.Incoming)), states.Select(state => state.Region.Kind).ToArray());
+    }
+
+    /// <summary>The rows of one side.</summary>
+    public IReadOnlyList<MergeRows> Side(MergeSide side) => side == MergeSide.Current ? Current : Incoming;
+
+    /// <summary>
+    /// Every region that is not unchanged as a block from <paramref name="side"/>'s rows (before) to the result's rows
+    /// (after), so rows between blocks correspond one to one and rows inside a block are interpolated.
+    /// </summary>
+    public IReadOnlyList<DiffBlock> Blocks(MergeSide side) => side == MergeSide.Current
+        ? _currentBlocks ??= CreateBlocks(side)
+        : _incomingBlocks ??= CreateBlocks(side);
+
+    private DiffBlock[] CreateBlocks(MergeSide side)
+    {
+        var rows = Side(side);
+        var blocks = new List<DiffBlock>();
+        for (var index = 0; index < _kinds.Count; index++)
+        {
+            if (_kinds[index] == MergeRegionKind.Unchanged) continue;
+            var (from, to) = (rows[index], Result[index]);
+            blocks.Add(new DiffBlock(from.Start, from.Count, to.Start, to.Count, DiffBlock.Classify(from.Count, to.Count)));
+        }
+        return [.. blocks];
+    }
+
+    private static MergeRows[] Runs(IEnumerable<string> texts)
+    {
+        var runs = new List<MergeRows>();
+        var row = 1;
+        foreach (var text in texts)
+        {
+            var count = Lines(text);
+            runs.Add(new MergeRows(row, count));
+            row += count;
+        }
+        return [.. runs];
+    }
+
+    /// <summary>Lines in a run of whole lines, counting CR LF, LF and a lone CR as breaks the way the editor does; a last line without a break counts too.</summary>
+    internal static int Lines(string text)
+    {
+        var count = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] == '\n') count++;
+            else if (text[index] == '\r')
+            {
+                count++;
+                if (index + 1 < text.Length && text[index + 1] == '\n') index++;
+            }
+        }
+        return text.Length > 0 && text[^1] is not ('\n' or '\r') ? count + 1 : count;
+    }
+}

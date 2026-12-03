@@ -51,6 +51,13 @@
           <SolidColorBrush x:Key="Diff.DeletedText">#5B5E66</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.DeletedMarker">#B2B5BC</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.Flash">#5C8DF0</SolidColorBrush>
+          <!-- Merge editor: red for unresolved conflicts, a lilac for one side's change (blue stays for interaction), grey for removed lines. -->
+          <SolidColorBrush x:Key="Merge.ConflictBackground">#FBE2E4</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ConflictMarker">#DC5F6B</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeBackground">#EFE5FC</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeAppliedBackground">#F7F2FD</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeMarker">#A387DE</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.DeletionRule">#A4A6AE</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Keyword">#52318C</SolidColorBrush>
           <SolidColorBrush x:Key="Code.String">#70451A</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Number">#135368</SolidColorBrush>
@@ -138,6 +145,13 @@
           <SolidColorBrush x:Key="Diff.DeletedText">#B4B4BC</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.DeletedMarker">#73737C</SolidColorBrush>
           <SolidColorBrush x:Key="Diff.Flash">#4A6FC0</SolidColorBrush>
+          <!-- Merge editor: red for unresolved conflicts, purple for one side's change (blue stays for interaction), grey for removed lines. -->
+          <SolidColorBrush x:Key="Merge.ConflictBackground">#47232B</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ConflictMarker">#D25A66</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeBackground">#382E5C</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeAppliedBackground">#29263D</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeMarker">#8C73D6</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.DeletionRule">#6F6F78</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Keyword">#CBB9FF</SolidColorBrush>
           <SolidColorBrush x:Key="Code.String">#E9CD98</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Number">#A6DFF2</SolidColorBrush>
@@ -527,5 +541,52 @@
   <Style Selector="ListBox.file-matches ListBoxItem">
     <Setter Property="Margin" Value="6,1" /><Setter Property="Padding" Value="8,4" /><Setter Property="MinHeight" Value="36" />
     <Setter Property="CornerRadius" Value="{DynamicResource Radius.Small}" /><Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <!-- Merge editor: compact one-line pane headers, a narrow strip for a folded side and quiet resize grips. -->
+  <Style Selector="Border.merge-toolbar">
+    <Setter Property="Background" Value="{DynamicResource Surface.Window}" /><Setter Property="MinHeight" Value="32" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="Padding" Value="6,2" />
+  </Style>
+  <Style Selector="Button.merge-pane-header">
+    <Setter Property="Background" Value="{DynamicResource Diff.Gutter}" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" /><Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="CornerRadius" Value="0" /><Setter Property="MinHeight" Value="0" /><Setter Property="Height" Value="24" /><Setter Property="Padding" Value="10,0" />
+    <Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="Normal" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.merge-pane-header-static">
+    <Setter Property="Background" Value="{DynamicResource Diff.Gutter}" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" /><Setter Property="Padding" Value="10,0" />
+  </Style>
+  <Style Selector="Border.merge-pane-header-static TextBlock"><Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" /></Style>
+  <Style Selector="TextBlock.merge-fold-hint">
+    <Setter Property="Foreground" Value="{DynamicResource Text.Subtle}" /><Setter Property="FontSize" Value="13" /><Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+  <Style Selector="Button.merge-pane-header:pointerover TextBlock.merge-fold-hint"><Setter Property="Opacity" Value="1" /></Style>
+  <Style Selector="Border.merge-channel-header">
+    <Setter Property="Background" Value="{DynamicResource Diff.Gutter}" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+    <Setter Property="BorderThickness" Value="1,0,1,1" />
+  </Style>
+  <Style Selector="Button.merge-fold-strip">
+    <Setter Property="Width" Value="22" /><Setter Property="MinHeight" Value="0" /><Setter Property="Padding" Value="0" /><Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Background" Value="{DynamicResource Diff.Gutter}" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="VerticalContentAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="Button.merge-fold-strip.current"><Setter Property="BorderThickness" Value="0,0,1,0" /></Style>
+  <Style Selector="Button.merge-fold-strip.incoming"><Setter Property="BorderThickness" Value="1,0,0,0" /></Style>
+  <Style Selector="TextBlock.merge-fold-label">
+    <Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" /><Setter Property="MaxWidth" Value="220" />
+  </Style>
+  <Style Selector="Border.merge-grip">
+    <Setter Property="Width" Value="5" /><Setter Property="Background" Value="Transparent" /><Setter Property="Cursor" Value="SizeWestEast" />
+    <Setter Property="ZIndex" Value="4" />
+  </Style>
+  <Style Selector="Border.merge-grip > Border"><Setter Property="Width" Value="2" /><Setter Property="Background" Value="Transparent" /></Style>
+  <Style Selector="Border.merge-grip:pointerover > Border, Border.merge-grip.dragging > Border, Border.merge-grip:focus-visible > Border">
+    <Setter Property="Background" Value="{DynamicResource Accent.Primary}" />
   </Style>
 </Styles>

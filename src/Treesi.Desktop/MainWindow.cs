@@ -76,6 +76,7 @@ public sealed partial class MainWindow : Window
                 _status.Text = "Motion preference changed for this session; it could not be saved.";
         };
         InitializeModals(graphics);
+        InitializeMergeEditor();
         InitializeDiffWorkspace();
         InitializePresentation();
         InitializeDiffOptions();
@@ -392,7 +393,8 @@ public sealed partial class MainWindow : Window
         if (_snapshot is null || _files.SelectedFile is not { } item) return;
         var cancellation = _loading = new CancellationTokenSource();
         var requestedOptions = _diffOptions;
-        var retain = (live || rollbackOptions is not null) && _currentDiff is not null;
+        // A live refresh keeps the merge editor in place while it checks whether the conflict changed.
+        var retain = (live || rollbackOptions is not null) && _currentDiff is not null || live && _conflictModel is not null;
         var comparison = _comparison.SelectedIndex switch { 1 => Comparison.Staged, 2 => Comparison.Head, _ => Comparison.WorkingTree };
         _fileTitle.Text = item.Name;
         if (!retain)
@@ -410,6 +412,17 @@ public sealed partial class MainWindow : Window
         try
         {
             var revisions = _revisionComparison;
+            if (await ReadConflictModelAsync(item.Change, cancellation.Token) is { } model)
+            {
+                if (_closed || _loading != cancellation) return;
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (live && _conflictModel is { } shown && shown.Path == model.Path && shown.Fingerprint == model.Fingerprint)
+                { _status.Text = "Live · no new differences"; return; }
+                ShowMergeEditor(model);
+                var conflicts = model.Model.ConflictCount;
+                _status.Text = $"{conflicts} {(conflicts == 1 ? "conflict" : "conflicts")} · {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms";
+                return;
+            }
             ConflictReview? reviewed = null;
             var result = _merge is { } mergeService && _snapshot.MergeInProgress && item.Change.IsConflicted && CurrentWriteTarget() is { } mergeTarget
                 ? (reviewed = await mergeService.ReadConflictAsync(mergeTarget, item.Path, requestedOptions, cancellation.Token)).Diff

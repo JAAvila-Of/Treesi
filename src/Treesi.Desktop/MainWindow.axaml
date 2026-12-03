@@ -7,6 +7,7 @@
         xmlns:domain="clr-namespace:Treesi.Domain;assembly=Treesi.Domain"
         xmlns:graph="clr-namespace:Treesi.Desktop.Graph"
         xmlns:appearance="clr-namespace:Treesi.Desktop.Appearance"
+        xmlns:merging="clr-namespace:Treesi.Desktop.Merging"
         x:Class="Treesi.Desktop.MainWindow" Classes="workspace"
         Title="Treesi — Change inspection" Width="1180" Height="740" MinWidth="900" MinHeight="560"
         WindowStartupLocation="CenterScreen" Icon="/Assets/treesi.png">
@@ -358,6 +359,7 @@
               <local:ReadOnlyDiffEditor x:Name="AfterEditor" Grid.Row="1" Grid.Column="2" IsReadOnly="True" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" AutomationProperties.Name="Read-only after diff" Margin="0,0,12,0" />
               <local:DiffOverviewRuler x:Name="AfterEditorRuler" Grid.Row="1" Grid.Column="2" Width="12" HorizontalAlignment="Right" Background="{DynamicResource Diff.Canvas}" />
             </Grid>
+            <merging:MergeEditorView x:Name="MergeEditor" IsVisible="False" />
           </Grid>
           </Border>
         </Grid>

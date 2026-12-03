@@ -9,8 +9,9 @@ public sealed partial class MainWindow
     private ReadingPreferences _reading = null!;
 
     /// <summary>
-    /// Applies the wrap preference to the comparison and search preview viewers and keeps the toolbar toggle in step with
-    /// it, whichever toggle changed it. Of the split sides only the focused one keeps its reading row; the other follows.
+    /// Applies the wrap preference to the comparison, merge editor and search preview viewers and keeps the toolbar toggle
+    /// in step with it, whichever toggle changed it. Of the split sides only the focused one keeps its reading row; the
+    /// other follows, and the merge editor's sides follow its result.
     /// </summary>
     private void InitializeReading(IReadingPreferenceStore? store)
     {
@@ -20,6 +21,7 @@ public sealed partial class MainWindow
         _reading.Attach(Required<ReadOnlyDiffEditor>("AfterEditor"), () => ActiveEditor == _after);
         _reading.Attach(Required<ReadOnlyDiffEditor>("SearchPreviewCode"));
         _reading.Attach(Required<ReadOnlyDiffEditor>("SearchPreviewDiff"));
+        _mergeEditor.Attach(_reading);
         var toggle = Required<ToggleButton>("WrapLinesToggle");
         toggle.IsChecked = _reading.WordWrap;
         toggle.IsCheckedChanged += (_, _) =>

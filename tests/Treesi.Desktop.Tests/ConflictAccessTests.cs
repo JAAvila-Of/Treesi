@@ -12,6 +12,7 @@ using JAAvila.FluentOperations;
 using NUnit.Framework;
 using Treesi.Application;
 using Treesi.Desktop.Appearance;
+using Treesi.Desktop.Merging;
 using Treesi.Domain;
 using Treesi.Git;
 using Treesi.Tests;
@@ -49,8 +50,8 @@ public sealed class ConflictAccessTests
             // "added.txt" comes first in the list; the review skips it and lands on the conflict.
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
             Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
-            Get<DiffConnectorGutter>(window, "SplitGutter").ColorScheme.Test().Be(DiffColorScheme.Blocks);
-            window.UnifiedDiffDecoration.ColorScheme.Test().Be(DiffColorScheme.Blocks);
+            // A supported text conflict opens in the three-pane merge editor instead of the two-pane comparison.
+            ShowsMergeEditor(window, "sample.txt");
         }
         finally { window.Close(); }
     }
@@ -77,7 +78,7 @@ public sealed class ConflictAccessTests
             Get<Control>(window, "RecentHeader").IsVisible.Test().BeTrue();
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
             Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
-            window.UnifiedDiffDecoration.ColorScheme.Test().Be(DiffColorScheme.Blocks);
+            ShowsMergeEditor(window, "sample.txt");
         }
         finally { window.Close(); }
     }
@@ -176,7 +177,7 @@ public sealed class ConflictAccessTests
     }
 
     [AvaloniaTest]
-    public async Task RebaseConflictOpensThePlainDiff()
+    public async Task RebaseConflictOpensTheMergeEditor()
     {
         using var repo = new GitFixture();
         StartConflict(repo, "rebase");
@@ -187,9 +188,11 @@ public sealed class ConflictAccessTests
             Get<TextBlock>(window, "ConflictBannerText").Text!.StartsWith("Rebase in progress", StringComparison.Ordinal).Test().BeTrue();
             await Review(window);
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
+            // Whole-file resolution from the comparison toolbar stays with merges until the merge editor's own toolbar takes it.
             Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeFalse();
-            Get<DiffConnectorGutter>(window, "SplitGutter").ColorScheme.Test().Be(DiffColorScheme.Classic);
-            window.UnifiedDiffDecoration.ColorScheme.Test().Be(DiffColorScheme.Classic);
+            // A rebase stops on a conflict too, and its conflict opens in the merge editor like a merge's.
+            ShowsMergeEditor(window, "sample.txt");
+            window.ShownConflictModel!.Operation.Test().Be(RepositoryOperationKind.Rebase);
         }
         finally { window.Close(); }
     }
@@ -316,7 +319,7 @@ public sealed class ConflictAccessTests
             chip.IsChecked.Test().Be(true);
             Paths(window).Test().Be("sample.txt|second.txt");
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
-            window.UnifiedDiffDecoration.ColorScheme.Test().Be(DiffColorScheme.Blocks);
+            ShowsMergeEditor(window, "sample.txt");
         }
         finally { window.Close(); }
     }
@@ -340,7 +343,8 @@ public sealed class ConflictAccessTests
             Click(window, next);
             await window.PendingInspection;
             files.SelectedFile!.Path.Test().Be("second.txt");
-            Get<AvaloniaEdit.TextEditor>(window, "DiffEditor").Text.Contains("second", StringComparison.Ordinal).Test().BeTrue();
+            ShowsMergeEditor(window, "second.txt");
+            Get<MergeEditorView>(window, "MergeEditor").IncomingSide.Text.Contains("second", StringComparison.Ordinal).Test().BeTrue();
             Click(window, next);
             await window.PendingInspection;
             files.SelectedFile!.Path.Test().Be("sample.txt");
@@ -441,7 +445,7 @@ public sealed class ConflictAccessTests
             Get<ToggleButton>(window, "ConflictFilterChip").Content.Test().Be("Conflicts (1)");
             Get<Button>(window, "NextConflictButton").IsVisible.Test().BeFalse();
             Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
-            window.UnifiedDiffDecoration.ColorScheme.Test().Be(DiffColorScheme.Blocks);
+            ShowsMergeEditor(window, "second.txt");
         }
         finally { window.Close(); }
     }
@@ -466,7 +470,7 @@ public sealed class ConflictAccessTests
             Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
             Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeTrue();
             Get<TextBlock>(window, "EmptyTitle").Text.Test().NotBe("This file has no pending changes.");
-            window.UnifiedDiffDecoration.ColorScheme.Test().Be(DiffColorScheme.Blocks);
+            ShowsMergeEditor(window, "second.txt");
         }
         finally { window.Close(); }
     }
@@ -657,6 +661,17 @@ public sealed class ConflictAccessTests
         pending.IsPending.Test().BeTrue();
         Click(window, pending.FindControl<Button>("ConfirmButton")!);
         await window.PendingWrite;
+    }
+
+    // The selected conflict is shown in the three-pane merge editor, with the two-pane comparison hidden.
+    private static void ShowsMergeEditor(MainWindow window, string path)
+    {
+        var editor = Get<MergeEditorView>(window, "MergeEditor");
+        editor.IsVisible.Test().BeTrue();
+        editor.Model!.Path.Test().Be(path);
+        window.ShownConflictModel!.Path.Test().Be(path);
+        Get<Control>(window, "SplitView").IsVisible.Test().BeFalse();
+        Get<AvaloniaEdit.TextEditor>(window, "DiffEditor").IsVisible.Test().BeFalse();
     }
 
     // Graph loads started by an open or a tab switch run Git in the fixture folder; let them finish before cleanup.

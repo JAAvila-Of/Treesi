@@ -1,0 +1,64 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Treesi.Desktop" xmlns:merging="using:Treesi.Desktop.Merging"
+             x:Class="Treesi.Desktop.Merging.MergeEditorView" Background="{DynamicResource Diff.Canvas}" ClipToBounds="True">
+  <Grid RowDefinitions="Auto,*">
+    <!-- One row of merge actions. It stays collapsed until it holds any, so an empty bar never takes space from the code. -->
+    <Border x:Name="MergeToolbar" Classes="merge-toolbar" IsVisible="False">
+      <StackPanel x:Name="MergeToolbarItems" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" />
+    </Border>
+    <Grid x:Name="MergePanes" Grid.Row="1" ColumnDefinitions="*,Auto,2*,Auto,*" RowDefinitions="24,*">
+      <Button x:Name="CurrentHeader" Classes="merge-pane-header side" ToolTip.ShowDelay="350">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+          <TextBlock x:Name="CurrentHeaderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="‹" Classes="merge-fold-hint" />
+        </Grid>
+      </Button>
+      <local:ReadOnlyDiffEditor x:Name="CurrentEditor" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Current version, read-only" />
+      <Button x:Name="CurrentFoldStrip" Grid.RowSpan="2" Classes="merge-fold-strip current" IsVisible="False">
+        <Grid RowDefinitions="Auto,*">
+          <LayoutTransformControl Margin="0,8,0,6" HorizontalAlignment="Center">
+            <LayoutTransformControl.LayoutTransform><RotateTransform Angle="-90" /></LayoutTransformControl.LayoutTransform>
+            <TextBlock x:Name="CurrentFoldLabel" Classes="merge-fold-label" />
+          </LayoutTransformControl>
+          <merging:MergeFoldMarks x:Name="CurrentFoldMarks" Grid.Row="1" />
+        </Grid>
+      </Button>
+
+      <Border x:Name="CurrentChannelHeader" Grid.Column="1" Classes="merge-channel-header" />
+      <merging:MergeGutter x:Name="CurrentGutter" Grid.Column="1" Grid.Row="1" Side="Current" />
+      <Border x:Name="CurrentGrip" Grid.Column="1" Grid.RowSpan="2" Classes="merge-grip" HorizontalAlignment="Left"
+              AutomationProperties.Name="Resize the current side" ToolTip.Tip="Drag to resize the sides; arrow keys adjust; double-click resets">
+        <Border HorizontalAlignment="Left" />
+      </Border>
+
+      <Border x:Name="ResultHeader" Grid.Column="2" Classes="merge-pane-header-static">
+        <TextBlock x:Name="ResultHeaderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+      </Border>
+      <local:CodeEditor x:Name="ResultEditor" LineNumbersForeground="{DynamicResource Text.Subtle}" Grid.Column="2" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Merge result" />
+
+      <Border x:Name="IncomingChannelHeader" Grid.Column="3" Classes="merge-channel-header" />
+      <merging:MergeGutter x:Name="IncomingGutter" Grid.Column="3" Grid.Row="1" Side="Incoming" />
+      <Border x:Name="IncomingGrip" Grid.Column="3" Grid.RowSpan="2" Classes="merge-grip" HorizontalAlignment="Right"
+              AutomationProperties.Name="Resize the incoming side" ToolTip.Tip="Drag to resize the sides; arrow keys adjust; double-click resets">
+        <Border HorizontalAlignment="Right" />
+      </Border>
+
+      <Button x:Name="IncomingHeader" Grid.Column="4" Classes="merge-pane-header side" ToolTip.ShowDelay="350">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+          <TextBlock Text="›" Classes="merge-fold-hint" />
+          <TextBlock x:Name="IncomingHeaderText" Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        </Grid>
+      </Button>
+      <local:ReadOnlyDiffEditor x:Name="IncomingEditor" Grid.Column="4" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Incoming version, read-only" />
+      <Button x:Name="IncomingFoldStrip" Grid.Column="4" Grid.RowSpan="2" Classes="merge-fold-strip incoming" IsVisible="False">
+        <Grid RowDefinitions="Auto,*">
+          <LayoutTransformControl Margin="0,8,0,6" HorizontalAlignment="Center">
+            <LayoutTransformControl.LayoutTransform><RotateTransform Angle="90" /></LayoutTransformControl.LayoutTransform>
+            <TextBlock x:Name="IncomingFoldLabel" Classes="merge-fold-label" />
+          </LayoutTransformControl>
+          <merging:MergeFoldMarks x:Name="IncomingFoldMarks" Grid.Row="1" />
+        </Grid>
+      </Button>
+    </Grid>
+  </Grid>
+</UserControl>

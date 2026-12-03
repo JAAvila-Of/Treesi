@@ -18,7 +18,7 @@ internal sealed class DiffScrollLink
     /// <summary>Where the eye reads and where navigation lands, as a fraction of the editor's height.</summary>
     internal const double ReadingLine = 1 / 3d;
     private readonly TextEditor _before, _after;
-    private readonly Func<SplitDiff?> _split;
+    private readonly Func<IReadOnlyList<DiffBlock>?> _blocks;
     private readonly Func<bool> _visible;
     // The last vertical offset each side was seen at, or set to by this link. Only a change from it is a real move.
     private double _seenBefore = double.NaN, _seenAfter = double.NaN;
@@ -30,8 +30,12 @@ internal sealed class DiffScrollLink
     private const int MaximumSettles = 3;
 
     internal DiffScrollLink(TextEditor before, TextEditor after, Func<SplitDiff?> split, Func<bool> visible)
+        : this(before, after, () => split()?.Blocks, visible) { }
+
+    /// <summary>Links two editors whose rows correspond outside <paramref name="blocks"/> and are interpolated inside them.</summary>
+    internal DiffScrollLink(TextEditor before, TextEditor after, Func<IReadOnlyList<DiffBlock>?> blocks, Func<bool> visible)
     {
-        _before = before; _after = after; _split = split; _visible = visible;
+        _before = before; _after = after; _blocks = blocks; _visible = visible;
         before.AddHandler(ScrollViewer.ScrollChangedEvent, (_, change) => Scrolled(change, fromBefore: true));
         after.AddHandler(ScrollViewer.ScrollChangedEvent, (_, change) => Scrolled(change, fromBefore: false));
         before.TextArea.TextView.VisualLinesChanged += (_, _) => Settle();
@@ -43,6 +47,16 @@ internal sealed class DiffScrollLink
     /// notifications do not move either side.
     /// </summary>
     internal void Hold(double before, double after) { _seenBefore = before; _seenAfter = after; _leader = null; _settles = 0; }
+
+    /// <summary>
+    /// Brings the other side level with one side now, as if that side had just moved: for a side that was hidden while
+    /// its partner scrolled.
+    /// </summary>
+    internal void Lead(bool fromBefore)
+    {
+        if (fromBefore) _seenBefore = double.NaN; else _seenAfter = double.NaN;
+        Follow(fromBefore);
+    }
 
     /// <summary>
     /// The offset that puts a row at the reading line of an editor. With wrap on, a column past the first puts the
@@ -128,7 +142,7 @@ internal sealed class DiffScrollLink
         if (Math.Abs(origin.Offset.Y - seen) < .5) return;
         if (fromBefore) _seenBefore = origin.Offset.Y; else _seenAfter = origin.Offset.Y;
         _leader = fromBefore; _settles = 0;
-        var wanted = _split() is { } split ? Map(source, origin, target, destination, split, fromBefore) : origin.Offset.Y;
+        var wanted = _blocks() is { } blocks ? Map(source, origin, target, destination, blocks, fromBefore) : origin.Offset.Y;
         wanted = Math.Clamp(wanted, 0, Math.Max(0, destination.Extent.Height - destination.Viewport.Height));
         if (Math.Abs(wanted - destination.Offset.Y) < .1) return;
         MoveFollower(destination, wanted, fromBefore);
@@ -144,10 +158,10 @@ internal sealed class DiffScrollLink
     {
         if (_following || _leader is not { } fromBefore || !(_before.WordWrap || _after.WordWrap) || _settles >= MaximumSettles || !_visible()) return;
         var (source, target) = fromBefore ? (_before, _after) : (_after, _before);
-        if (_split() is not { } split || source.FindDescendantOfType<ScrollViewer>() is not { } origin || target.FindDescendantOfType<ScrollViewer>() is not { } destination) return;
+        if (_blocks() is not { } blocks || source.FindDescendantOfType<ScrollViewer>() is not { } origin || target.FindDescendantOfType<ScrollViewer>() is not { } destination) return;
         // The follower moved without this link: the person scrolled it, and its scroll notification will make it lead.
         if (Math.Abs(destination.Offset.Y - (fromBefore ? _seenAfter : _seenBefore)) >= .5) return;
-        var wanted = Math.Clamp(Map(source, origin, target, destination, split, fromBefore), 0, Math.Max(0, destination.Extent.Height - destination.Viewport.Height));
+        var wanted = Math.Clamp(Map(source, origin, target, destination, blocks, fromBefore), 0, Math.Max(0, destination.Extent.Height - destination.Viewport.Height));
         if (Math.Abs(wanted - destination.Offset.Y) < .5) return;
         _settles++;
         MoveFollower(destination, wanted, fromBefore);
@@ -165,11 +179,11 @@ internal sealed class DiffScrollLink
         finally { _following = false; }
     }
 
-    private static double Map(TextEditor source, ScrollViewer origin, TextEditor target, ScrollViewer destination, SplitDiff split, bool fromBefore)
+    private static double Map(TextEditor source, ScrollViewer origin, TextEditor target, ScrollViewer destination, IReadOnlyList<DiffBlock> blocks, bool fromBefore)
     {
         var from = source.TextArea.TextView; var to = target.TextArea.TextView;
         if (source.Document is not { LineCount: > 0 } || target.Document is not { LineCount: > 0 } || from.DefaultLineHeight <= 0) return origin.Offset.Y;
         var reading = origin.Offset.Y + origin.Viewport.Height * ReadingLine;
-        return split.MapVisual(reading, fromBefore, VisualRows.Geometry(from), VisualRows.Geometry(to)) - destination.Viewport.Height * ReadingLine;
+        return SplitDiff.MapVisual(blocks, reading, fromBefore, VisualRows.Geometry(from), VisualRows.Geometry(to)) - destination.Viewport.Height * ReadingLine;
     }
 }

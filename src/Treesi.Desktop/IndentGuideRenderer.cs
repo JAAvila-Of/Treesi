@@ -18,7 +18,7 @@ internal readonly record struct IndentGuideSegment(int Row, int Level, double X,
 internal sealed class IndentGuideRenderer : IBackgroundRenderer
 {
     private const string NormalKey = "Code.IndentGuide", ActiveKey = "Code.IndentGuideActive";
-    private readonly ReadOnlyDiffEditor _editor;
+    private readonly CodeEditor _editor;
     private IndentGuideLayout? _layout;
     private TextDocument? _layoutDocument;
     private IIndentRowSource? _layoutRows;
@@ -26,7 +26,7 @@ internal sealed class IndentGuideRenderer : IBackgroundRenderer
     private ActiveGuide? _active;
     private bool _activeStale = true;
 
-    public IndentGuideRenderer(ReadOnlyDiffEditor editor)
+    public IndentGuideRenderer(CodeEditor editor)
     {
         _editor = editor;
         editor.TextChanged += (_, _) => Invalidate();

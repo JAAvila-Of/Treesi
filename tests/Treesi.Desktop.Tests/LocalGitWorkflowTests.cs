@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -10,6 +11,7 @@ using JAAvila.FluentOperations;
 using NUnit.Framework;
 using Treesi.Application;
 using Treesi.Desktop.Appearance;
+using Treesi.Desktop.Merging;
 using Treesi.Domain;
 using Treesi.Git;
 using Treesi.Tests;
@@ -620,7 +622,7 @@ public sealed class LocalGitWorkflowTests
     }
 
     [AvaloniaTest]
-    public async Task MergeConflictsUseTheDiffAndBothResolutionActionsBeforeCommit()
+    public async Task MergeConflictsUseTheMergeEditorAndBothResolutionActionsBeforeCommit()
     {
         using var repo = new GitFixture();
         repo.Write("second.txt", "base second\n");
@@ -649,17 +651,18 @@ public sealed class LocalGitWorkflowTests
             ModalTestActions.Dismiss(window);
 
             await SelectFile(window, "sample.txt");
-            var editor = Get<AvaloniaEdit.TextEditor>(window, "DiffEditor");
-            editor.Text.Contains("current first", StringComparison.Ordinal).Test().BeTrue();
-            editor.Text.Contains("incoming first", StringComparison.Ordinal).Test().BeTrue();
+            // The conflict opens in the three-pane merge editor: each side as its stage left it, the result in the middle.
+            var merge = Get<MergeEditorView>(window, "MergeEditor");
+            merge.IsEffectivelyVisible.Test().BeTrue();
+            Get<AvaloniaEdit.TextEditor>(window, "DiffEditor").IsVisible.Test().BeFalse();
+            Get<Control>(window, "SplitView").IsVisible.Test().BeFalse();
+            (merge.CurrentSide.Text == "current first\n").Test().BeTrue();
+            (merge.IncomingSide.Text == "incoming first\n").Test().BeTrue();
+            merge.Session.UnresolvedConflicts.Test().Be(1);
+            AutomationProperties.GetName(merge.FindControl<Control>("IncomingHeader")!).Test().Be("Incoming · topic/merge " + incoming[..7]);
             Get<TabStrip>(window, "RecentDiffModes").IsEffectivelyVisible.Test().BeFalse();
             Get<Border>(window, "DiffSurface").Bounds.Height.Test().BeGreaterThan(300);
-            Click(window, Get<TabStripItem>(window, "SplitModeButton"));
-            Get<TextBlock>(window, "BeforeLabel").Text.Test().Be("CURRENT");
-            Get<TextBlock>(window, "AfterLabel").Text.Test().Be("INCOMING");
-            // Only a conflict reads as blocks; every other comparison keeps red and green.
-            Get<DiffConnectorGutter>(window, "SplitGutter").ColorScheme.Test().Be(DiffColorScheme.Blocks);
-            window.UnifiedDiffDecoration.ColorScheme.Test().Be(DiffColorScheme.Blocks);
+            // Whole-file resolution is still reached from the comparison toolbar.
             Click(window, Get<Button>(window, "ResolveConflictButton"));
             repo.Write("sample.txt", "edited during review\n");
             await ConfirmWrite(window, "TakeIncomingButton", "ConflictConfirmation");

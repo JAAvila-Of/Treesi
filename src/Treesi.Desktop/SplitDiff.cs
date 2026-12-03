@@ -94,14 +94,20 @@ public sealed record SplitDiff(DiffDocument Before, DiffDocument After, IReadOnl
     /// their own height. Unchanged rows correspond one to one and keep their fraction; inside a block the position
     /// moves by pixel fraction, and a side without rows stays at its insertion point.
     /// </summary>
-    internal double MapVisual(double y, bool fromBefore, IRowGeometry source, IRowGeometry target)
+    internal double MapVisual(double y, bool fromBefore, IRowGeometry source, IRowGeometry target) => MapVisual(Blocks, y, fromBefore, source, target);
+
+    /// <summary>
+    /// <see cref="MapVisual(double, bool, IRowGeometry, IRowGeometry)"/> through any run of blocks in row order, such as
+    /// the regions of a merge between one side and its result.
+    /// </summary>
+    internal static double MapVisual(IReadOnlyList<DiffBlock> blocks, double y, bool fromBefore, IRowGeometry source, IRowGeometry target)
     {
         if (source.LineCount == 0 || target.LineCount == 0) return y;
         var row = source.RowAt(y);
         var rowTop = source.Top(row);
         var fraction = (y - rowTop) / Math.Max(source.Top(row + 1) - rowTop, 1e-6);
         int sourceStart = 1, targetStart = 1;
-        foreach (var block in Blocks)
+        foreach (var block in blocks)
         {
             var (blockSource, sourceCount, blockTarget, targetCount) = fromBefore
                 ? (block.BeforeRow, block.BeforeCount, block.AfterRow, block.AfterCount)

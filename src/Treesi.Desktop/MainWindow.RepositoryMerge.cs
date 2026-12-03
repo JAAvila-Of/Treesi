@@ -10,7 +10,7 @@ public sealed partial class MainWindow
     private RepositoryMergeService? _merge;
     private MergeDraft? _mergeDraft;
     private ConflictReview? _mergeConflict;
-    private ConflictReview? _resolutionDraft;
+    private ResolutionTarget? _resolutionDraft;
     private IReadOnlyList<MergeSource> _mergeSources = [];
 
     private void InitializeRepositoryMerge(RepositoryMergeService? merge)
@@ -41,14 +41,24 @@ public sealed partial class MainWindow
     }
 
     private void UpdateRecentDiffModeVisibility() =>
-        Required<TabStrip>("RecentDiffModes").IsVisible = _recentVisible && _revisionComparison is null &&
+        Required<TabStrip>("RecentDiffModes").IsVisible = _recentVisible && _revisionComparison is null && _conflictModel is null &&
             !(_snapshot?.MergeInProgress == true && _files.SelectedFile?.Change.IsConflicted == true);
+
+    /// <summary>A conflicted file as it was read, which a whole-file resolution must still match.</summary>
+    private sealed record ResolutionTarget(string Path, ConflictFingerprint Fingerprint);
+
+    /// <summary>The conflict shown for the selected file, from the merge editor or the two-pane comparison.</summary>
+    private ResolutionTarget? ShownConflict()
+    {
+        var target = _conflictModel is { } model ? new ResolutionTarget(model.Path, model.Fingerprint)
+            : _mergeConflict is { } review ? new ResolutionTarget(review.Diff.Path, review.Fingerprint) : null;
+        return target is not null && _files.SelectedFile?.Path == target.Path ? target : null;
+    }
 
     private void UpdateConflictChrome()
     {
         var resolve = Required<Button>("ResolveConflictButton");
-        resolve.IsVisible = _recentVisible && _snapshot?.MergeInProgress == true && _mergeConflict is { } review &&
-            _files.SelectedFile?.Path == review.Diff.Path;
+        resolve.IsVisible = _recentVisible && _snapshot?.MergeInProgress == true && ShownConflict() is not null;
         resolve.IsEnabled = !_writeBusy && !_cancel.IsVisible;
     }
 
@@ -118,12 +128,11 @@ public sealed partial class MainWindow
 
     private void OpenConflictResolution()
     {
-        if (_writeBusy || _mergeConflict is not { } review || CurrentWriteTarget() is not { } target ||
-            _files.SelectedFile?.Path != review.Diff.Path) return;
+        if (_writeBusy || ShownConflict() is not { } conflict || CurrentWriteTarget() is not { } target) return;
         CloseRepositoryWritePanels();
-        _resolutionDraft = review;
+        _resolutionDraft = conflict;
         _writeDraftTarget = target;
-        Required<TextBlock>("ConflictPath").Text = review.Diff.Path;
+        Required<TextBlock>("ConflictPath").Text = conflict.Path;
         Required<TextBlock>("ConflictError").Text = null;
         Required<Control>("ResolveConflictPanel").IsVisible = true;
         UpdateRepositoryWriteChrome();
@@ -131,9 +140,9 @@ public sealed partial class MainWindow
 
     private void ResolveConflict(ConflictSide side)
     {
-        if (_merge is not { } merge || _resolutionDraft is not { } reviewed ||
+        if (_merge is not { } merge || _resolutionDraft is not { } conflict ||
             CurrentWriteTarget() is not { } target || target != _writeDraftTarget) return;
-        PendingWrite = RunRepositoryWriteAsync(target, () => merge.ResolveAsync(target, reviewed, side),
+        PendingWrite = RunRepositoryWriteAsync(target, () => merge.ResolveAsync(target, conflict.Path, conflict.Fingerprint, side),
             "Resolution staged.", Required<TextBlock>("ConflictError"), refreshCatalog: false);
     }
 

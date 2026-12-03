@@ -79,7 +79,7 @@ public sealed class DiffConnectorGutter : Control
                 var (rightTop, rightBottom) = Range(right, rightSeparators[index], 1);
                 if (Math.Max(leftBottom, rightBottom) < 0 || Math.Min(leftTop, rightTop) > bounds.Height) continue;
                 var band = Brush("Diff.HunkBackground");
-                Connect(context, band, band, null, leftEdge, rightEdge, bounds.Width, leftTop, leftBottom, rightTop, rightBottom, true, true);
+                ConnectorDrawing.Connect(context, band, band, null, leftEdge, rightEdge, bounds.Width, leftTop, leftBottom, rightTop, rightBottom, true, true);
             }
         foreach (var block in _split.Blocks)
         {
@@ -87,8 +87,8 @@ public sealed class DiffConnectorGutter : Control
             var (rightTop, rightBottom) = Range(right, block.AfterRow, block.AfterCount);
             if (Math.Max(leftBottom, rightBottom) < 0 || Math.Min(leftTop, rightTop) > bounds.Height) continue;
             var (beforeTone, afterTone) = DiffColors.Sides(_scheme, block.Kind);
-            Connect(context, Brush(DiffColors.Background(beforeTone)), Brush(DiffColors.Background(afterTone)),
-                new Pen(Across(Brush(DiffColors.Marker(beforeTone)), Brush(DiffColors.Marker(afterTone))), 1),
+            ConnectorDrawing.Connect(context, Brush(DiffColors.Background(beforeTone)), Brush(DiffColors.Background(afterTone)),
+                new Pen(ConnectorDrawing.Across(Brush(DiffColors.Marker(beforeTone)), Brush(DiffColors.Marker(afterTone))), 1),
                 leftEdge, rightEdge, bounds.Width, leftTop, leftBottom, rightTop, rightBottom, block.BeforeCount > 0, block.AfterCount > 0);
         }
         Numbers(context, left, _split.Before, before: true);
@@ -96,10 +96,42 @@ public sealed class DiffConnectorGutter : Control
     }
 
     /// <summary>
+    /// The top and bottom of a run of rows in gutter coordinates, spanning every visual row of a wrapped line; a run
+    /// without rows is a line at its insertion point.
+    /// </summary>
+    internal (double Top, double Bottom) Range(TextView view, int row, int count) => ConnectorDrawing.Range(this, view, row, count);
+
+    private void Numbers(DrawingContext context, TextView view, DiffDocument document, bool before) =>
+        ConnectorDrawing.Numbers(context, this, view, new Typeface(_before!.FontFamily), Brush("Text.Subtle"),
+            row => document.Lines.TryGetValue(row, out var line) ? before ? line.OldLine : line.NewLine : null,
+            text => before ? NumberWidth - NumberPadding - text.Width : NumberWidth + ConnectorWidth + NumberPadding);
+
+    private IBrush Brush(string name) => this.FindResource(ActualThemeVariant, name) as IBrush ?? Brushes.Gray;
+}
+
+/// <summary>
+/// The drawing shared by the channels between code panes: the vertical extent of a run of rows, the curved band that
+/// joins a run on one side to its counterpart on the other, and the line numbers beside each pane.
+/// </summary>
+internal static class ConnectorDrawing
+{
+    /// <summary>
+    /// The top and bottom of a run of rows in <paramref name="owner"/>'s coordinates, spanning every visual row of a
+    /// wrapped line; a run without rows is a line at its insertion point.
+    /// </summary>
+    public static (double Top, double Bottom) Range(Visual owner, TextView view, int row, int count)
+    {
+        var offset = (view.TranslatePoint(default, owner)?.Y ?? 0) - view.VerticalOffset;
+        var top = VisualRows.Top(view, row);
+        var bottom = count == 0 ? top : VisualRows.Bottom(view, row + count - 1);
+        return (top + offset, bottom + offset);
+    }
+
+    /// <summary>
     /// Fills each side's number column for its range and joins the ranges with curved edges, the way the eye follows a
     /// change across the channel. A side without rows narrows to its insertion point.
     /// </summary>
-    private static void Connect(DrawingContext context, IBrush leftFill, IBrush rightFill, Pen? edge, double leftEdge, double rightEdge, double width,
+    public static void Connect(DrawingContext context, IBrush leftFill, IBrush rightFill, Pen? edge, double leftEdge, double rightEdge, double width,
         double leftTop, double leftBottom, double rightTop, double rightBottom, bool leftRows, bool rightRows)
     {
         if (leftRows) context.FillRectangle(leftFill, new Rect(1, leftTop, leftEdge - 1, leftBottom - leftTop));
@@ -125,7 +157,7 @@ public sealed class DiffConnectorGutter : Control
     }
 
     /// <summary>One brush when both sides share a colour; otherwise a blend from the left colour to the right one across the channel.</summary>
-    private static IBrush Across(IBrush left, IBrush right) =>
+    public static IBrush Across(IBrush left, IBrush right) =>
         ReferenceEquals(left, right) || left is not ISolidColorBrush from || right is not ISolidColorBrush to || from.Color == to.Color ? left
         : new LinearGradientBrush
         {
@@ -141,30 +173,18 @@ public sealed class DiffConnectorGutter : Control
     }
 
     /// <summary>
-    /// The top and bottom of a run of rows in gutter coordinates, spanning every visual row of a wrapped line; a run
-    /// without rows is a line at its insertion point.
+    /// Draws the number of each shown row of <paramref name="view"/> on the first visual row of its line, at the
+    /// horizontal position <paramref name="x"/> gives for the measured text. Rows without a number are skipped.
     /// </summary>
-    internal (double Top, double Bottom) Range(TextView view, int row, int count)
+    public static void Numbers(DrawingContext context, Visual owner, TextView view, Typeface typeface, IBrush brush,
+        Func<int, int?> number, Func<FormattedText, double> x)
     {
-        var offset = (view.TranslatePoint(default, this)?.Y ?? 0) - view.VerticalOffset;
-        var top = VisualRows.Top(view, row);
-        var bottom = count == 0 ? top : VisualRows.Bottom(view, row + count - 1);
-        return (top + offset, bottom + offset);
-    }
-
-    private void Numbers(DrawingContext context, TextView view, DiffDocument document, bool before)
-    {
-        var offset = view.TranslatePoint(default, this)?.Y ?? 0;
-        var brush = Brush("Text.Subtle"); var typeface = new Typeface(_before!.FontFamily);
+        var offset = view.TranslatePoint(default, owner)?.Y ?? 0;
         foreach (var visual in view.VisualLines)
         {
-            if (!document.Lines.TryGetValue(visual.FirstDocumentLine.LineNumber, out var line)) continue;
-            if ((before ? line.OldLine : line.NewLine) is not { } number) continue;
-            var text = new FormattedText(number.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 11, brush);
-            var x = before ? NumberWidth - NumberPadding - text.Width : NumberWidth + ConnectorWidth + NumberPadding;
-            context.DrawText(text, new Point(x, visual.VisualTop - view.VerticalOffset + offset + 1));
+            if (number(visual.FirstDocumentLine.LineNumber) is not { } value) continue;
+            var text = new FormattedText(value.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, typeface, 11, brush);
+            context.DrawText(text, new Point(x(text), visual.VisualTop - view.VerticalOffset + offset + 1));
         }
     }
-
-    private IBrush Brush(string name) => this.FindResource(ActualThemeVariant, name) as IBrush ?? Brushes.Gray;
 }

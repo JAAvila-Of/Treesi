@@ -51,8 +51,8 @@ public sealed partial class MainWindow
 
     private void RequestConflictResolution(ConflictSide side)
     {
-        var path = _resolutionDraft?.Diff.Path;
-        RequestWorkingTreeWrite(WorkingTreeAction.ResolveConflict, "ConflictConfirmation", () => _resolutionDraft?.Diff.Path, path, () => ResolveConflict(side));
+        var path = _resolutionDraft?.Path;
+        RequestWorkingTreeWrite(WorkingTreeAction.ResolveConflict, "ConflictConfirmation", () => _resolutionDraft?.Path, path, () => ResolveConflict(side));
     }
 
     private void RequestWorkingTreeWrite(WorkingTreeAction action, string viewName, Func<string?> subjectSource, string? scopePath, Action run)

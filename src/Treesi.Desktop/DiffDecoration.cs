@@ -56,7 +56,7 @@ public sealed class DiffDecoration : DocumentColorizingTransformer, IBackgroundR
         editor.TextArea.TextView.LineTransformers.Add(this);
         editor.TextArea.TextView.BackgroundRenderers.Add(this);
         if (showNumbers) editor.TextArea.LeftMargins.Add(_numbers);
-        if (editor is ReadOnlyDiffEditor reading) reading.Rows = this;
+        if (editor is CodeEditor reading) reading.Rows = this;
     }
 
     /// <summary>
@@ -98,7 +98,7 @@ public sealed class DiffDecoration : DocumentColorizingTransformer, IBackgroundR
     {
         _lines = NoLines; _kinds = _insertions = NoKinds; _separators = []; _presentation = null; _editor.Text = "";
         ShowRuler(); Refresh();
-        (_editor as ReadOnlyDiffEditor)?.IndentGuides.Invalidate();
+        (_editor as CodeEditor)?.IndentGuides.Invalidate();
     }
 
     public void SetDocument(DiffDocument document, DiffPresentation? presentation = null)
@@ -117,7 +117,7 @@ public sealed class DiffDecoration : DocumentColorizingTransformer, IBackgroundR
         _editor.ScrollToHome();
         Refresh();
         // Separators and metadata rows can change while the text stays the same.
-        (_editor as ReadOnlyDiffEditor)?.IndentGuides.Invalidate();
+        (_editor as CodeEditor)?.IndentGuides.Invalidate();
     }
     public void Refresh() { _editor.TextArea.TextView.Redraw(); _numbers.InvalidateVisual(); }
 
@@ -213,7 +213,7 @@ public sealed class DiffDecoration : DocumentColorizingTransformer, IBackgroundR
         _editor.TextArea.TextView.LineTransformers.Remove(this);
         _editor.TextArea.TextView.BackgroundRenderers.Remove(this);
         _editor.TextArea.LeftMargins.Remove(_numbers);
-        if (_editor is ReadOnlyDiffEditor reading && ReferenceEquals(reading.Rows, this)) reading.Rows = null;
+        if (_editor is CodeEditor reading && ReferenceEquals(reading.Rows, this)) reading.Rows = null;
     }
 
 

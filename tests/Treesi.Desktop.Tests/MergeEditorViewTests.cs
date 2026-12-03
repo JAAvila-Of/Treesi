@@ -1,0 +1,433 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.NUnit;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using JAAvila.FluentOperations;
+using NUnit.Framework;
+using Treesi.Application;
+using Treesi.Desktop.Appearance;
+using Treesi.Desktop.Merging;
+using Treesi.Domain;
+using Treesi.Git;
+using Treesi.Tests;
+
+namespace Treesi.Desktop.Tests;
+
+[TestFixture]
+public sealed class MergeEditorViewTests
+{
+    private static readonly string[] Quiet = ["-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "-c", "core.editor=true"];
+    private const string OrdersPath = "src/Orders.cs";
+
+    // Unchanged methods between and after the conflicts, so the file is taller than the editor.
+    private static readonly string Filler = string.Concat(Enumerable.Range(1, 40).Select(index => $"        public int Value{index}() => {index};\n"));
+
+    private static readonly string OrdersBase =
+        "namespace Playground.Orders\n{\n    public sealed class OrderService\n    {\n" +
+        "        private readonly decimal _taxRate = 0.21m;\n\n" +
+        "        public decimal Total(IReadOnlyList<decimal> lines)\n        {\n            var sum = 0m;\n" +
+        "            foreach (var line in lines)\n            {\n                if (line > 0)\n                {\n" +
+        "                    sum += line;\n                }\n            }\n" +
+        "            return sum * (1 + _taxRate);\n        }\n\n" + Filler +
+        "        public string Describe(int id) => $\"Order {id}\";\n\n" + Filler + "    }\n}\n";
+
+    private static readonly string OrdersIncoming = OrdersBase
+        .Replace("_taxRate = 0.21m;\n", "_taxRate = 0.21m;\n        private readonly decimal _discount = 0.10m;\n", StringComparison.Ordinal)
+        .Replace("sum += line;", "sum += line * (1 - _discount);", StringComparison.Ordinal)
+        .Replace("return sum * (1 + _taxRate);", "return Math.Round(sum * (1 + _taxRate), 2, MidpointRounding.AwayFromZero);", StringComparison.Ordinal)
+        .Replace("$\"Order {id}\"", "$\"Order {id} (discount {_discount:P0})\"", StringComparison.Ordinal);
+
+    private static readonly string OrdersCurrent = OrdersBase
+        .Replace("_taxRate = 0.21m;", "_taxRate = 0.19m;", StringComparison.Ordinal)
+        .Replace("if (line > 0)", "if (line >= 0)", StringComparison.Ordinal)
+        .Replace("return sum * (1 + _taxRate);", "return decimal.Round(sum * (1 + _taxRate), 2);", StringComparison.Ordinal)
+        .Replace("$\"Order {id}\"", "$\"Order #{id:D6}\"", StringComparison.Ordinal);
+
+    [AvaloniaTest]
+    public async Task ConflictedFileOpensTheThreePaneEditor()
+    {
+        foreach (var (theme, width, height) in new[] { ("dark", 1400d, 800d), ("light", 900d, 560d) })
+        {
+            using var repo = Playground();
+            var window = CreateWindow(theme, width, height);
+            try
+            {
+                await OpenConflict(window, repo);
+                var view = Get<MergeEditorView>(window, "MergeEditor");
+                view.IsEffectivelyVisible.Test().BeTrue();
+                Get<Control>(window, "SplitView").IsVisible.Test().BeFalse();
+                Get<TextEditor>(window, "DiffEditor").IsVisible.Test().BeFalse();
+                Get<Control>(window, "EmptyState").IsVisible.Test().BeFalse();
+                var main = repo.Git("rev-parse", "main").Trim()[..7];
+                var topic = repo.Git("rev-parse", "topic").Trim()[..7];
+                AutomationProperties.GetName(Part<Control>(view, "CurrentHeader")).Test().Be($"Current · main {main}");
+                AutomationProperties.GetName(Part<Control>(view, "IncomingHeader")).Test().Be($"Incoming · topic {topic}");
+                AutomationProperties.GetName(Part<Control>(view, "ResultHeader")).Test().Be("Result · " + OrdersPath);
+                // The sides show each stage as it is, the result starts from what Git left, with the base in every conflict.
+                (view.CurrentSide.Text == OrdersCurrent).Test().BeTrue();
+                (view.IncomingSide.Text == OrdersIncoming).Test().BeTrue();
+                (view.Result.Text == view.Session.Result).Test().BeTrue();
+                view.Result.Text.Contains("<<<<<<<", StringComparison.Ordinal).Test().BeFalse();
+                view.Result.Text.Contains("_taxRate = 0.21m;", StringComparison.Ordinal).Test().BeTrue();
+                view.Result.Text.Contains("if (line >= 0)", StringComparison.Ordinal).Test().BeTrue();
+                view.Result.IsReadOnly.Test().BeFalse();
+                view.CurrentSide.IsReadOnly.Test().BeTrue();
+                view.IncomingSide.IsReadOnly.Test().BeTrue();
+                view.Session.UnresolvedConflicts.Test().Be(3);
+                Part<Control>(view, "MergeToolbar").Test().NotBeNull();
+                SaveFrame(window, $"merge-editor-{theme}-{width:0}.png");
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task ResultTakesHalfTheWidth()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.CurrentFolded.Test().BeFalse();
+            view.IncomingFolded.Test().BeFalse();
+            var result = view.Result.Bounds.Width;
+            Math.Abs(result - 2 * view.CurrentSide.Bounds.Width).Test().BeLessThanOrEqualTo(4);
+            Math.Abs(result - 2 * view.IncomingSide.Bounds.Width).Test().BeLessThanOrEqualTo(4);
+            // The channels between the panes stay narrow so the code keeps the width.
+            (view.CurrentSide.Bounds.Width + result + view.IncomingSide.Bounds.Width).Test().BeGreaterThan(view.Bounds.Width * 0.85);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FoldingASideLeavesAStripAndPersists()
+    {
+        using var repo = Playground();
+        var store = new MergeStore();
+        var window = CreateWindow("dark", 1400, 800, store);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var wide = view.Result.Bounds.Width;
+            Click(window, Part<Control>(view, "CurrentHeader"));
+            Frame(window);
+            view.CurrentFolded.Test().BeTrue();
+            var strip = Part<Control>(view, "CurrentFoldStrip");
+            strip.IsEffectivelyVisible.Test().BeTrue();
+            strip.Bounds.Width.Test().Be(22);
+            view.CurrentSide.IsEffectivelyVisible.Test().BeFalse();
+            view.Result.Bounds.Width.Test().BeGreaterThan(wide);
+            store.Saved.Last().MergeCurrentFolded.Test().BeTrue();
+            store.Saved.Last().MergeIncomingFolded.Test().BeFalse();
+        }
+        finally { window.Close(); }
+
+        var reopened = CreateWindow("dark", 1400, 800, store);
+        try
+        {
+            await OpenConflict(reopened, repo);
+            var view = Get<MergeEditorView>(reopened, "MergeEditor");
+            view.CurrentFolded.Test().BeTrue();
+            Part<Control>(view, "CurrentFoldStrip").IsEffectivelyVisible.Test().BeTrue();
+            // Another click on the strip unfolds the side again.
+            Click(reopened, Part<Control>(view, "CurrentFoldStrip"));
+            Frame(reopened);
+            view.CurrentFolded.Test().BeFalse();
+            view.CurrentSide.IsEffectivelyVisible.Test().BeTrue();
+            store.Saved.Last().MergeCurrentFolded.Test().BeFalse();
+        }
+        finally { reopened.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ConflictRowsAreRedAndChangesPurple()
+    {
+        foreach (var theme in new[] { "dark", "light" })
+        {
+            using var repo = Playground();
+            var window = CreateWindow(theme, 1400, 800);
+            try
+            {
+                await OpenConflict(window, repo);
+                var view = Get<MergeEditorView>(window, "MergeEditor");
+                var layout = view.Layout;
+                var regions = view.Session.Regions;
+                var conflict = Enumerable.Range(0, regions.Count).First(index => regions[index].Region.Kind == MergeRegionKind.Conflict);
+                var change = Enumerable.Range(0, regions.Count).First(index => regions[index].Region.Kind == MergeRegionKind.Current);
+                var red = Resource(window, "Merge.ConflictBackground");
+                var purple = Resource(window, "Merge.ChangeBackground");
+                var applied = Resource(window, "Merge.ChangeAppliedBackground");
+                Frame(window);
+                RowPixel(window, view.Result, layout.Result[conflict].Start).Test().Be(red);
+                RowPixel(window, view.CurrentSide, layout.Current[conflict].Start).Test().Be(red);
+                RowPixel(window, view.IncomingSide, layout.Incoming[conflict].Start).Test().Be(red);
+                RowPixel(window, view.CurrentSide, layout.Current[change].Start).Test().Be(purple);
+                // Applied in the result: the same family, fainter.
+                RowPixel(window, view.Result, layout.Result[change].Start).Test().Be(applied);
+                // The incoming side shows the base there and stays uncoloured.
+                (RowPixel(window, view.IncomingSide, layout.Incoming[change].Start) == purple).Test().BeFalse();
+                // Blue is for interaction: the change colour leans to red over green, a lilac rather than a blue.
+                (purple.R - purple.G).Test().BeGreaterThan(8);
+                (red == purple).Test().BeFalse();
+                SaveFrame(window, $"merge-colours-{theme}.png");
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task ScrollingTheResultScrollsBothSides()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var layout = view.Layout;
+            var regions = view.Session.Regions;
+            var last = Enumerable.Range(0, regions.Count).Last(index => regions[index].Region.Kind == MergeRegionKind.Conflict);
+            var scroller = view.Result.FindDescendantOfType<ScrollViewer>()!;
+            Frame(window);
+            scroller.Offset = scroller.Offset.WithY(DiffScrollLink.ReadingOffset(view.Result, scroller, layout.Result[last].Start));
+            Frame(window); Frame(window);
+            scroller.Offset.Y.Test().BeGreaterThan(0);
+            ReadingRow(view.Result).Test().Be(layout.Result[last].Start);
+            // The incoming side added a line above, so copying the offset would land a row off: the link maps by region.
+            (layout.Incoming[last].Start - layout.Result[last].Start).Test().Be(1);
+            ReadingRow(view.CurrentSide).Test().Be(layout.Current[last].Start);
+            ReadingRow(view.IncomingSide).Test().Be(layout.Incoming[last].Start);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task UnsupportedConflictKeepsTheNotice()
+    {
+        using var repo = new GitFixture();
+        repo.Git("switch", "-c", "topic");
+        repo.Git("rm", "-q", "sample.txt");
+        repo.Git([.. Quiet, "commit", "-m", "test: delete on the topic"]);
+        repo.Git("switch", "main");
+        repo.Write("sample.txt", "first\nmain\nlast\n");
+        repo.Git("add", "--", "sample.txt");
+        repo.Git([.. Quiet, "commit", "-m", "test: edit on main"]);
+        repo.GitAllowingFailure([.. Quiet, "merge", "topic"]);
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenRecent(window, repo);
+            await SelectFile(window, "sample.txt");
+            Get<MergeEditorView>(window, "MergeEditor").IsVisible.Test().BeFalse();
+            Get<Control>(window, "EmptyState").IsVisible.Test().BeTrue();
+            Get<TextBlock>(window, "EmptyTitle").Text.Test().Be("This selection could not be inspected.");
+            Get<TextBlock>(window, "EmptyDescription").Text!.Contains("missing side", StringComparison.Ordinal).Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task CompactWidthStartsWithSidesFolded()
+    {
+        using var repo = Playground();
+        var store = new MergeStore();
+        var window = CreateWindow("light", 900, 560, store);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Bounds.Width.Test().BeLessThan(760);
+            view.CurrentFolded.Test().BeTrue();
+            view.IncomingFolded.Test().BeTrue();
+            Part<Control>(view, "CurrentFoldStrip").Bounds.Width.Test().Be(22);
+            Part<Control>(view, "IncomingFoldStrip").Bounds.Width.Test().Be(22);
+            view.Result.Bounds.Width.Test().BeGreaterThan(view.Bounds.Width - 60);
+            // Folding for a narrow window is not a choice to remember.
+            store.Saved.Count.Test().Be(0);
+            SaveFrame(window, "merge-editor-compact-light.png");
+        }
+        finally { window.Close(); }
+    }
+
+    [Test]
+    public void LayoutCountsEveryPaneOwnRows()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\r\nb\r\n", "a\r\nb\r\n", "a\r\nb\r\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "c\n", "c1\nc2\n", ""),
+            new MergeRegion(MergeRegionKind.Incoming, "d\n", "d\n", "d1\nd2\nd3\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "e", "e", "e")], MergeSourceMode.Exact);
+        var layout = MergeLayout.Create(MergeSession.Start(model));
+        layout.Current.Select(rows => (rows.Start, rows.Count)).ToArray().Test().BeSequenceEqualTo([(1, 2), (3, 2), (5, 1), (6, 1)]);
+        layout.Incoming.Select(rows => (rows.Start, rows.Count)).ToArray().Test().BeSequenceEqualTo([(1, 2), (3, 0), (3, 3), (6, 1)]);
+        // The result shows the base in the pending conflict and the applied incoming change.
+        layout.Result.Select(rows => (rows.Start, rows.Count)).ToArray().Test().BeSequenceEqualTo([(1, 2), (3, 1), (4, 3), (7, 1)]);
+        // Each block runs from the side's rows to the result's rows, for every region that is not unchanged.
+        layout.Blocks(MergeSide.Incoming).Select(block => (block.BeforeRow, block.BeforeCount, block.AfterRow, block.AfterCount)).ToArray()
+            .Test().BeSequenceEqualTo([(3, 0, 3, 1), (3, 3, 4, 3)]);
+    }
+
+    [Test]
+    public void MergeLayoutPreferenceKeepsReadingJsonCompatible()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "treesi-reading-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "reading.json");
+        Directory.CreateDirectory(directory);
+        var store = new JsonReadingPreferenceStore(path);
+        try
+        {
+            // A file written before the merge editor existed: wrap kept, layout defaults.
+            File.WriteAllText(path, """{"WordWrap":true}""");
+            store.LoadWordWrap().Test().BeTrue();
+            store.LoadMergeLayout().Test().Be(MergeLayoutPreference.Default);
+            store.SaveMergeLayout(new MergeLayoutPreference(0.3, true, false)).Test().BeTrue();
+            store.LoadWordWrap().Test().BeTrue();
+            store.LoadMergeLayout().Test().Be(new MergeLayoutPreference(0.3, true, false));
+            store.SaveWordWrap(false).Test().BeTrue();
+            store.LoadMergeLayout().Test().Be(new MergeLayoutPreference(0.3, true, false));
+            // Out-of-range widths fall back to the default.
+            File.WriteAllText(path, """{"WordWrap":false,"MergeSideWidth":7,"MergeIncomingFolded":true}""");
+            store.LoadMergeLayout().Test().Be(new MergeLayoutPreference(MergeLayoutPreference.Default.MergeSideWidth, false, true));
+            File.WriteAllText(path, "invalid");
+            store.LoadMergeLayout().Test().Be(MergeLayoutPreference.Default);
+            Directory.GetFiles(directory, "*.tmp").Length.Test().Be(0);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    // Two branches edit a C# file into three conflicts, with a change from each side that merges cleanly.
+    private static GitFixture Playground()
+    {
+        var repo = new GitFixture();
+        Directory.CreateDirectory(Path.Combine(repo.Root, "src"));
+        repo.Write(OrdersPath, OrdersBase);
+        repo.Git("add", "--", OrdersPath);
+        repo.Git([.. Quiet, "commit", "-m", "chore: add the order service"]);
+        repo.Git("switch", "-c", "topic");
+        repo.Write(OrdersPath, OrdersIncoming);
+        repo.Git([.. Quiet, "commit", "-am", "feat: apply discounts to order totals"]);
+        repo.Git("switch", "main");
+        repo.Write(OrdersPath, OrdersCurrent);
+        repo.Git([.. Quiet, "commit", "-am", "fix: use the regional tax rate"]);
+        repo.GitAllowingFailure([.. Quiet, "merge", "topic"]);
+        return repo;
+    }
+
+    private static async Task OpenConflict(MainWindow window, GitFixture repo)
+    {
+        await OpenRecent(window, repo);
+        await SelectFile(window, OrdersPath);
+        Frame(window);
+    }
+
+    private static async Task OpenRecent(MainWindow window, GitFixture repo)
+    {
+        window.Show();
+        Get<CheckBox>(window, "ReduceMotionToggle").IsChecked = true;
+        await window.OpenRepositoryAsync(repo.Root);
+        Click(window, Get<Button>(window, "RecentChangesButton"));
+        await window.PendingInspection;
+        await window.PendingRecentChanges;
+    }
+
+    private static async Task SelectFile(MainWindow window, string path)
+    {
+        var files = Get<FileTreeView>(window, "ChangedFiles");
+        files.SelectedIndex = files.FileItems.Select((item, index) => (item, index)).Single(pair => pair.item.Path == path).index;
+        await window.PendingInspection;
+        files.SelectedFile!.Path.Test().Be(path);
+    }
+
+    private static int ReadingRow(TextEditor editor)
+    {
+        var scroller = editor.FindDescendantOfType<ScrollViewer>()!;
+        var view = editor.TextArea.TextView;
+        // Half a row down, so a row whose top sits exactly on the reading line counts as the one read.
+        var reading = scroller.Offset.Y + scroller.Viewport.Height * DiffScrollLink.ReadingLine + view.DefaultLineHeight / 2;
+        return view.GetDocumentLineByVisualTop(reading)!.LineNumber;
+    }
+
+    // The colour a row is painted with, a little inside the text area's left edge where no glyph or guide is drawn.
+    private static Color RowPixel(Window window, TextEditor editor, int row)
+    {
+        var view = editor.TextArea.TextView;
+        var y = view.GetVisualTopByDocumentLine(row) - view.VerticalOffset + view.DefaultLineHeight / 2;
+        var point = view.TranslatePoint(new Point(10, y), window)!.Value;
+        using var frame = window.CaptureRenderedFrame(); using var pixels = frame!.Lock();
+        var address = pixels.Address + (int)(point.Y * frame.PixelSize.Height / window.ClientSize.Height) * pixels.RowBytes + (int)(point.X * frame.PixelSize.Width / window.ClientSize.Width) * 4;
+        var first = System.Runtime.InteropServices.Marshal.ReadByte(address); var green = System.Runtime.InteropServices.Marshal.ReadByte(address + 1);
+        var third = System.Runtime.InteropServices.Marshal.ReadByte(address + 2);
+        return pixels.Format == PixelFormat.Rgba8888 ? Color.FromRgb(first, green, third) : Color.FromRgb(third, green, first);
+    }
+
+    private static Color Resource(Window window, string key) => ((ISolidColorBrush)window.FindResource(window.ActualThemeVariant, key)!).Color;
+
+    private static void SaveFrame(Window window, string name)
+    {
+        var directory = Path.Combine(TestContext.CurrentContext.WorkDirectory, "merge-editor");
+        Directory.CreateDirectory(directory);
+        using var frame = window.CaptureRenderedFrame();
+        frame!.Save(Path.Combine(directory, name), new PngBitmapEncoderOptions());
+    }
+
+    private static MainWindow CreateWindow(string theme, double width, double height, IReadingPreferenceStore? reading = null)
+    {
+        var git = new GitInspector();
+        return new MainWindow(new InspectionService(git), null, new ThemeController(Avalonia.Application.Current!, new Preferences(theme)),
+            revisions: new RevisionService(git), history: new HistoryService(git), graphs: new GraphService(git), worktrees: new WorktreeService(git),
+            comparisonHistory: new ComparisonHistoryService(git), recentChanges: git, activitySource: null,
+            repositoryFiles: git, writer: new RepositoryWriteService(git, git), sync: new RepositorySyncService(git, git), merge: new RepositoryMergeService(git),
+            readingPreferences: reading ?? new MergeStore())
+        { Width = width, Height = height };
+    }
+
+    private static void Frame(Window window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        using (window.CaptureRenderedFrame()) { }
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Click(TopLevel root, Control control)
+    {
+        Dispatcher.UIThread.RunJobs();
+        using (root.CaptureRenderedFrame()) { }
+        control.IsEffectivelyVisible.Test().BeTrue();
+        control.IsEffectivelyEnabled.Test().BeTrue();
+        var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), root)!.Value;
+        root.MouseMove(point);
+        root.MouseDown(point, MouseButton.Left);
+        root.MouseUp(point, MouseButton.Left);
+    }
+
+    private static T Get<T>(Window window, string name) where T : Control => window.FindControl<T>(name)!;
+
+    private static T Part<T>(UserControl view, string name) where T : Control => view.FindControl<T>(name)!;
+
+    // Keeps the merge layout in memory, so a second window reads what the first one saved.
+    private sealed class MergeStore : IReadingPreferenceStore
+    {
+        public List<MergeLayoutPreference> Saved { get; } = [];
+        public bool LoadWordWrap() => false;
+        public bool SaveWordWrap(bool wrap) => true;
+        public MergeLayoutPreference LoadMergeLayout() => Saved.Count == 0 ? MergeLayoutPreference.Default : Saved[^1];
+        public bool SaveMergeLayout(MergeLayoutPreference layout) { Saved.Add(layout); return true; }
+    }
+
+    private sealed class Preferences(string theme) : IThemePreferenceStore
+    {
+        public string? Load() => theme;
+        public bool Save(string themeId) => true;
+    }
+}
