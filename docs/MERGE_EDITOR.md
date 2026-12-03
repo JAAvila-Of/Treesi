@@ -34,10 +34,10 @@ Each region has actions in the channel between panes:
 
 The toolbar, in order:
 
-- Up and down arrows move to the previous or next change or conflict.
-- **Without conflicts:** **Current**, **Both** and **Incoming** re-apply the non-conflicting changes from that side that you reverted. They are disabled until something has been reverted and act as one undo step.
+- Up and down arrows move to the previous or next change or conflict, wrapping at either end. The block you land on is framed in blue in all three panes and in both channels, and its position, such as `3 of 8`, appears beside the arrows. Alt+Left and Alt+Right act on that block.
+- **Current**, **Both** and **Incoming** re-apply the non-conflicting changes from that side that you reverted. They are disabled until something has been reverted and act as one undo step.
 - The wand (**Resolve simple conflicts**) is described below.
-- **Accept current** and **Accept incoming** take a whole file, after an inline confirmation.
+- **Accept current** and **Accept incoming** take a whole file, after an inline confirmation. In a narrow window they move into the options menu, and the re-apply buttons keep only their arrows, so the counter is never cut.
 - The counter shows changes and unresolved conflicts, such as `4 changes · 1 conflict`.
 - **Apply** writes the result. It is enabled only when no conflicts remain; a region you edited by hand counts as resolved.
 - The options menu has **Restore Git's result**, which returns the result to its starting state and can be undone.

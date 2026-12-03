@@ -528,11 +528,11 @@ public sealed class MergeEditorViewTests
     }
 
     // The colour a row is painted with, a little inside the text area's left edge where no glyph or guide is drawn.
-    private static Color RowPixel(Window window, TextEditor editor, int row)
+    internal static Color RowPixel(Window window, TextEditor editor, int row, double x = 10)
     {
         var view = editor.TextArea.TextView;
         var y = view.GetVisualTopByDocumentLine(row) - view.VerticalOffset + view.DefaultLineHeight / 2;
-        var point = view.TranslatePoint(new Point(10, y), window)!.Value;
+        var point = view.TranslatePoint(new Point(x, y), window)!.Value;
         using var frame = window.CaptureRenderedFrame(); using var pixels = frame!.Lock();
         var address = pixels.Address + (int)(point.Y * frame.PixelSize.Height / window.ClientSize.Height) * pixels.RowBytes + (int)(point.X * frame.PixelSize.Width / window.ClientSize.Width) * 4;
         var first = System.Runtime.InteropServices.Marshal.ReadByte(address); var green = System.Runtime.InteropServices.Marshal.ReadByte(address + 1);

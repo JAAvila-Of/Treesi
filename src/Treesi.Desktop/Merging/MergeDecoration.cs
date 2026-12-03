@@ -54,7 +54,9 @@ internal static class MergeTones
 
 /// <summary>
 /// Paints one pane of the merge editor: each region's rows in its tone with an accent at the left edge, and a rule where
-/// the region has no rows in this pane. Brushes are resolved on every draw, so a theme change only needs a redraw.
+/// the region has no rows in this pane. The target region, the one navigation landed on and Alt+Left/Right act on, is
+/// framed in the interaction colour in every pane, coloured or not, so the eye finds it on each side. Brushes are resolved
+/// on every draw, so a theme change only needs a redraw.
 /// </summary>
 internal sealed class MergeDecoration : IBackgroundRenderer
 {
@@ -62,6 +64,8 @@ internal sealed class MergeDecoration : IBackgroundRenderer
     private readonly MergePane _pane;
     private Dictionary<int, MergeTone> _rows = [];
     private List<(int Row, string Key)> _rules = [];
+    private IReadOnlyList<MergeRows> _runs = [];
+    private int? _target;
 
     public MergeDecoration(TextEditor editor, MergePane pane)
     {
@@ -84,11 +88,21 @@ internal sealed class MergeDecoration : IBackgroundRenderer
             if (run.Count == 0) rules.Add((run.Start, MergeTones.Rule(tone)));
             for (var row = run.Start; row < run.Start + run.Count; row++) rows[row] = tone;
         }
-        _rows = rows; _rules = rules;
+        _rows = rows; _rules = rules; _runs = runs;
         Refresh();
     }
 
-    public void Clear() { _rows = []; _rules = []; Refresh(); }
+    public void Clear() { _rows = []; _rules = []; _runs = []; _target = null; Refresh(); }
+
+    /// <summary>The region framed as the target, or null when there is none.</summary>
+    internal int? Target
+    {
+        get => _target;
+        set { if (_target == value) return; _target = value; Refresh(); }
+    }
+
+    /// <summary>The rows the target frame spans: its first row and count, a count of 0 being an insertion point.</summary>
+    internal MergeRows? TargetRows => _target is { } target && target < _runs.Count ? _runs[target] : null;
 
     /// <summary>The background resource of a row, or null when the row is not coloured.</summary>
     internal string? BackgroundKey(int row) => _rows.TryGetValue(row, out var tone) ? tone.Background : null;
@@ -114,7 +128,31 @@ internal sealed class MergeDecoration : IBackgroundRenderer
             // Whole pixels keep the rule crisp instead of a blurred hairline.
             drawingContext.FillRectangle(Brush(key), new Rect(0, Math.Round(top - textView.VerticalOffset) - 1, width, 2));
         }
+        if (TargetRows is { } run) DrawTarget(textView, drawingContext, run, lineCount, width);
     }
+
+    // A frame around the target's rows with a wider bar at the left edge; an insertion point gets a thicker rule with a
+    // short bar, so a region without rows on this side still shows where it lands.
+    private void DrawTarget(TextView textView, DrawingContext drawingContext, MergeRows run, int lineCount, double width)
+    {
+        var accent = Brush(TargetBrush);
+        var top = Math.Round(VisualRows.Top(textView, Math.Min(run.Start, lineCount + 1)) - textView.VerticalOffset);
+        if (run.Count == 0)
+        {
+            drawingContext.FillRectangle(accent, new Rect(0, top - 1, width, 2));
+            drawingContext.FillRectangle(accent, new Rect(0, top - 5, 4, 10));
+            return;
+        }
+        var bottom = Math.Round(VisualRows.Top(textView, Math.Min(run.Start + run.Count, lineCount + 1)) - textView.VerticalOffset);
+        if (bottom < 0 || top > textView.Bounds.Height) return;
+        drawingContext.FillRectangle(accent, new Rect(0, top, width, 1));
+        drawingContext.FillRectangle(accent, new Rect(0, bottom - 1, width, 1));
+        drawingContext.FillRectangle(accent, new Rect(width - 1, top, 1, bottom - top));
+        drawingContext.FillRectangle(accent, new Rect(0, top, 4, bottom - top));
+    }
+
+    /// <summary>The theme resource the target is framed with: the interaction colour.</summary>
+    internal const string TargetBrush = "Accent.Primary";
 
     private IBrush Brush(string name) => _editor.FindResource(_editor.ActualThemeVariant, name) as IBrush ?? Brushes.Transparent;
 }

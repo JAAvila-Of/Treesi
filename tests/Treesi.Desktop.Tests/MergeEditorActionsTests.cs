@@ -85,7 +85,7 @@ public sealed class MergeEditorActionsTests
             await OpenConflict(window, repo);
             var view = Get<MergeEditorView>(window, "MergeEditor");
             var wand = Part<Button>(view, "ResolveSimpleButton");
-            wand.Content.Test().Be("✦");
+            (wand.Content is Avalonia.Controls.Shapes.Path { Data: var data } && ReferenceEquals(data, Treesi.Desktop.Appearance.ReviewGlyphs.Wand)).Test().BeTrue();
             ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
             view.Session.SimpleConflictCount.Test().Be(2);
             Click(window, wand);
@@ -179,6 +179,54 @@ public sealed class MergeEditorActionsTests
             view.Session.UnresolvedConflicts.Test().Be(3);
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task NavigationFramesTheTargetInEveryPane()
+    {
+        foreach (var theme in new[] { "dark", "light" })
+        {
+            using var repo = Playground();
+            var window = CreateWindow(theme, 1400, 800);
+            try
+            {
+                await OpenConflict(window, repo);
+                var view = Get<MergeEditorView>(window, "MergeEditor");
+                var position = Part<TextBlock>(view, "MergePosition");
+                var stops = Enumerable.Range(0, view.Session.Regions.Count).Where(index => view.Session.Regions[index].Region.Kind != MergeRegionKind.Unchanged).ToArray();
+                // Nothing is framed or numbered until a stop is chosen.
+                view.Target.Test().BeNull();
+                position.IsVisible.Test().BeFalse();
+                var accent = Resource(window, "Accent.Primary");
+                int? previous = null;
+                for (var step = 0; step < 2; step++)
+                {
+                    Click(window, Part<Button>(view, "MergeNextButton"));
+                    Frame(window);
+                    var target = stops[step];
+                    view.Target.Test().Be(target);
+                    position.IsVisible.Test().BeTrue();
+                    position.Text.Test().Be($"{step + 1} of {stops.Length}");
+                    // The frame's bar sits at the left edge of the target's rows in each pane that has rows for it.
+                    foreach (var (editor, run) in Panes(view, target))
+                        if (run.Count > 0) RowPixel(window, editor, run.Start, 1).Test().Be(accent);
+                    // The stop left behind loses its frame.
+                    if (previous is { } left)
+                        foreach (var (editor, run) in Panes(view, left))
+                            if (run.Count > 0) (RowPixel(window, editor, run.Start, 1) == accent).Test().BeFalse();
+                    previous = target;
+                }
+                SaveFrame(window, $"merge-target-{theme}.png");
+                // Past the last stop the arrows wrap to the first, and the number follows.
+                for (var step = 2; step <= stops.Length; step++) view.Navigate(1);
+                Frame(window);
+                position.Text.Test().Be($"1 of {stops.Length}");
+            }
+            finally { window.Close(); }
+        }
+
+        static IEnumerable<(AvaloniaEdit.TextEditor, MergeRows)> Panes(MergeEditorView view, int region) =>
+            [(view.CurrentSide, view.Layout.Current[region]), (view.Result, view.Layout.Result[region]), (view.IncomingSide, view.Layout.Incoming[region])];
     }
 
     [AvaloniaTest]
@@ -286,9 +334,16 @@ public sealed class MergeEditorActionsTests
                 var view = Get<MergeEditorView>(window, "MergeEditor");
                 var toolbar = Part<Control>(view, "MergeToolbar");
                 var names = Part<Panel>(view, "MergeToolbarItems").Children.Select(child => child.Name).ToArray();
-                names.Test().BeSequenceEqualTo(["MergePreviousButton", "MergeNextButton", "ReapplyCaption", "ReapplyCurrentButton", "ReapplyBothButton",
+                names.Test().BeSequenceEqualTo(["MergePreviousButton", "MergeNextButton", "MergePosition", "ReapplyCurrentButton", "ReapplyBothButton",
                     "ReapplyIncomingButton", "ResolveSimpleButton", "AcceptCurrentButton", "AcceptIncomingButton", "MergeOptionsButton", "MergeCounter", "ApplyMergeButton"]);
-                Part<TextBlock>(view, "ReapplyCaption").Text.Test().Be("Without conflicts:");
+                // No caption before the re-apply buttons: the arrows and the names say what they do.
+                view.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text?.Contains("Without conflicts", StringComparison.Ordinal) == true).Test().BeFalse();
+                // The toolbar's icons are drawn glyphs at the header's icon size, not small typed characters.
+                foreach (var name in new[] { "MergePreviousButton", "MergeNextButton", "ResolveSimpleButton", "MergeOptionsButton", "ReapplyCurrentButton", "ReapplyBothButton", "ReapplyIncomingButton" })
+                {
+                    var glyph = Part<Button>(view, name).GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
+                    glyph.Bounds.Height.Test().BeGreaterThanOrEqualTo(12);
+                }
                 // One row: the merge actions replace the diff layout, block navigation and Resolve in the comparison header.
                 toolbar.IsEffectivelyVisible.Test().BeTrue();
                 toolbar.FindAncestorOfType<Border>()!.Name.Test().Be("ComparisonToolbar");
@@ -304,10 +359,24 @@ public sealed class MergeEditorActionsTests
                 applyRight.Test().BeLessThanOrEqualTo(0);
                 Math.Abs(apply.TranslatePoint(default, wrap)!.Value.Y + apply.Bounds.Height / 2 - wrap.Bounds.Height / 2).Test().BeLessThanOrEqualTo(2);
                 view.Result.TranslatePoint(default, view)!.Value.Y.Test().BeLessThanOrEqualTo(26);
+                // A narrow header drops the re-apply names before it would trim the counter.
+                Click(window, Part<Button>(view, "MergeNextButton"));
+                Frame(window);
+                Frame(window);
+                var counter = Part<TextBlock>(view, "MergeCounter");
+                counter.TextLayout.TextLines.Any(line => line.HasCollapsed).Test().BeFalse();
+                Part<TextBlock>(view, "MergePosition").IsEffectivelyVisible.Test().BeTrue();
                 SaveFrame(window, $"merge-toolbar-{theme}-{width:0}.png");
 
+                // A narrow header moves the whole-file actions into the options menu instead of trimming the counter.
+                var acceptButton = Part<Button>(view, "AcceptIncomingButton");
+                var acceptItem = Part<MenuItem>(view, "AcceptIncomingItem");
+                acceptButton.IsVisible.Test().Be(width >= 1400);
+                acceptItem.IsVisible.Test().Be(width < 1400);
                 // Accept opens the inline whole-file confirmation, for the side chosen.
-                Click(window, Part<Button>(view, "AcceptIncomingButton"));
+                if (acceptButton.IsVisible) Click(window, acceptButton);
+                else acceptItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Frame(window);
                 Get<WorkingTreeConfirmation>(window, "MergeWriteConfirmation").IsPending.Test().BeTrue();
                 Get<Control>(window, "MergeWritePanel").IsVisible.Test().BeTrue();
                 Get<TextBlock>(window, "MergeWriteTitle").Text.Test().Be("Accept incoming");

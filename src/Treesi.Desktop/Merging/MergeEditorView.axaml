@@ -5,24 +5,51 @@
     <!-- One row of merge actions. A window hosts it in its own comparison header, so the code keeps this row too. -->
     <Border x:Name="MergeToolbar" Classes="merge-toolbar">
       <Grid x:Name="MergeToolbarItems" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="2" VerticalAlignment="Center">
-        <Button x:Name="MergePreviousButton" Content="↑" Classes="quiet icon merge-tool" AutomationProperties.Name="Previous change" ToolTip.Tip="Previous change or conflict (Alt+Up)" />
-        <Button x:Name="MergeNextButton" Grid.Column="1" Content="↓" Classes="quiet icon merge-tool" AutomationProperties.Name="Next change" ToolTip.Tip="Next change or conflict (Alt+Down)" />
-        <TextBlock x:Name="ReapplyCaption" Grid.Column="2" Text="Without conflicts:" Classes="merge-caption" />
-        <Button x:Name="ReapplyCurrentButton" Grid.Column="3" Content="» Current" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
-                AutomationProperties.Name="Re-apply current changes" ToolTip.Tip="Re-apply the reverted changes from the current side" />
-        <Button x:Name="ReapplyBothButton" Grid.Column="4" Content="»« Both" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
-                AutomationProperties.Name="Re-apply changes from both sides" ToolTip.Tip="Re-apply the reverted changes from both sides" />
-        <Button x:Name="ReapplyIncomingButton" Grid.Column="5" Content="« Incoming" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
-                AutomationProperties.Name="Re-apply incoming changes" ToolTip.Tip="Re-apply the reverted changes from the incoming side" />
-        <Button x:Name="ResolveSimpleButton" Grid.Column="6" Content="✦" Classes="quiet icon merge-tool merge-wand" ToolTip.ShowOnDisabled="True"
-                AutomationProperties.Name="Resolve simple conflicts" ToolTip.Tip="Resolve simple conflicts" />
+        <Button x:Name="MergePreviousButton" Classes="quiet icon merge-tool" AutomationProperties.Name="Previous change" ToolTip.Tip="Previous change or conflict (Alt+Up)">
+          <Path Data="{x:Static appearance:ReviewGlyphs.ArrowUp}" Classes="review-glyph merge-tool-glyph" />
+        </Button>
+        <Button x:Name="MergeNextButton" Grid.Column="1" Classes="quiet icon merge-tool" AutomationProperties.Name="Next change" ToolTip.Tip="Next change or conflict (Alt+Down)">
+          <Path Data="{x:Static appearance:ReviewGlyphs.ArrowDown}" Classes="review-glyph merge-tool-glyph" />
+        </Button>
+        <!-- Which stop the arrows and Alt+Left/Right act on, such as "3 of 8"; empty until one is chosen. -->
+        <TextBlock x:Name="MergePosition" Grid.Column="2" Classes="merge-position" AutomationProperties.LiveSetting="Polite" />
+        <Button x:Name="ReapplyCurrentButton" Grid.Column="3" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Re-apply current changes" ToolTip.Tip="Re-apply the current side's reverted changes that have no conflict">
+          <StackPanel Classes="merge-tool-label">
+            <Path Data="{x:Static appearance:ReviewGlyphs.TakeRight}" Classes="review-glyph merge-tool-glyph" />
+            <TextBlock Text="Current" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="ReapplyBothButton" Grid.Column="4" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Re-apply changes from both sides" ToolTip.Tip="Re-apply the reverted changes from both sides that have no conflict">
+          <StackPanel Classes="merge-tool-label">
+            <Path Data="{x:Static appearance:ReviewGlyphs.TakeBoth}" Classes="review-glyph merge-tool-glyph" />
+            <TextBlock Text="Both" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="ReapplyIncomingButton" Grid.Column="5" Classes="quiet merge-tool" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Re-apply incoming changes" ToolTip.Tip="Re-apply the incoming side's reverted changes that have no conflict">
+          <StackPanel Classes="merge-tool-label">
+            <Path Data="{x:Static appearance:ReviewGlyphs.TakeLeft}" Classes="review-glyph merge-tool-glyph" />
+            <TextBlock Text="Incoming" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="ResolveSimpleButton" Grid.Column="6" Classes="quiet icon merge-tool merge-wand" ToolTip.ShowOnDisabled="True"
+                AutomationProperties.Name="Resolve simple conflicts" ToolTip.Tip="Resolve simple conflicts">
+          <Path Data="{x:Static appearance:ReviewGlyphs.Wand}" Classes="review-glyph merge-tool-glyph" />
+        </Button>
         <Button x:Name="AcceptCurrentButton" Grid.Column="7" Content="Accept current" Classes="quiet merge-tool" IsEnabled="False"
                 AutomationProperties.Name="Accept current" ToolTip.Tip="Keep the whole current file" />
         <Button x:Name="AcceptIncomingButton" Grid.Column="8" Content="Accept incoming" Classes="quiet merge-tool" IsEnabled="False"
                 AutomationProperties.Name="Accept incoming" ToolTip.Tip="Take the whole incoming file" />
-        <Button x:Name="MergeOptionsButton" Grid.Column="9" Content="⋯" Classes="quiet icon merge-tool" AutomationProperties.Name="Merge options" ToolTip.Tip="More merge actions">
+        <Button x:Name="MergeOptionsButton" Grid.Column="9" Classes="quiet icon merge-tool" AutomationProperties.Name="Merge options" ToolTip.Tip="More merge actions">
+          <Path Data="{x:Static appearance:ReviewGlyphs.More}" Classes="review-glyph merge-tool-glyph" />
           <Button.Flyout>
             <MenuFlyout Placement="BottomEdgeAlignedRight">
+              <!-- In a narrow header the whole-file actions move here from the toolbar. -->
+              <MenuItem x:Name="AcceptCurrentItem" Header="Accept current" IsVisible="False" />
+              <MenuItem x:Name="AcceptIncomingItem" Header="Accept incoming" IsVisible="False" />
+              <Separator x:Name="AcceptItemsSeparator" IsVisible="False" />
               <MenuItem x:Name="RestoreGitResultItem" Header="Restore Git's result" />
             </MenuFlyout>
           </Button.Flyout>

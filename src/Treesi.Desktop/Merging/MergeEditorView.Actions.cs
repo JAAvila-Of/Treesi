@@ -16,9 +16,26 @@ namespace Treesi.Desktop.Merging;
 public sealed partial class MergeEditorView
 {
     private MergeHistory _history = new();
-    private int? _anchorRegion, _targetRegion;
-    private bool _navigating, _canAccept, _canApply = true, _outsideChange, _compactToolbar;
-    private double _fullToolbarWidth;
+    private int? _anchorRegion, _target;
+    private bool _navigating, _canAccept, _canApply = true, _outsideChange;
+    private int _toolbarLevel;
+    private double _labelsWidth, _acceptWidth;
+    private bool _fitScheduled;
+
+    /// <summary>
+    /// The change or conflict navigation landed on, or the caret's last one: what Alt+Left/Right take. It is framed in
+    /// every pane and numbered beside the arrows, so the person sees where a step went.
+    /// </summary>
+    private int? TargetRegion
+    {
+        get => _target;
+        set
+        {
+            if (_target == value) return;
+            _target = value;
+            ShowTarget();
+        }
+    }
 
     /// <summary>Raised when the person asks to keep one side's whole file instead of the result.</summary>
     public event EventHandler<MergeSide>? AcceptRequested;
@@ -59,7 +76,7 @@ public sealed partial class MergeEditorView
     }
 
     /// <summary>Where a panel opened by Accept current or Accept incoming anchors.</summary>
-    internal Control AcceptAnchor => AcceptCurrentButton;
+    internal Control AcceptAnchor => AcceptCurrentButton.IsVisible ? AcceptCurrentButton : MergeOptionsButton;
 
     /// <summary>Where a panel opened by Apply anchors.</summary>
     internal Control ApplyAnchor => ApplyMergeButton;
@@ -119,6 +136,8 @@ public sealed partial class MergeEditorView
         ResolveSimpleButton.Click += (_, _) => Apply(_session.ResolveSimple());
         AcceptCurrentButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Current); };
         AcceptIncomingButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Incoming); };
+        AcceptCurrentItem.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Current); };
+        AcceptIncomingItem.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Incoming); };
         ApplyMergeButton.Click += (_, _) => { if (CanApplyNow) ApplyRequested?.Invoke(this, EventArgs.Empty); };
         MergeReloadButton.Click += (_, _) => { if (Model is not null) ReloadRequested?.Invoke(this, EventArgs.Empty); };
         RestoreGitResultItem.Click += (_, _) => RestoreGitResult();
@@ -142,7 +161,7 @@ public sealed partial class MergeEditorView
             history.Reset(_session);
         }
         _history = history;
-        _anchorRegion = _targetRegion = null;
+        _anchorRegion = TargetRegion = null;
     }
 
     private bool CanApplyNow => Model is not null && _session.IsComplete && _canApply && !_outsideChange;
@@ -160,7 +179,7 @@ public sealed partial class MergeEditorView
     /// <summary>Takes <paramref name="side"/> in the current region: the one holding the caret, or the last one navigated to.</summary>
     internal bool TakeCurrentRegion(MergeSide side)
     {
-        if (Model is null || _targetRegion is not { } region || region >= _session.Regions.Count) return false;
+        if (Model is null || TargetRegion is not { } region || region >= _session.Regions.Count) return false;
         Apply(_session.Take(region, side));
         return true;
     }
@@ -174,7 +193,7 @@ public sealed partial class MergeEditorView
         var target = direction > 0
             ? stops.FirstOrDefault(index => index > (_anchorRegion ?? -1), stops[0])
             : stops.LastOrDefault(index => index < (_anchorRegion ?? regions.Count), stops[^1]);
-        _anchorRegion = _targetRegion = target;
+        _anchorRegion = TargetRegion = target;
         _navigating = true;
         try
         {
@@ -209,7 +228,7 @@ public sealed partial class MergeEditorView
             _ => state.Region.Kind == MergeRegionKind.Conflict && state.Status != MergeRegionStatus.AutoResolved
                 ? _session.Discard(region, side) : _session.Toggle(region)
         };
-        _anchorRegion = _targetRegion = region;
+        _anchorRegion = TargetRegion = region;
         Apply(next);
     }
 
@@ -232,7 +251,7 @@ public sealed partial class MergeEditorView
         _layout = MergeLayout.Create(next);
         var changedAt = typed ? ResultEditor.CaretOffset : ReplaceResult(next.Result);
         ShowSession();
-        if (regionsChanged) _anchorRegion = _targetRegion = null;
+        if (regionsChanged) _anchorRegion = TargetRegion = null;
         if (regionsChanged || typed) FollowCaret();
         SessionChanged?.Invoke(this, next);
         return changedAt;
@@ -359,7 +378,7 @@ public sealed partial class MergeEditorView
         if (_navigating || _settingResult || Model is null || _session.Regions.Count == 0) return;
         var region = Containing(_session.Spans, ResultEditor.CaretOffset);
         _anchorRegion = region;
-        if (IsStop(_session.Regions[region])) _targetRegion = region;
+        if (IsStop(_session.Regions[region])) TargetRegion = region;
     }
 
     private void OnHistoryKey(object? sender, KeyEventArgs args)
@@ -437,32 +456,87 @@ public sealed partial class MergeEditorView
         var simple = shown && session.SimpleConflictCount > 0;
         ResolveSimpleButton.IsEnabled = simple;
         ToolTip.SetTip(ResolveSimpleButton, simple ? "Resolve simple conflicts" : "No simple conflicts left");
-        AcceptCurrentButton.IsEnabled = AcceptIncomingButton.IsEnabled = shown && _canAccept;
+        AcceptCurrentButton.IsEnabled = AcceptIncomingButton.IsEnabled = AcceptCurrentItem.IsEnabled = AcceptIncomingItem.IsEnabled = shown && _canAccept;
         ApplyMergeButton.IsEnabled = CanApplyNow;
         ToolTip.SetTip(ApplyMergeButton, !shown ? null
             : _outsideChange ? "This file changed outside Treesi. Reload it before applying"
             : !session.IsComplete ? "Resolve every conflict before applying"
             : $"Write the result to {Model!.Path} and mark it resolved");
         RestoreGitResultItem.IsEnabled = shown;
+        UpdatePosition();
+        ScheduleFit();
 
         static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
     }
 
-    // A narrow header keeps every action: the caption goes and the re-apply buttons keep only their arrows.
+    /// <summary>The region framed as the target, for tests; null when there is none.</summary>
+    internal int? Target => _target;
+
+    private void ShowTarget()
+    {
+        var target = Model is null ? null : _target;
+        _currentDecoration.Target = _resultDecoration.Target = _incomingDecoration.Target = target;
+        CurrentGutter.Target = IncomingGutter.Target = target;
+        UpdatePosition();
+        ScheduleFit();
+    }
+
+    // "3 of 8" among the changes and conflicts the arrows stop at, while one of them is the target.
+    private void UpdatePosition()
+    {
+        var regions = _session.Regions;
+        if (Model is null || _target is not { } target || target >= regions.Count || !IsStop(regions[target]))
+        {
+            MergePosition.Text = "";
+            MergePosition.IsVisible = false;
+            return;
+        }
+        var stops = regions.Count(IsStop);
+        var position = regions.Take(target + 1).Count(IsStop);
+        MergePosition.Text = $"{position} of {stops}";
+        MergePosition.IsVisible = true;
+    }
+
+    // A narrow header keeps every action and the counter's whole text, in two steps: first the re-apply buttons keep
+    // only their arrows, then Accept current and Accept incoming move into the options menu. The counter's column takes
+    // what is left and would trim it, so its untrimmed width is measured from its text. Hidden parts measure nothing, so
+    // their widths are kept from the last time they were shown.
     private void FitToolbar()
     {
         var available = MergeToolbar.Bounds.Width - MergeToolbar.Padding.Left - MergeToolbar.Padding.Right;
         if (available <= 0) return;
-        if (!_compactToolbar)
-            _fullToolbarWidth = MergeToolbarItems.Children.Where(child => child.IsVisible).Sum(child => child.DesiredSize.Width)
-                + MergeToolbarItems.ColumnSpacing * (MergeToolbarItems.Children.Count - 1);
-        var compact = _fullToolbarWidth > available;
-        if (compact == _compactToolbar) return;
-        _compactToolbar = compact;
-        ReapplyCaption.IsVisible = !compact;
-        ReapplyCurrentButton.Content = compact ? "»" : "» Current";
-        ReapplyBothButton.Content = compact ? "»«" : "»« Both";
-        ReapplyIncomingButton.Content = compact ? "«" : "« Incoming";
+        var labels = ReapplyLabels().ToList();
+        if (_toolbarLevel == 0) _labelsWidth = labels.Sum(label => label.DesiredSize.Width + ((label.Parent as StackPanel)?.Spacing ?? 0));
+        if (_toolbarLevel < 2) _acceptWidth = AcceptCurrentButton.DesiredSize.Width + AcceptIncomingButton.DesiredSize.Width;
+        var shown = MergeToolbarItems.Children.Where(child => child.IsVisible && child != MergeCounter).Sum(child => child.DesiredSize.Width)
+            + MergeToolbarItems.ColumnSpacing * (MergeToolbarItems.ColumnDefinitions.Count - 1) + CounterWidth();
+        var full = shown + (_toolbarLevel >= 1 ? _labelsWidth : 0) + (_toolbarLevel >= 2 ? _acceptWidth : 0);
+        var level = full <= available ? 0 : full - _labelsWidth <= available ? 1 : 2;
+        if (level == _toolbarLevel) return;
+        _toolbarLevel = level;
+        foreach (var label in labels) label.IsVisible = level == 0;
+        AcceptCurrentButton.IsVisible = AcceptIncomingButton.IsVisible = level < 2;
+        AcceptCurrentItem.IsVisible = AcceptIncomingItem.IsVisible = AcceptItemsSeparator.IsVisible = level == 2;
+    }
+
+    // The counter and the position change their text before layout measures them again, so the fit waits for layout.
+    private void ScheduleFit()
+    {
+        if (_fitScheduled) return;
+        _fitScheduled = true;
+        Dispatcher.UIThread.Post(() => { _fitScheduled = false; FitToolbar(); }, DispatcherPriority.Background);
+    }
+
+    private IEnumerable<TextBlock> ReapplyLabels() =>
+        new[] { ReapplyCurrentButton, ReapplyBothButton, ReapplyIncomingButton }
+            .Select(button => button.Content is Panel { Children: [_, TextBlock label] } ? label : null).OfType<TextBlock>();
+
+    private double CounterWidth()
+    {
+        if (string.IsNullOrEmpty(MergeCounter.Text)) return 0;
+        var text = new Avalonia.Media.FormattedText(MergeCounter.Text, System.Globalization.CultureInfo.CurrentCulture, Avalonia.Media.FlowDirection.LeftToRight,
+            new Avalonia.Media.Typeface(MergeCounter.FontFamily, MergeCounter.FontStyle, MergeCounter.FontWeight), MergeCounter.FontSize, null);
+        return Math.Ceiling(text.WidthIncludingTrailingWhitespace) + MergeCounter.Margin.Left + MergeCounter.Margin.Right;
     }
 
     private void Reveal(int row)

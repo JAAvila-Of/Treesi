@@ -32,13 +32,22 @@ public sealed class MergeGutter : Control
     private readonly List<Button> _buttons = [];
     private readonly Dictionary<string, IBrush> _brushes = [];
     private readonly Dictionary<(string?, string?), Pen> _edges = [];
+    private Pen? _targetEdge;
     private TextEditor? _left, _right;
     private MergeSession? _session;
     private MergeLayout? _layout;
     private int _digits = 2;
+    private int? _target;
 
     /// <summary>The side this channel joins to the result: the current side on the left of the result, the incoming side on its right.</summary>
     public MergeSide Side { get; set; }
+
+    /// <summary>The region framed as the target, whose band edges take the interaction colour; null when there is none.</summary>
+    internal int? Target
+    {
+        get => _target;
+        set { if (_target == value) return; _target = value; InvalidateVisual(); }
+    }
 
     /// <summary>Raised with the region and the action when a glyph is clicked or pressed.</summary>
     public event Action<int, MergeAction>? ActionInvoked;
@@ -46,7 +55,7 @@ public sealed class MergeGutter : Control
     public MergeGutter()
     {
         AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
-        ActualThemeVariantChanged += (_, _) => { _brushes.Clear(); _edges.Clear(); InvalidateVisual(); };
+        ActualThemeVariantChanged += (_, _) => { _brushes.Clear(); _edges.Clear(); _targetEdge = null; InvalidateVisual(); };
         ClipToBounds = true;
     }
 
@@ -281,6 +290,17 @@ public sealed class MergeGutter : Control
             var edge = own ? Edge((leftTone ?? rightTone)?.Marker, (rightTone ?? leftTone)?.Marker) : null;
             ConnectorDrawing.Connect(context, Fill(leftTone), Fill(rightTone), edge, leftEdge, rightEdge, bounds.Width,
                 leftTop, leftBottom, rightTop, rightBottom, leftRun.Count > 0, rightRun.Count > 0);
+        }
+        // The target's band is outlined in the interaction colour, joining its frames in the two panes.
+        if (_target is { } target && target < session.Regions.Count)
+        {
+            var (side, result) = (sideRows[target], layout.Result[target]);
+            var (leftRun, rightRun) = sideIsLeft ? (side, result) : (result, side);
+            var (leftTop, leftBottom) = ConnectorDrawing.Range(this, left, leftRun.Start, leftRun.Count);
+            var (rightTop, rightBottom) = ConnectorDrawing.Range(this, right, rightRun.Start, rightRun.Count);
+            _targetEdge ??= new Pen(Brush(MergeDecoration.TargetBrush), 1.5);
+            ConnectorDrawing.Connect(context, Brushes.Transparent, Brushes.Transparent, _targetEdge, leftEdge, rightEdge, bounds.Width,
+                leftTop, leftBottom, rightTop, rightBottom, false, false);
         }
         var typeface = new Typeface(_left.FontFamily);
         var numbers = Brush("Text.Subtle");

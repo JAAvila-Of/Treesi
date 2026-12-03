@@ -24,6 +24,18 @@ public static class ReviewGlyphs
     /// <summary>Wrap lines: a long line that turns back under itself onto the next row.</summary>
     public static Geometry WrapLines { get; } = Geometry.Parse("M2,4 H14 M2,8 H12 A2,2 0 0 1 12,12 H8 M10,10 L8,12 L10,14 M2,12 H5");
     public static Geometry Check { get; } = Geometry.Parse("M3,8 L6,11 L13,4");
+    public static Geometry ArrowUp { get; } = Geometry.Parse("M8,13.5 V2.5 M3.5,7 L8,2.5 L12.5,7");
+    public static Geometry ArrowDown { get; } = Geometry.Parse("M8,2.5 V13.5 M3.5,9 L8,13.5 L12.5,9");
+    /// <summary>Take toward the right: a double chevron, the current side's arrow into the result.</summary>
+    public static Geometry TakeRight { get; } = Geometry.Parse("M2.5,3.5 L7,8 L2.5,12.5 M8.5,3.5 L13,8 L8.5,12.5");
+    /// <summary>Take toward the left: a double chevron, the incoming side's arrow into the result.</summary>
+    public static Geometry TakeLeft { get; } = Geometry.Parse("M13.5,3.5 L9,8 L13.5,12.5 M7.5,3.5 L3,8 L7.5,12.5");
+    /// <summary>Take from both sides: two chevrons meeting in the middle.</summary>
+    public static Geometry TakeBoth { get; } = Geometry.Parse("M1.5,3.5 L6,8 L1.5,12.5 M14.5,3.5 L10,8 L14.5,12.5");
+    /// <summary>Resolve automatically: a wand with a sparkle at its tip.</summary>
+    public static Geometry Wand { get; } = Geometry.Parse("M2,14 L10,6 M11.5,1 V5 M9.5,3 H13.5 M14.5,7 V9.5 M13.25,8.25 H15.75 M5.5,1.5 V3.5 M4.5,2.5 H6.5");
+    /// <summary>More actions: three small round dots.</summary>
+    public static Geometry More { get; } = Geometry.Parse("M4.2,8 A1.2,1.2 0 1 1 1.8,8 A1.2,1.2 0 1 1 4.2,8 Z M9.2,8 A1.2,1.2 0 1 1 6.8,8 A1.2,1.2 0 1 1 9.2,8 Z M14.2,8 A1.2,1.2 0 1 1 11.8,8 A1.2,1.2 0 1 1 14.2,8 Z");
     public static Geometry Close { get; } = Geometry.Parse("M4,4 L12,12 M12,4 L4,12");
     public static Geometry Chevron { get; } = Geometry.Parse("M4,6 L8,10 L12,6");
     /// <summary>Needs attention: a rounded warning triangle with an exclamation mark.</summary>
