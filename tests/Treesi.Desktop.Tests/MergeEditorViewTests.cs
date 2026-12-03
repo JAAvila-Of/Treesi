@@ -177,12 +177,68 @@ public sealed class MergeEditorViewTests
                 RowPixel(window, view.Result, layout.Result[change].Start).Test().Be(applied);
                 // The incoming side shows the base there and stays uncoloured.
                 (RowPixel(window, view.IncomingSide, layout.Incoming[change].Start) == purple).Test().BeFalse();
-                // Blue is for interaction: the change colour leans to red over green, a lilac rather than a blue.
-                (purple.R - purple.G).Test().BeGreaterThan(8);
+                // Blue is for interaction: every change colour is clearly purple, never a blue-violet.
+                foreach (var key in new[] { "Merge.ChangeBackground", "Merge.ChangeAppliedBackground", "Merge.ChangeMarker" })
+                    Hue(Resource(window, key)).Test().BeInRange(258, 290);
                 (red == purple).Test().BeFalse();
                 SaveFrame(window, $"merge-colours-{theme}.png");
             }
             finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task ResizingStopsBeforeTheResultIsNarrowerThanASide()
+    {
+        using var repo = Playground();
+        var store = new MergeStore();
+        var window = CreateWindow("dark", 1400, 800, store);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            // Dragging the current side's separator far into the result stops at a third of the shared width.
+            var grip = Part<Control>(view, "CurrentGrip");
+            Frame(window);
+            var start = grip.TranslatePoint(new Point(grip.Bounds.Width / 2, grip.Bounds.Height / 2), window)!.Value;
+            window.MouseMove(start);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(start.WithX(window.ClientSize.Width - 20));
+            window.MouseUp(start.WithX(window.ClientSize.Width - 20), MouseButton.Left);
+            Frame(window);
+            view.SideWidth.Test().Be(MergeLayoutPreference.MaximumSideWidth);
+            store.Saved.Last().MergeSideWidth.Test().Be(MergeLayoutPreference.MaximumSideWidth);
+            WidestIsTheResult(view);
+
+            // The arrow keys stop at the same cap, with either side folded too.
+            Click(window, Part<Control>(view, "IncomingHeader"));
+            Frame(window);
+            grip.Focus().Test().BeTrue();
+            Press(window, Key.Home);
+            view.SideWidth.Test().Be(MergeLayoutPreference.Default.MergeSideWidth);
+            for (var press = 0; press < 30; press++) Press(window, Key.Right);
+            Frame(window);
+            view.SideWidth.Test().Be(MergeLayoutPreference.MaximumSideWidth);
+            WidestIsTheResult(view);
+        }
+        finally { window.Close(); }
+
+        // A width remembered above the cap, such as one saved before it existed, loads at the cap.
+        store.Saved.Add(new MergeLayoutPreference(0.4, false, false));
+        var reopened = CreateWindow("dark", 1400, 800, store);
+        try
+        {
+            await OpenConflict(reopened, repo);
+            var view = Get<MergeEditorView>(reopened, "MergeEditor");
+            view.SideWidth.Test().Be(MergeLayoutPreference.MaximumSideWidth);
+            WidestIsTheResult(view);
+        }
+        finally { reopened.Close(); }
+
+        static void WidestIsTheResult(MergeEditorView view)
+        {
+            foreach (var side in new TextEditor[] { view.CurrentSide, view.IncomingSide })
+                if (side.IsEffectivelyVisible) view.Result.Bounds.Width.Test().BeGreaterThanOrEqualTo(side.Bounds.Width - 1);
         }
     }
 
@@ -296,7 +352,9 @@ public sealed class MergeEditorViewTests
             store.LoadMergeLayout().Test().Be(new MergeLayoutPreference(0.3, true, false));
             store.SaveWordWrap(false).Test().BeTrue();
             store.LoadMergeLayout().Test().Be(new MergeLayoutPreference(0.3, true, false));
-            // Out-of-range widths fall back to the default.
+            // A width above the cap loads at the cap; a value that is not a fraction falls back to the default.
+            File.WriteAllText(path, """{"WordWrap":false,"MergeSideWidth":0.4}""");
+            store.LoadMergeLayout().MergeSideWidth.Test().Be(MergeLayoutPreference.MaximumSideWidth);
             File.WriteAllText(path, """{"WordWrap":false,"MergeSideWidth":7,"MergeIncomingFolded":true}""");
             store.LoadMergeLayout().Test().Be(new MergeLayoutPreference(MergeLayoutPreference.Default.MergeSideWidth, false, true));
             File.WriteAllText(path, "invalid");
@@ -369,6 +427,23 @@ public sealed class MergeEditorViewTests
         var first = System.Runtime.InteropServices.Marshal.ReadByte(address); var green = System.Runtime.InteropServices.Marshal.ReadByte(address + 1);
         var third = System.Runtime.InteropServices.Marshal.ReadByte(address + 2);
         return pixels.Format == PixelFormat.Rgba8888 ? Color.FromRgb(first, green, third) : Color.FromRgb(third, green, first);
+    }
+
+    private static void Press(Window window, Key key)
+    {
+        window.KeyPress(key, RawInputModifiers.None, PhysicalKey.None, null);
+        window.KeyRelease(key, RawInputModifiers.None, PhysicalKey.None, null);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    // The hue of a colour in degrees, 0 to 360.
+    private static double Hue(Color color)
+    {
+        double r = color.R / 255d, g = color.G / 255d, b = color.B / 255d;
+        double max = Math.Max(r, Math.Max(g, b)), delta = max - Math.Min(r, Math.Min(g, b));
+        if (delta == 0) return 0;
+        var hue = max == r ? (g - b) / delta % 6 : max == g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+        return (hue * 60 + 360) % 360;
     }
 
     private static Color Resource(Window window, string key) => ((ISolidColorBrush)window.FindResource(window.ActualThemeVariant, key)!).Color;

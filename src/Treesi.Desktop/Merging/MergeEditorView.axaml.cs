@@ -112,7 +112,7 @@ public sealed partial class MergeEditorView : UserControl
         reading.Attach(CurrentEditor, () => false);
         reading.Attach(IncomingEditor, () => false);
         var layout = reading.MergeLayout;
-        _sideWidth = layout.MergeSideWidth;
+        _sideWidth = MergeLayoutPreference.SideWidthOf(layout.MergeSideWidth);
         _currentFolded = layout.MergeCurrentFolded; _incomingFolded = layout.MergeIncomingFolded;
         ApplyLayout();
     }
@@ -239,7 +239,8 @@ public sealed partial class MergeEditorView : UserControl
 
     /// <summary>
     /// Shares the width: each unfolded side <see cref="SideWidth"/>, the result the rest. A folded side becomes a strip,
-    /// and its share goes half to the result and half to the other side, or all to the result when both are folded.
+    /// and its share goes half to the result and half to the other side, or all to the result when both are folded. With
+    /// the side width capped at a third, the result is never narrower than a side in any of these cases.
     /// </summary>
     private void ApplyLayout()
     {

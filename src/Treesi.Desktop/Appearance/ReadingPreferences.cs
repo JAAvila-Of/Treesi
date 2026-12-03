@@ -46,5 +46,5 @@ internal sealed class ReadingPreferences(IReadingPreferenceStore? store)
     }
 
     private static MergeLayoutPreference Normalize(MergeLayoutPreference? layout) => layout is null ? MergeLayoutPreference.Default
-        : layout with { MergeSideWidth = MergeLayoutPreference.SideWidthOrDefault(layout.MergeSideWidth) };
+        : layout with { MergeSideWidth = MergeLayoutPreference.SideWidthOf(layout.MergeSideWidth) };
 }

@@ -8,14 +8,21 @@ namespace Treesi.Desktop.Appearance;
 /// </summary>
 public sealed record MergeLayoutPreference(double MergeSideWidth, bool MergeCurrentFolded, bool MergeIncomingFolded)
 {
-    public const double MinimumSideWidth = 0.1, MaximumSideWidth = 0.4;
+    /// <summary>
+    /// The narrowest side, and the widest: a third of the shared width, so the result is never narrower than a side
+    /// whichever sides are folded.
+    /// </summary>
+    public const double MinimumSideWidth = 0.1, MaximumSideWidth = 1d / 3;
 
     /// <summary>Each side a quarter, the result half, nothing folded.</summary>
     public static MergeLayoutPreference Default { get; } = new(0.25, false, false);
 
-    /// <summary>A usable side width: outside the allowed range, or not a number, it falls back to the default.</summary>
-    public static double SideWidthOrDefault(double? width) =>
-        width is { } value && double.IsFinite(value) && value is >= MinimumSideWidth and <= MaximumSideWidth ? value : Default.MergeSideWidth;
+    /// <summary>
+    /// A usable side width: a fraction outside the allowed range is brought inside it, and anything that is not a
+    /// fraction of the width falls back to the default.
+    /// </summary>
+    public static double SideWidthOf(double? width) =>
+        width is { } value && double.IsFinite(value) && value is > 0 and < 1 ? Math.Clamp(value, MinimumSideWidth, MaximumSideWidth) : Default.MergeSideWidth;
 }
 
 /// <summary>Reading preferences shared by every code viewer: whether long lines wrap, and the merge editor's layout.</summary>
@@ -37,13 +44,13 @@ public sealed class JsonReadingPreferenceStore(string? settingsPath = null) : IR
     public bool SaveWordWrap(bool wrap) => Write((Read() ?? new Preference(false, null, false, false)) with { WordWrap = wrap });
 
     public MergeLayoutPreference LoadMergeLayout() => Read() is { } saved
-        ? new(MergeLayoutPreference.SideWidthOrDefault(saved.MergeSideWidth), saved.MergeCurrentFolded, saved.MergeIncomingFolded)
+        ? new(MergeLayoutPreference.SideWidthOf(saved.MergeSideWidth), saved.MergeCurrentFolded, saved.MergeIncomingFolded)
         : MergeLayoutPreference.Default;
 
     public bool SaveMergeLayout(MergeLayoutPreference layout) =>
         Write((Read() ?? new Preference(false, null, false, false)) with
         {
-            MergeSideWidth = MergeLayoutPreference.SideWidthOrDefault(layout.MergeSideWidth),
+            MergeSideWidth = MergeLayoutPreference.SideWidthOf(layout.MergeSideWidth),
             MergeCurrentFolded = layout.MergeCurrentFolded,
             MergeIncomingFolded = layout.MergeIncomingFolded
         });

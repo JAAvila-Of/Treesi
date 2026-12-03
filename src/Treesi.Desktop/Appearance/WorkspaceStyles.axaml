@@ -56,7 +56,7 @@
           <SolidColorBrush x:Key="Merge.ConflictMarker">#DC5F6B</SolidColorBrush>
           <SolidColorBrush x:Key="Merge.ChangeBackground">#EFE5FC</SolidColorBrush>
           <SolidColorBrush x:Key="Merge.ChangeAppliedBackground">#F7F2FD</SolidColorBrush>
-          <SolidColorBrush x:Key="Merge.ChangeMarker">#A387DE</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeMarker">#A783E0</SolidColorBrush>
           <SolidColorBrush x:Key="Merge.DeletionRule">#A4A6AE</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Keyword">#52318C</SolidColorBrush>
           <SolidColorBrush x:Key="Code.String">#70451A</SolidColorBrush>
@@ -148,9 +148,9 @@
           <!-- Merge editor: red for unresolved conflicts, purple for one side's change (blue stays for interaction), grey for removed lines. -->
           <SolidColorBrush x:Key="Merge.ConflictBackground">#47232B</SolidColorBrush>
           <SolidColorBrush x:Key="Merge.ConflictMarker">#D25A66</SolidColorBrush>
-          <SolidColorBrush x:Key="Merge.ChangeBackground">#382E5C</SolidColorBrush>
-          <SolidColorBrush x:Key="Merge.ChangeAppliedBackground">#29263D</SolidColorBrush>
-          <SolidColorBrush x:Key="Merge.ChangeMarker">#8C73D6</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeBackground">#42305E</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeAppliedBackground">#2D2638</SolidColorBrush>
+          <SolidColorBrush x:Key="Merge.ChangeMarker">#9B70E0</SolidColorBrush>
           <SolidColorBrush x:Key="Merge.DeletionRule">#6F6F78</SolidColorBrush>
           <SolidColorBrush x:Key="Code.Keyword">#CBB9FF</SolidColorBrush>
           <SolidColorBrush x:Key="Code.String">#E9CD98</SolidColorBrush>
