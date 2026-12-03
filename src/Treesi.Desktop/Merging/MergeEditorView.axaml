@@ -60,11 +60,12 @@
       <Border x:Name="ResultHeader" Grid.Column="2" Classes="merge-pane-header-static">
         <TextBlock x:Name="ResultHeaderText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
       </Border>
-      <local:CodeEditor x:Name="ResultEditor" LineNumbersForeground="{DynamicResource Text.Subtle}" Grid.Column="2" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Merge result" Margin="0,0,12,0" />
-      <local:DiffOverviewRuler x:Name="ResultRuler" Grid.Column="2" Grid.Row="1" Width="12" HorizontalAlignment="Right" Background="{DynamicResource Diff.Canvas}" />
+      <local:CodeEditor x:Name="ResultEditor" LineNumbersForeground="{DynamicResource Text.Subtle}" Grid.Column="2" Grid.Row="1" ShowLineNumbers="False" FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="13" Background="{DynamicResource Diff.Canvas}" Foreground="{DynamicResource Text.Primary}" Padding="0,8,0,16" WordWrap="False" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Merge result" />
 
       <Border x:Name="IncomingChannelHeader" Grid.Column="3" Classes="merge-channel-header" />
-      <merging:MergeGutter x:Name="IncomingGutter" Grid.Column="3" Grid.Row="1" Side="Incoming" />
+      <!-- The result's overview sits outside its star column, so the result's code keeps its whole share. -->
+      <local:DiffOverviewRuler x:Name="ResultRuler" Grid.Column="3" Grid.Row="1" Width="12" HorizontalAlignment="Left" Background="{DynamicResource Diff.Canvas}" />
+      <merging:MergeGutter x:Name="IncomingGutter" Grid.Column="3" Grid.Row="1" Side="Incoming" Margin="12,0,0,0" />
       <Border x:Name="IncomingGrip" Grid.Column="3" Grid.RowSpan="2" Classes="merge-grip" HorizontalAlignment="Right"
               AutomationProperties.Name="Resize the incoming side" ToolTip.Tip="Drag to resize the sides; arrow keys adjust; double-click resets">
         <Border HorizontalAlignment="Right" />

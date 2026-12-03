@@ -41,12 +41,17 @@ internal sealed class IndentGuideLayout
     private readonly Dictionary<int, int> _depths = [];
     private IndentUnit? _unit;
 
-    public IndentGuideLayout(TextDocument document, IIndentRowSource? rows, int tabSize)
+    /// <param name="unit">The unit already inferred for this text, kept across small edits so typing never samples again.</param>
+    public IndentGuideLayout(TextDocument document, IIndentRowSource? rows, int tabSize, IndentUnit? unit = null)
     {
         _document = document;
         _rows = rows;
         _tabSize = Math.Max(1, tabSize);
+        _unit = unit;
     }
+
+    /// <summary>The unit, once it has been inferred or given.</summary>
+    public IndentUnit? KnownUnit => _unit;
 
     public int RowsMeasured { get; private set; }
 

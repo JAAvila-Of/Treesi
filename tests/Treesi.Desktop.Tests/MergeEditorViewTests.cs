@@ -100,12 +100,11 @@ public sealed class MergeEditorViewTests
             var view = Get<MergeEditorView>(window, "MergeEditor");
             view.CurrentFolded.Test().BeFalse();
             view.IncomingFolded.Test().BeFalse();
-            // The result pane is its editor and the overview ruler beside it.
-            var result = ResultPane(view);
+            var result = view.Result.Bounds.Width;
             Math.Abs(result - 2 * view.CurrentSide.Bounds.Width).Test().BeLessThanOrEqualTo(4);
             Math.Abs(result - 2 * view.IncomingSide.Bounds.Width).Test().BeLessThanOrEqualTo(4);
-            // The channels between the panes stay narrow so the code keeps the width, even with two 16 px actions each.
-            (view.CurrentSide.Bounds.Width + result + view.IncomingSide.Bounds.Width).Test().BeGreaterThan(view.Bounds.Width * 0.83);
+            // The channels between the panes stay narrow so the code keeps the width.
+            (view.CurrentSide.Bounds.Width + result + view.IncomingSide.Bounds.Width).Test().BeGreaterThan(view.Bounds.Width * 0.85);
         }
         finally { window.Close(); }
     }
@@ -239,7 +238,7 @@ public sealed class MergeEditorViewTests
         static void WidestIsTheResult(MergeEditorView view)
         {
             foreach (var side in new TextEditor[] { view.CurrentSide, view.IncomingSide })
-                if (side.IsEffectivelyVisible) ResultPane(view).Test().BeGreaterThanOrEqualTo(side.Bounds.Width - 1);
+                if (side.IsEffectivelyVisible) view.Result.Bounds.Width.Test().BeGreaterThanOrEqualTo(side.Bounds.Width - 1);
         }
     }
 
@@ -490,8 +489,6 @@ public sealed class MergeEditorViewTests
     internal static T Get<T>(Window window, string name) where T : Control => window.FindControl<T>(name)!;
 
     internal static T Part<T>(UserControl view, string name) where T : Control => view.FindControl<T>(name)!;
-
-    private static double ResultPane(MergeEditorView view) => view.Result.Bounds.Width + Part<Control>(view, "ResultRuler").Bounds.Width;
 
     // Keeps the merge layout in memory, so a second window reads what the first one saved.
     internal sealed class MergeStore : IReadingPreferenceStore

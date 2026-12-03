@@ -258,8 +258,8 @@ public sealed partial class MergeEditorView : UserControl
         foreach (var control in new Control[] { IncomingHeader, IncomingEditor, IncomingChannelHeader, IncomingGutter, IncomingGrip }) control.IsVisible = !_incomingFolded;
         CurrentFoldStrip.IsVisible = _currentFolded;
         IncomingFoldStrip.IsVisible = _incomingFolded;
-        // The channels number the result; with both folded the result numbers its own lines.
-        ResultEditor.ShowLineNumbers = _currentFolded && _incomingFolded;
+        // The channel on the result's left numbers it; with the current side folded the result numbers its own lines.
+        ResultEditor.ShowLineNumbers = _currentFolded;
     }
 
     private static (double Current, double Result, double Incoming) Weights(double side, bool currentFolded, bool incomingFolded)
@@ -321,7 +321,7 @@ public sealed partial class MergeEditorView : UserControl
     private double? SideFraction(MergeSide side, double pixels)
     {
         var fixedWidth = 0d;
-        foreach (var control in new Control[] { CurrentGutter, IncomingGutter, CurrentFoldStrip, IncomingFoldStrip })
+        foreach (var control in new Control[] { CurrentGutter, IncomingGutter, CurrentFoldStrip, IncomingFoldStrip, ResultRuler })
             if (control.IsVisible) fixedWidth += control.Bounds.Width;
         var shared = MergePanes.Bounds.Width - fixedWidth;
         if (shared <= 0) return null;

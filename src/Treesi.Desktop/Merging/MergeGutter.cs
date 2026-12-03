@@ -2,6 +2,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using AvaloniaEdit;
@@ -14,8 +15,8 @@ namespace Treesi.Desktop.Merging;
 public enum MergeAction { Take, Discard, Revert }
 
 /// <summary>
-/// The channel between one side of the merge editor and its result. It shows both panes' line numbers next to their
-/// code and joins each region across them with a band in the region's colours, following both editors as they scroll
+/// The channel between one side of the merge editor and its result. It shows line numbers next to the code, the
+/// current side's and the result's in the channel on the result's left and the incoming side's in the other, and joins each region across them with a band in the region's colours, following both editors as they scroll
 /// and wrap. Panes keep their own lines, so a band runs between ranges of different heights, narrowing to an insertion
 /// point where a pane has no rows. Between the numbers sit the region's actions: » or « takes the side, × discards it
 /// and ✓ marks what is applied, reverting it on click; a conflict the word merge resolved shows ✦ instead of ✓. The actions are buttons, so they take focus and have names, and
@@ -50,6 +51,11 @@ public sealed class MergeGutter : Control
     }
 
     private double NumberWidth => NumberPadding * 2 + _digits * CharacterWidth;
+
+    // The result's line numbers are shown once, in the channel on its left; the incoming channel numbers only its side.
+    private bool NumbersResult => Side == MergeSide.Current;
+
+    private double LeftEdge => NumbersResult ? NumberWidth : 0;
 
     private TextEditor? SideEditor => Side == MergeSide.Current ? _left : _right;
 
@@ -123,10 +129,15 @@ public sealed class MergeGutter : Control
         _ => automatic ? "✦" : "✓"
     };
 
-    // Gives each region on screen its actions, reusing the buttons already made, and hides the rest.
+    /// <summary>Raised when the focused action went away and no other action of its region is left to take the focus.</summary>
+    public event Action? FocusReleased;
+
+    // Gives each region on screen its actions. A button keeps standing for the same region and action while that action
+    // is offered, so a focused glyph never turns into another region's glyph under the keyboard; a focused glyph whose
+    // action went away hands the focus to another action of its region, or releases it.
     private void PlaceActions()
     {
-        var used = 0;
+        var slots = new List<Slot>();
         if (_session is { } session && _layout is { } layout && SideEditor?.TextArea.TextView is { VisualLinesValid: true } view && view.VisualLines.Count > 0)
         {
             var firstRow = view.VisualLines[0].FirstDocumentLine.LineNumber;
@@ -139,18 +150,40 @@ public sealed class MergeGutter : Control
                 if (run.Start + Math.Max(run.Count, 1) - 1 < firstRow || run.Start > lastRow + 1) continue;
                 var column = 0;
                 foreach (var (action, automatic) in Actions(session.Regions[index], Side))
-                    Assign(used++, new Slot(index, action, ActionName(action, Side), automatic, column++));
+                    slots.Add(new Slot(index, action, ActionName(action, Side), automatic, column++));
             }
         }
-        for (var index = used; index < _buttons.Count; index++) _buttons[index].IsVisible = false;
+        var focused = _buttons.FirstOrDefault(button => button.IsFocused);
+        var wanted = slots.Select(slot => slot.Key).ToHashSet();
+        var kept = new Dictionary<(int, MergeAction), Button>();
+        foreach (var button in _buttons)
+            if (button.IsVisible && button.Tag is Slot slot && wanted.Contains(slot.Key)) kept.TryAdd(slot.Key, button);
+        // A focused button whose action went away is not reused for another one.
+        var free = new Queue<Button>(_buttons.Where(button => !kept.ContainsValue(button) && button != focused));
+        var order = 0;
+        foreach (var slot in slots)
+        {
+            if (!kept.TryGetValue(slot.Key, out var button)) button = free.Count > 0 ? free.Dequeue() : CreateButton();
+            Assign(button, slot, order++);
+        }
+        foreach (var button in free) button.IsVisible = false;
+        if (focused is not null && !kept.ContainsValue(focused))
+        {
+            focused.IsVisible = false;
+            var region = (focused.Tag as Slot)?.Region;
+            var next = _buttons.Where(button => button.IsVisible && button.Tag is Slot slot && slot.Region == region)
+                .OrderBy(button => ((Slot)button.Tag!).Column).FirstOrDefault();
+            if (next is not null) next.Focus(NavigationMethod.Tab);
+            else FocusReleased?.Invoke();
+        }
         InvalidateArrange();
     }
 
-    private void Assign(int position, Slot slot)
+    private void Assign(Button button, Slot slot, int order)
     {
-        if (position == _buttons.Count) _buttons.Add(CreateButton());
-        var button = _buttons[position];
         button.IsVisible = true;
+        // Tab moves through the glyphs in file order, whichever buttons they reuse.
+        KeyboardNavigation.SetTabIndex(button, order);
         if (Equals(button.Tag, slot)) return;
         button.Tag = slot;
         button.Content = Glyph(slot.Action, Side, slot.Automatic);
@@ -166,6 +199,7 @@ public sealed class MergeGutter : Control
         button.Click += OnActionClick;
         VisualChildren.Add(button);
         LogicalChildren.Add(button);
+        _buttons.Add(button);
         return button;
     }
 
@@ -178,7 +212,7 @@ public sealed class MergeGutter : Control
     protected override Size MeasureOverride(Size availableSize)
     {
         foreach (var button in _buttons) button.Measure(new Size(GlyphSize, GlyphSize));
-        return new(NumberWidth * 2 + ConnectorWidth, 0);
+        return new(NumberWidth * (NumbersResult ? 2 : 1) + ConnectorWidth, 0);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -198,8 +232,8 @@ public sealed class MergeGutter : Control
             var y = run.Count > 0 ? top + (Math.Min(lineHeight, bottom - top) - GlyphSize) / 2 : top - GlyphSize / 2;
             if (y < 0 && bottom - GlyphSize > 0) y = Math.Min(0, bottom - GlyphSize);
             var x = Side == MergeSide.Current
-                ? NumberWidth + Inset + slot.Column * (GlyphSize + Gap)
-                : NumberWidth + ConnectorWidth - Inset - GlyphSize - slot.Column * (GlyphSize + Gap);
+                ? LeftEdge + Inset + slot.Column * (GlyphSize + Gap)
+                : LeftEdge + ConnectorWidth - Inset - GlyphSize - slot.Column * (GlyphSize + Gap);
             button.Arrange(new Rect(Math.Round(x), Math.Round(y), GlyphSize, GlyphSize));
         }
         return finalSize;
@@ -217,7 +251,7 @@ public sealed class MergeGutter : Control
         var sideIsLeft = Side == MergeSide.Current;
         var sidePane = sideIsLeft ? MergePane.Current : MergePane.Incoming;
         var sideRows = layout.Side(Side);
-        var leftEdge = NumberWidth; var rightEdge = NumberWidth + ConnectorWidth;
+        var leftEdge = LeftEdge; var rightEdge = LeftEdge + ConnectorWidth;
         for (var index = 0; index < session.Regions.Count; index++)
         {
             var state = session.Regions[index];
@@ -241,7 +275,9 @@ public sealed class MergeGutter : Control
         }
         var typeface = new Typeface(_left.FontFamily);
         var numbers = Brush("Text.Subtle");
-        ConnectorDrawing.Numbers(context, this, left, typeface, numbers, row => Number(left, row), text => NumberWidth - NumberPadding - text.Width);
+        // The incoming channel's left pane is the result, numbered by the channel on the result's other side.
+        if (Side == MergeSide.Current)
+            ConnectorDrawing.Numbers(context, this, left, typeface, numbers, row => Number(left, row), text => NumberWidth - NumberPadding - text.Width);
         ConnectorDrawing.Numbers(context, this, right, typeface, numbers, row => Number(right, row), _ => rightEdge + NumberPadding);
     }
 
@@ -266,5 +302,8 @@ public sealed class MergeGutter : Control
     }
 
     /// <summary>What a reused button stands for: its region, action and place in the row of glyphs.</summary>
-    private sealed record Slot(int Region, MergeAction Action, string Name, bool Automatic, int Column);
+    private sealed record Slot(int Region, MergeAction Action, string Name, bool Automatic, int Column)
+    {
+        public (int, MergeAction) Key => (Region, Action);
+    }
 }

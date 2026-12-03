@@ -25,12 +25,21 @@ internal sealed class IndentGuideRenderer : IBackgroundRenderer
     private int _layoutTabSize;
     private ActiveGuide? _active;
     private bool _activeStale = true;
+    private IndentUnit? _keptUnit;
+
+    /// <summary>Edits up to this many characters keep the inferred indentation unit; larger ones, such as new text, infer it again.</summary>
+    internal const int SmallEdit = 4_096;
 
     public IndentGuideRenderer(CodeEditor editor)
     {
         _editor = editor;
-        editor.TextChanged += (_, _) => Invalidate();
-        editor.TextArea.DocumentChanged += (_, _) => Invalidate();
+        editor.Document.Changed += OnTextChanged;
+        editor.TextArea.DocumentChanged += (_, args) =>
+        {
+            if (args.OldDocument is { } old) old.Changed -= OnTextChanged;
+            if (args.NewDocument is { } document) document.Changed += OnTextChanged;
+            Invalidate();
+        };
         editor.OptionChanged += (_, args) =>
         {
             if (args.PropertyName is null or nameof(TextEditorOptions.IndentationSize)) Invalidate();
@@ -53,7 +62,9 @@ internal sealed class IndentGuideRenderer : IBackgroundRenderer
             var tabSize = _editor.Options.IndentationSize;
             if (_layout is null || !ReferenceEquals(document, _layoutDocument) || !ReferenceEquals(_editor.Rows, _layoutRows) || tabSize != _layoutTabSize)
             {
-                _layout = new IndentGuideLayout(document, _editor.Rows, tabSize);
+                var sameSource = ReferenceEquals(document, _layoutDocument) && ReferenceEquals(_editor.Rows, _layoutRows) && tabSize == _layoutTabSize;
+                _layout = new IndentGuideLayout(document, _editor.Rows, tabSize, sameSource ? _keptUnit : null);
+                _keptUnit = null;
                 _layoutDocument = document; _layoutRows = _editor.Rows; _layoutTabSize = tabSize;
                 _activeStale = true;
             }
@@ -61,9 +72,18 @@ internal sealed class IndentGuideRenderer : IBackgroundRenderer
         }
     }
 
+    // Typing keeps the indentation unit, so a key in a long file never samples its rows again; a whole new text does.
+    private void OnTextChanged(object? sender, DocumentChangeEventArgs args)
+    {
+        var kept = args.InsertionLength + args.RemovalLength <= SmallEdit ? _layout?.KnownUnit ?? _keptUnit : null;
+        Invalidate();
+        _keptUnit = kept;
+    }
+
     /// <summary>Drops the current layout, for example because the rows' content starts changed, and repaints.</summary>
     public void Invalidate()
     {
+        _keptUnit = null;
         _layout = null;
         _activeStale = true;
         Repaint();

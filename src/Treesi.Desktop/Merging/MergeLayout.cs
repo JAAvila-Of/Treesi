@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Treesi.Domain;
 
 namespace Treesi.Desktop.Merging;
@@ -66,25 +67,30 @@ public sealed class MergeLayout
         var row = 1;
         foreach (var text in texts)
         {
-            var count = Lines(text);
+            var count = CachedLines(text);
             runs.Add(new MergeRows(row, count));
             row += count;
         }
         return [.. runs];
     }
 
+    // Sessions derived from one another share the texts of every region they did not change, so each text is counted
+    // once: a hand edit in a large file counts only the region it changed.
+    private static readonly ConditionalWeakTable<string, StrongBox<int>> Counted = new();
+
+    private static int CachedLines(string text) =>
+        text.Length < 256 ? Lines(text) : Counted.GetValue(text, static key => new StrongBox<int>(Lines(key))).Value;
+
     /// <summary>Lines in a run of whole lines, counting CR LF, LF and a lone CR as breaks the way the editor does; a last line without a break counts too.</summary>
     internal static int Lines(string text)
     {
         var count = 0;
-        for (var index = 0; index < text.Length; index++)
+        var rest = text.AsSpan();
+        while (rest.IndexOfAny('\r', '\n') is var found and >= 0)
         {
-            if (text[index] == '\n') count++;
-            else if (text[index] == '\r')
-            {
-                count++;
-                if (index + 1 < text.Length && text[index + 1] == '\n') index++;
-            }
+            count++;
+            var crlf = rest[found] == '\r' && found + 1 < rest.Length && rest[found + 1] == '\n';
+            rest = rest[(found + (crlf ? 2 : 1))..];
         }
         return text.Length > 0 && text[^1] is not ('\n' or '\r') ? count + 1 : count;
     }

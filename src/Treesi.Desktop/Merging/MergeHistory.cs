@@ -15,13 +15,29 @@ public sealed class MergeHistory
     /// <summary>The oldest steps are forgotten past this many, so a long session keeps a bounded number of texts.</summary>
     public const int Limit = 500;
 
+    /// <summary>
+    /// The most result characters the steps keep together by default, 32 Mi characters. Each step holds its own result
+    /// text, so a large file reaches this long before <see cref="Limit"/>; the oldest steps are forgotten first.
+    /// </summary>
+    public const long DefaultCharacterLimit = 32L * 1024 * 1024;
+
     private readonly LinkedList<MergeSession> _undo = new();
     private readonly Stack<MergeSession> _redo = new();
     private readonly TimeProvider _clock;
+    private readonly long _characterLimit;
+    private long _characters;
     private int? _typingRegion;
     private DateTimeOffset _typedAt;
 
-    public MergeHistory(TimeProvider? clock = null) => _clock = clock ?? TimeProvider.System;
+    public MergeHistory(TimeProvider? clock = null, long characterLimit = DefaultCharacterLimit)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(characterLimit);
+        _clock = clock ?? TimeProvider.System;
+        _characterLimit = characterLimit;
+    }
+
+    /// <summary>The result characters held by the steps that can be undone or redone.</summary>
+    public long Characters => _characters;
 
     /// <summary>The session the history stands on, or null before <see cref="Reset"/>.</summary>
     public MergeSession? Current { get; private set; }
@@ -35,6 +51,7 @@ public sealed class MergeHistory
     {
         ArgumentNullException.ThrowIfNull(session);
         _undo.Clear(); _redo.Clear();
+        _characters = 0;
         Current = session;
         _typingRegion = null;
     }
@@ -57,7 +74,7 @@ public sealed class MergeHistory
         var now = _clock.GetUtcNow();
         if (_typingRegion == region && now - _typedAt <= TypingBurst && _undo.Count > 0)
         {
-            _redo.Clear();
+            ClearRedo();
             Current = session;
         }
         else
@@ -74,6 +91,7 @@ public sealed class MergeHistory
         if (_undo.Last is not { } previous || Current is not { } current) return null;
         _undo.RemoveLast();
         _redo.Push(current);
+        _characters += current.Result.Length - previous.Value.Result.Length;
         _typingRegion = null;
         return Current = previous.Value;
     }
@@ -83,18 +101,31 @@ public sealed class MergeHistory
     {
         if (_redo.Count == 0 || Current is not { } current) return null;
         _undo.AddLast(current);
+        var next = _redo.Pop();
+        _characters += current.Result.Length - next.Result.Length;
         _typingRegion = null;
-        return Current = _redo.Pop();
+        return Current = next;
     }
 
     private void Record(MergeSession session)
     {
-        _redo.Clear();
+        ClearRedo();
         if (Current is { } current)
         {
             _undo.AddLast(current);
-            if (_undo.Count > Limit) _undo.RemoveFirst();
+            _characters += current.Result.Length;
+            while (_undo.First is { } oldest && (_undo.Count > Limit || _characters > _characterLimit))
+            {
+                _characters -= oldest.Value.Result.Length;
+                _undo.RemoveFirst();
+            }
         }
         Current = session;
+    }
+
+    private void ClearRedo()
+    {
+        foreach (var step in _redo) _characters -= step.Result.Length;
+        _redo.Clear();
     }
 }

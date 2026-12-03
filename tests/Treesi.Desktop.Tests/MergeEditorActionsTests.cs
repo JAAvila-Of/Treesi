@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
+using Treesi.Application;
 using Treesi.Desktop.Merging;
 using Treesi.Domain;
 using Treesi.Tests;
@@ -388,6 +389,210 @@ public sealed class MergeEditorActionsTests
         MergeEditorView.Touched(spans, 4, 2).Test().Be((2, 3));
         // Appending at the very end belongs to the last region.
         MergeEditorView.Touched(spans, 6, 0).Test().Be((3, 3));
+        // An empty region that takes text typed at its place, such as an unresolved conflict without rows, gets it.
+        MergeEditorView.Touched(spans, 2, 0, index => index == 1).Test().Be((1, 1));
+        MergeEditorView.Touched(spans, 2, 1, index => index == 1).Test().Be((2, 2));
+        (int, int)[] trailing = [(0, 2), (2, 0)];
+        MergeEditorView.Touched(trailing, 2, 0, index => index == 1).Test().Be((1, 1));
+        MergeEditorView.Touched(trailing, 2, 0).Test().Be((0, 0));
+    }
+
+    [AvaloniaTest]
+    public void RemovingARegionsLastLineBreakKeepsRegionsWhole()
+    {
+        foreach (var lineBreak in new[] { "\n", "\r\n" })
+            foreach (var key in new[] { Key.Back, Key.Delete })
+            {
+                string Lines(params string[] lines) => string.Concat(lines.Select(line => line + lineBreak));
+                var model = new MergeModel([
+                    new MergeRegion(MergeRegionKind.Unchanged, Lines("one", "two"), Lines("one", "two"), Lines("one", "two")),
+                    new MergeRegion(MergeRegionKind.Conflict, Lines("base"), Lines("current"), Lines("incoming")),
+                    new MergeRegion(MergeRegionKind.Unchanged, Lines("end"), Lines("end"), Lines("end"))], MergeSourceMode.Exact);
+                var (window, view) = Standalone(model);
+                try
+                {
+                    // Backspace at the conflict's first column, or Delete at the end of the line before it, joins two lines.
+                    var conflictStart = view.Session.Spans[1].Start;
+                    Focus(window, view, key == Key.Back ? conflictStart : conflictStart - lineBreak.Length);
+                    Chord(window, key, RawInputModifiers.None);
+                    (view.Result.Text == Lines("one", "twobase", "end")).Test().BeTrue();
+                    (view.Session.Result == view.Result.Text).Test().BeTrue();
+                    // Every region still starts at a line start, and the rows the layout counts are the editor's lines.
+                    foreach (var (start, _) in view.Session.Spans)
+                        (start == 0 || view.Result.Text[start - 1] == '\n').Test().BeTrue();
+                    var last = view.Layout.Result[^1];
+                    (last.Start + last.Count).Test().Be(view.Result.Document.LineCount);
+                    view.Session.Regions.Count.Test().Be(2);
+                    view.Session.Regions[0].Status.Test().Be(MergeRegionStatus.Edited);
+                    (view.Session.Regions[1].Text == Lines("end")).Test().BeTrue();
+                }
+                finally { window.Close(); }
+            }
+    }
+
+    [AvaloniaTest]
+    public void TypingAtAConflictWithoutRowsResolvesIt()
+    {
+        // Both sides added a line at the same place, once inside the file and once at its end: neither conflict has rows.
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "first\n", "first\n", "first\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "current\n", "incoming\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "last\n", "last\n", "last\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "current tail\n", "incoming tail\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            view.Result.TextArea.Focus();
+            foreach (var (conflict, typed) in new[] { (1, "chosen\n"), (3, "tail\n") })
+            {
+                // The next-change key puts the caret at the conflict's place, where typing resolves it.
+                view.Navigate(1);
+                view.Result.CaretOffset.Test().Be(view.Session.Spans[conflict].Start);
+                window.KeyTextInput(typed);
+                Frame(window);
+                view.Session.Regions[conflict].Status.Test().Be(MergeRegionStatus.Edited);
+                (view.Session.Regions[conflict].Text == typed).Test().BeTrue();
+            }
+            (view.Session.Regions[2].Text == "last\n").Test().BeTrue();
+            view.Session.Regions[2].Status.Test().Be(MergeRegionStatus.Unchanged);
+            (view.Result.Text == "first\nchosen\nlast\ntail\n").Test().BeTrue();
+            view.Session.IsComplete.Test().BeTrue();
+            Part<Button>(view, "ApplyMergeButton").IsEnabled.Test().BeTrue();
+        }
+        finally { window.Close(); }
+
+        // A last line without a break, then a conflict without rows: typing on that line leaves the conflict alone.
+        var unterminated = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "last", "last", "last"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "current\n", "incoming\n")], MergeSourceMode.Exact);
+        (window, view) = Standalone(unterminated);
+        try
+        {
+            Focus(window, view, 2);
+            window.KeyTextInput("x");
+            Frame(window);
+            (view.Result.Text == "laxst").Test().BeTrue();
+            view.Session.Regions.Count.Test().Be(2);
+            view.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Pending);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AFocusedGlyphNeverActsOnAnotherRegion()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var first = Conflicts(view)[0];
+            var discard = Action(view, MergeSide.Current, first, "Discard current");
+            discard.Focus(NavigationMethod.Tab).Test().BeTrue();
+            var before = view.Session.Regions.ToArray();
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            view.Session.Regions[first].Discarded.Test().BeSequenceEqualTo([MergeSide.Current]);
+            // The discarded side's × is gone; the keyboard stays on this conflict, on its take arrow.
+            var focused = TopLevel.GetTopLevel(view)!.FocusManager!.GetFocusedElement() as Button;
+            focused.Test().NotBeNull();
+            Avalonia.Automation.AutomationProperties.GetName(focused!).Test().Be("Take current");
+            focused.Test().BeSameAs(Action(view, MergeSide.Current, first, "Take current"));
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            for (var index = 0; index < before.Length; index++)
+                if (index != first) view.Session.Regions[index].Test().BeSameAs(before[index]);
+            view.Session.Regions[first].Taken.Test().BeSequenceEqualTo([MergeSide.Current]);
+        }
+        finally { window.Close(); }
+    }
+
+    [Test]
+    public void HistoryKeepsABoundedNumberOfCharacters()
+    {
+        var model = new MergeModel([new MergeRegion(MergeRegionKind.Conflict, "base\n", "current\n", "incoming\n")], MergeSourceMode.Exact);
+        var start = MergeSession.Start(model);
+        var history = new MergeHistory(characterLimit: 20);
+        history.Reset(start);
+        // Each step keeps its result text, so only the newest steps that fit in the limit stay.
+        var sessions = Enumerable.Range(1, 6).Select(count => start.Edit(0, 0, new string('x', 7) + "\n")).ToArray();
+        foreach (var session in sessions) history.Push(session);
+        history.Characters.Test().BeLessThanOrEqualTo(20);
+        history.Undo().Test().BeSameAs(sessions[^2]);
+        history.Undo().Test().BeSameAs(sessions[^3]);
+        history.Undo().Test().BeNull();
+        history.Redo().Test().BeSameAs(sessions[^2]);
+        history.Characters.Test().BeLessThanOrEqualTo(20);
+    }
+
+    [AvaloniaTest]
+    public void TypingInALargeConflictedFileStaysResponsive()
+    {
+        // About 2 MB: a thousand stretches of forty unchanged lines, each followed by a conflict.
+        var regions = new List<MergeRegion>();
+        for (var block = 0; block < 1000; block++)
+        {
+            var unchanged = string.Concat(Enumerable.Range(0, 40).Select(line => $"        public int Value{block}_{line}() => {line}; // padding padding\n"));
+            regions.Add(new MergeRegion(MergeRegionKind.Unchanged, unchanged, unchanged, unchanged));
+            regions.Add(new MergeRegion(MergeRegionKind.Conflict, $"    var rate{block} = 0.21m;\n", $"    var rate{block} = 0.19m;\n", $"    var rate{block} = 0.25m;\n"));
+        }
+        var (window, view) = Standalone(new MergeModel(regions, MergeSourceMode.Exact));
+        try
+        {
+            view.Result.Text.Length.Test().BeGreaterThan(2_000_000);
+            var conflict = 1001;
+            Focus(window, view, view.Session.Spans[conflict].Start + 4);
+            window.KeyTextInput("w");
+            // The merge's share of a key: the change reaches the document, which maps it to regions, rebuilds the
+            // session and its layout, and repaints the decorations, channels, overview and toolbar.
+            var handling = new List<double>();
+            for (var key = 0; key < 9; key++)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                view.Result.Document.Insert(view.Result.CaretOffset, "x");
+                handling.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            // The whole key, including the editor's own input handling and a layout pass, for the record.
+            var keys = new List<double>();
+            for (var key = 0; key < 9; key++)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                window.KeyTextInput("y");
+                keys.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            TestContext.Out.WriteLine($"Merge handling per key (ms): {Join(handling)}; whole key (ms): {Join(keys)}");
+            Median(handling).Test().BeLessThan(KeystrokeBudgetMilliseconds);
+            view.Session.Regions[conflict].Status.Test().Be(MergeRegionStatus.Edited);
+            (view.Session.Result == view.Result.Text).Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
+    // What the merge may add to one key, measured headless on a 2 MB file with a thousand conflicts.
+    private const double KeystrokeBudgetMilliseconds = 50;
+
+    private static double Median(List<double> values) => values.Order().ElementAt(values.Count / 2);
+
+    private static string Join(List<double> values) =>
+        string.Join(", ", values.Select(value => value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)));
+
+    // A merge editor in a window of its own, showing a model built in memory.
+    private static (Window Window, MergeEditorView View) Standalone(MergeModel model)
+    {
+        var view = new MergeEditorView();
+        var window = new Window { Width = 1400, Height = 800, Content = view };
+        window.Show();
+        var side = new MergeSideInfo("main", "refs/heads/main", "1111111aaaaaaa", "Subject", "Author", "2026-01-01");
+        view.Show(new ConflictModel("src/File.cs", RepositoryOperationKind.Merge, model, side, side with { Label = "topic", CommitId = "2222222bbbbbbb" },
+            new ConflictFingerprint("head", "index", "working")), MergeSession.Start(model));
+        Frame(window);
+        return (window, view);
+    }
+
+    private static void Focus(Window window, MergeEditorView view, int offset)
+    {
+        Frame(window);
+        view.Result.TextArea.Focus().Test().BeTrue();
+        view.Result.CaretOffset = offset;
     }
 
     private static string Counter(MergeEditorView view) => Part<TextBlock>(view, "MergeCounter").Text!;

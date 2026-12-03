@@ -63,6 +63,9 @@ public sealed partial class MergeEditorView
         ResultEditor.TextArea.Caret.PositionChanged += (_, _) => FollowCaret();
         CurrentGutter.ActionInvoked += (region, action) => Act(region, action, MergeSide.Current);
         IncomingGutter.ActionInvoked += (region, action) => Act(region, action, MergeSide.Incoming);
+        // A glyph that went away with its action hands the keyboard to the result, never to another region's glyph.
+        CurrentGutter.FocusReleased += () => ResultEditor.TextArea.Focus();
+        IncomingGutter.FocusReleased += () => ResultEditor.TextArea.Focus();
         MergePreviousButton.Click += (_, _) => Navigate(-1);
         MergeNextButton.Click += (_, _) => Navigate(1);
         ReapplyCurrentButton.Click += (_, _) => Apply(_session.Reapply(MergeSide.Current));
@@ -202,22 +205,59 @@ public sealed partial class MergeEditorView
     {
         if (_settingResult || Model is null || _session.Regions.Count == 0) return;
         var spans = _session.Spans;
-        var (first, last) = Touched(spans, args.Offset, args.RemovalLength);
-        var start = spans[first].Start;
-        var length = spans[last].Start + spans[last].Length - start + args.InsertionLength - args.RemovalLength;
-        var next = _session.Edit(first, last, ResultEditor.Document.GetText(start, length));
+        var (first, last) = Touched(spans, args.Offset, args.RemovalLength, index => _session.Regions[index].Status == MergeRegionStatus.Pending);
+        var (start, end) = Whole(ResultEditor.Document, spans, ref first, ref last, args.InsertionLength - args.RemovalLength);
+        var next = _session.Edit(first, last, ResultEditor.Document.GetText(start, end - start));
         _history.Type(next, first);
         Present(next, typed: true);
     }
 
     /// <summary>
-    /// The first and last regions a change of the result touches, from the character spans of the regions. Text typed
-    /// at the start of a line belongs to that line's region, never to an empty region before it; text added at the very
-    /// end belongs to the last region with text.
+    /// Widens an edit of regions <paramref name="first"/> to <paramref name="last"/> until it covers whole lines of the
+    /// edited document, and returns its start and end there. Regions are whole lines, so when the edit no longer ends
+    /// with a line break, such as after the break at its end was deleted, the regions after it join the edit; an edit
+    /// at the very end of the text has no line to join. A break split between two regions, a carriage return before and
+    /// a line feed after, joins them too.
     /// </summary>
-    internal static (int First, int Last) Touched(IReadOnlyList<(int Start, int Length)> spans, int offset, int removed)
+    internal static (int Start, int End) Whole(TextDocument document, IReadOnlyList<(int Start, int Length)> spans, ref int first, ref int last, int delta)
+    {
+        var start = spans[first].Start;
+        while (first > 0 && start > 0 && start < document.TextLength && document.GetCharAt(start - 1) == CarriageReturn && document.GetCharAt(start) == LineFeed)
+            start = spans[--first].Start;
+        var end = spans[last].Start + spans[last].Length + delta;
+        while (last < spans.Count - 1 && end > start && end < document.TextLength && EndsInsideLine(document, end))
+            end += spans[++last].Length;
+        return (start, end);
+
+        static bool EndsInsideLine(TextDocument document, int end) => document.GetCharAt(end - 1) switch
+        {
+            LineFeed => false,
+            CarriageReturn => end < document.TextLength && document.GetCharAt(end) == LineFeed,
+            _ => true
+        };
+    }
+
+    private const char LineFeed = '\n', CarriageReturn = '\r';
+
+    /// <summary>
+    /// The first and last regions a change of the result touches, from the character spans of the regions. Text typed
+    /// at the start of a line belongs to that line's region rather than to an empty region before it, unless
+    /// <paramref name="claimsInsertion"/> says that empty region takes text typed at its place, as an unresolved
+    /// conflict without rows does. Text added at the very end belongs to the last region with text.
+    /// </summary>
+    internal static (int First, int Last) Touched(IReadOnlyList<(int Start, int Length)> spans, int offset, int removed, Func<int, bool>? claimsInsertion = null)
     {
         var first = Containing(spans, offset);
+        if (removed == 0 && claimsInsertion is not null)
+        {
+            // Empty regions at the offset sit just before the region that starts there, or at the very end of the text.
+            var (start, length) = spans[first];
+            var inside = offset >= start && offset < start + length;
+            var claimed = -1;
+            for (var index = inside ? first - 1 : spans.Count - 1; (!inside || offset == start) && index >= 0 && spans[index].Length == 0 && spans[index].Start == offset; index--)
+                if (claimsInsertion(index)) claimed = index;
+            if (claimed >= 0) return (claimed, claimed);
+        }
         var last = removed > 0 ? Containing(spans, offset + removed - 1) : first;
         return (first, Math.Max(first, last));
     }
@@ -296,7 +336,7 @@ public sealed partial class MergeEditorView
     private void ShowOverview()
     {
         var marks = new List<DiffOverviewMark>();
-        var lastRow = Math.Max(1, MergeLayout.Lines(_session.Result));
+        var lastRow = Math.Max(1, _layout.Result.Count == 0 ? 1 : _layout.Result[^1].Start + _layout.Result[^1].Count - 1);
         for (var index = 0; index < _session.Regions.Count; index++)
         {
             var state = _session.Regions[index];
