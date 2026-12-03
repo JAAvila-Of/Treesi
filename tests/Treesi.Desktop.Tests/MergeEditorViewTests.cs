@@ -337,6 +337,60 @@ public sealed class MergeEditorViewTests
     }
 
     [AvaloniaTest]
+    public async Task ScrollingAnyPaneSidewaysScrollsAllThree()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            // Lines long enough that every pane scrolls sideways, the result further than the sides.
+            var long1 = new string('x', 400);
+            view.Result.Document.Insert(0, "// " + long1 + long1 + "\n");
+            view.CurrentSide.Document.Insert(0, "// " + long1 + "\n");
+            view.IncomingSide.Document.Insert(0, "// " + long1 + "\n");
+            Frame(window); Frame(window);
+            var current = view.CurrentSide.FindDescendantOfType<ScrollViewer>()!;
+            var result = view.Result.FindDescendantOfType<ScrollViewer>()!;
+            var incoming = view.IncomingSide.FindDescendantOfType<ScrollViewer>()!;
+            foreach (var scroller in new[] { current, result, incoming }) scroller.Offset.X.Test().Be(0);
+
+            // Any pane leads, and the other two follow to the same column.
+            current.Offset = current.Offset.WithX(120);
+            Frame(window);
+            result.Offset.X.Test().Be(120);
+            incoming.Offset.X.Test().Be(120);
+            incoming.Offset = incoming.Offset.WithX(60);
+            Frame(window);
+            current.Offset.X.Test().Be(60);
+            result.Offset.X.Test().Be(60);
+
+            // Past the end of the sides' lines they stop at their own end, and come back with the result.
+            result.Offset = result.Offset.WithX(result.Extent.Width - result.Viewport.Width);
+            Frame(window); Frame(window);
+            var sideEnd = current.Extent.Width - current.Viewport.Width;
+            result.Offset.X.Test().BeGreaterThan(sideEnd + 100);
+            current.Offset.X.Test().Be(sideEnd);
+            result.Offset = result.Offset.WithX(30);
+            Frame(window);
+            current.Offset.X.Test().Be(30);
+            incoming.Offset.X.Test().Be(30);
+
+            // A folded side catches up when it is shown again.
+            Click(window, Part<Control>(view, "IncomingHeader"));
+            Frame(window);
+            result.Offset = result.Offset.WithX(90);
+            Frame(window);
+            current.Offset.X.Test().Be(90);
+            Click(window, Part<Control>(view, "IncomingFoldStrip"));
+            Frame(window); Frame(window);
+            incoming.Offset.X.Test().Be(90);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task TypingALineIntoUnchangedTextKeepsTheSidesOnMatchingRows()
     {
         using var repo = Playground();

@@ -7,6 +7,7 @@ When a merge, rebase, cherry-pick or revert leaves a regular text file in confli
 - **Result** takes half the width and is the text that will be saved. You can edit it by hand. **Current** and **Incoming** are read-only.
 - Each side header shows the reference and short commit, such as `main · 4f2a1c9`. The **(i)** button opens a flyout with the subject, author, date and full commit ID, with a copy action.
 - Click a side header to fold that side into a 22 px strip. The strip still marks where conflicts are, and another click unfolds it. Drag a separator to resize; the sides are capped at one third of the width each and the two separators behave symmetrically. Arrow keys adjust a focused separator and a double-click resets it. Side widths and folding are saved as a reading preference.
+- The three panes scroll together. Vertically each side follows the result by region, so matching lines meet at the reading line even where a side has more lines. Horizontally all three share one offset, so a long line stays at the same column; a side whose lines are shorter stops at its own end. A folded side catches up when unfolded.
 - The toolbar shares the comparison header row, so code keeps the screen. A ruler beside the result marks conflicts and changes; a click jumps to them.
 
 ## Colours
