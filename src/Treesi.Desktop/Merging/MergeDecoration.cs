@@ -72,6 +72,14 @@ internal sealed class MergeDecoration : IBackgroundRenderer
     private List<(int Row, string Key)> _rules = [];
     private IReadOnlyList<MergeRows> _runs = [];
     private int? _target;
+    private IReadOnlySet<int> _warned = new HashSet<int>();
+
+    /// <summary>The regions with a possible problem, marked with an amber bar at the pane's right edge.</summary>
+    internal IReadOnlySet<int> Warned
+    {
+        get => _warned;
+        set { _warned = value; Refresh(); }
+    }
 
     public MergeDecoration(TextEditor editor, MergePane pane)
     {
@@ -98,7 +106,7 @@ internal sealed class MergeDecoration : IBackgroundRenderer
         Refresh();
     }
 
-    public void Clear() { _rows = []; _rules = []; _runs = []; _target = null; Refresh(); }
+    public void Clear() { _rows = []; _rules = []; _runs = []; _target = null; _warned = new HashSet<int>(); Refresh(); }
 
     /// <summary>The region framed as the target, or null when there is none.</summary>
     internal int? Target
@@ -134,6 +142,7 @@ internal sealed class MergeDecoration : IBackgroundRenderer
             // Whole pixels keep the rule crisp instead of a blurred hairline.
             drawingContext.FillRectangle(Brush(key), new Rect(0, Math.Round(top - textView.VerticalOffset) - 1, width, 2));
         }
+        DrawWarned(textView, drawingContext, lineCount, width);
         if (TargetRows is { } run) DrawTarget(textView, drawingContext, run, lineCount, width);
     }
 
@@ -156,6 +165,26 @@ internal sealed class MergeDecoration : IBackgroundRenderer
         drawingContext.FillRectangle(accent, new Rect(width - 1, top, 1, bottom - top));
         drawingContext.FillRectangle(accent, new Rect(0, top, 4, bottom - top));
     }
+
+    // An amber bar along the right edge of each region with a possible problem; a region without rows gets a short one at its insertion point.
+    private void DrawWarned(TextView textView, DrawingContext drawingContext, int lineCount, double width)
+    {
+        if (_warned.Count == 0) return;
+        var amber = Brush(WarningBrush);
+        foreach (var region in _warned)
+        {
+            if (region >= _runs.Count) continue;
+            var run = _runs[region];
+            var top = Math.Round(VisualRows.Top(textView, Math.Min(run.Start, lineCount + 1)) - textView.VerticalOffset);
+            var bottom = run.Count == 0 ? top + 6
+                : Math.Round(VisualRows.Top(textView, Math.Min(run.Start + run.Count, lineCount + 1)) - textView.VerticalOffset);
+            if (bottom < 0 || top > textView.Bounds.Height) continue;
+            drawingContext.FillRectangle(amber, new Rect(width - 4, run.Count == 0 ? top - 3 : top, 4, Math.Max(bottom - top, 1)));
+        }
+    }
+
+    /// <summary>The theme resource a possible problem is marked with: amber, apart from every change colour and from interaction blue.</summary>
+    internal const string WarningBrush = "Status.Warning";
 
     /// <summary>The theme resource the target is framed with: the interaction colour.</summary>
     internal const string TargetBrush = "Accent.Primary";

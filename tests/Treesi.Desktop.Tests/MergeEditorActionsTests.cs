@@ -85,17 +85,19 @@ public sealed class MergeEditorActionsTests
             await OpenConflict(window, repo);
             var view = Get<MergeEditorView>(window, "MergeEditor");
             var start = view.Result.Text;
-            Reapply(view).Select(button => button.IsEnabled).Test().BeSequenceEqualTo([false, false, false]);
+            // Nothing to re-apply while every change is applied: the buttons are not shown at all.
+            Reapply(view).Select(button => button.IsVisible).Test().BeSequenceEqualTo([false, false, false]);
             var change = Index(view, state => state.Region.Kind == MergeRegionKind.Incoming);
             Click(window, Action(view, MergeSide.Incoming, change, "Revert change"));
             Frame(window);
             (RegionText(view, change) == view.Session.Regions[change].Region.Base).Test().BeTrue();
-            // Current, both, incoming: only the side that has something reverted, and both, can re-apply.
+            // Current, both, incoming: shown together, and only the side that has something reverted, and both, can re-apply.
+            Reapply(view).Select(button => button.IsVisible).Test().BeSequenceEqualTo([true, true, true]);
             Reapply(view).Select(button => button.IsEnabled).Test().BeSequenceEqualTo([false, true, true]);
             Click(window, Part<Button>(view, "ReapplyIncomingButton"));
             Frame(window);
             (view.Result.Text == start).Test().BeTrue();
-            Reapply(view).Select(button => button.IsEnabled).Test().BeSequenceEqualTo([false, false, false]);
+            Reapply(view).Select(button => button.IsVisible).Test().BeSequenceEqualTo([false, false, false]);
         }
         finally { window.Close(); }
     }
@@ -202,6 +204,94 @@ public sealed class MergeEditorActionsTests
             Chord(window, Key.Z, RawInputModifiers.Control);
             (view.Result.Text == start).Test().BeTrue();
             view.Session.UnresolvedConflicts.Test().Be(3);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AWarningPointsAtTheBlockThatLeavesANameOut()
+    {
+        foreach (var theme in new[] { "dark", "light" })
+        {
+            using var repo = Playground();
+            var window = CreateWindow(theme, 1400, 800);
+            try
+            {
+                await OpenConflict(window, repo);
+                var view = Get<MergeEditorView>(window, "MergeEditor");
+                await view.PendingChecks;
+                Frame(window);
+                // The loop already uses _discount, but the conflict that declares it is still undecided: nothing to say yet.
+                view.Warnings.Test().BeEmpty();
+                var button = Part<Button>(view, "MergeWarningsButton");
+                button.IsVisible.Test().BeFalse();
+
+                // Keeping the current tax rate drops the incoming declaration while the incoming loop still uses it.
+                var declaration = Conflicts(view)[0];
+                var use = Index(view, state => state.Region.Kind == MergeRegionKind.Incoming);
+                Click(window, Action(view, MergeSide.Current, declaration, "Take current"));
+                Click(window, Action(view, MergeSide.Incoming, declaration, "Discard incoming"));
+                await view.PendingChecks;
+                Frame(window);
+                var warning = view.Warnings.Single();
+                warning.Kind.Test().Be(MergeWarningKind.MissingCounterpart);
+                warning.Region.Test().Be(use);
+                warning.RelatedRegion.Test().Be(declaration);
+                button.IsVisible.Test().BeTrue();
+                Part<TextBlock>(view, "MergeWarningsCount").Text.Test().Be("1");
+                // An amber bar at the result's right edge and an amber mark on its overview.
+                var text = view.Result.TextArea.TextView;
+                RowPixel(window, view.Result, view.Layout.Result[use].Start, text.Bounds.Width - 2).Test().Be(Resource(window, "Status.Warning"));
+                Part<DiffOverviewRuler>(view, "ResultRuler").Marks.Count(mark => mark.Tone == DiffTone.Warning).Test().Be(1);
+
+                // The button goes to it; the notice says what is wrong and leads to the block that leaves the name out.
+                Click(window, button);
+                Frame(window);
+                view.Target.Test().Be(use);
+                Part<Control>(view, "MergeWarningNotice").IsVisible.Test().BeTrue();
+                Part<TextBlock>(view, "MergeWarningText").Text.Test().Be(
+                    "“_discount” comes from incoming, which also has it in block 1, but the result leaves it out there.");
+                var go = Part<Button>(view, "MergeWarningGoButton");
+                go.Content.Test().Be("Go to block 1");
+                SaveFrame(window, $"merge-warning-{theme}.png");
+                Click(window, go);
+                Frame(window);
+                view.Target.Test().Be(declaration);
+                Part<Control>(view, "MergeWarningNotice").IsVisible.Test().BeFalse();
+
+                // Taking the incoming declaration as well settles it.
+                Click(window, Action(view, MergeSide.Incoming, declaration, "Take incoming"));
+                await view.PendingChecks;
+                Frame(window);
+                view.Warnings.Test().BeEmpty();
+                button.IsVisible.Test().BeFalse();
+            }
+            finally { window.Close(); }
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task ApplyConfirmationMentionsPossibleProblems()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            foreach (var conflict in Conflicts(view))
+            {
+                Click(window, Action(view, MergeSide.Current, conflict, "Take current"));
+                Click(window, Action(view, MergeSide.Incoming, conflict, "Discard incoming"));
+            }
+            await view.PendingChecks;
+            Frame(window);
+            view.Warnings.Count.Test().Be(1);
+            // A possible problem never blocks writing; the confirmation only says it is there.
+            var apply = Part<Button>(view, "ApplyMergeButton");
+            apply.IsEnabled.Test().BeTrue();
+            Click(window, apply);
+            Get<TextBlock>(window, "MergeWriteError").Text.Test().Be("1 possible problem was found in the result. Use the amber mark in the toolbar to review it.");
         }
         finally { window.Close(); }
     }
@@ -363,9 +453,22 @@ public sealed class MergeEditorActionsTests
                 await OpenConflict(window, repo);
                 var view = Get<MergeEditorView>(window, "MergeEditor");
                 var toolbar = Part<Control>(view, "MergeToolbar");
+                // Nothing is reverted yet, so the re-apply buttons give their room back and the whole-file actions fit.
+                Frame(window);
+                Reapply(view).Select(button => button.IsVisible).Test().BeSequenceEqualTo([false, false, false]);
+                Part<Button>(view, "AcceptIncomingButton").IsVisible.Test().BeTrue();
+                // Reverting a change brings them back; the rest of the row has to make room for them.
+                // A narrow window starts with the sides folded, so the change is reverted from the keyboard's target instead of its glyph.
+                var change = Index(view, state => state.Region.Kind == MergeRegionKind.Incoming);
+                while (view.Target != change) view.Navigate(1);
+                view.DiscardCurrentRegion(MergeSide.Incoming).Test().BeTrue();
+                view.Session.Regions[change].Status.Test().Be(MergeRegionStatus.Reverted);
+                Frame(window);
+                Frame(window);
+                Reapply(view).Select(button => button.IsVisible).Test().BeSequenceEqualTo([true, true, true]);
                 var names = Part<Panel>(view, "MergeToolbarItems").Children.Select(child => child.Name).ToArray();
                 names.Test().BeSequenceEqualTo(["MergePreviousButton", "MergeNextButton", "MergePosition", "ReapplyCurrentButton", "ReapplyBothButton",
-                    "ReapplyIncomingButton", "ResolveSimpleButton", "AcceptCurrentButton", "AcceptIncomingButton", "MergeOptionsButton", "MergeCounter", "ApplyMergeButton"]);
+                    "ReapplyIncomingButton", "ResolveSimpleButton", "AcceptCurrentButton", "AcceptIncomingButton", "MergeOptionsButton", "MergeWarningsButton", "MergeCounter", "ApplyMergeButton"]);
                 // No caption before the re-apply buttons: the arrows and the names say what they do.
                 view.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text?.Contains("Without conflicts", StringComparison.Ordinal) == true).Test().BeFalse();
                 // Every drawn icon in the row is centred on the row's middle line, and the labels share one baseline.

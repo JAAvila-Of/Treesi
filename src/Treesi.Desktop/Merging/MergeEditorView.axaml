@@ -4,7 +4,7 @@
   <Grid RowDefinitions="Auto,Auto,*">
     <!-- One row of merge actions. A window hosts it in its own comparison header, so the code keeps this row too. -->
     <Border x:Name="MergeToolbar" Classes="merge-toolbar">
-      <Grid x:Name="MergeToolbarItems" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="2" VerticalAlignment="Center">
+      <Grid x:Name="MergeToolbarItems" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="2" VerticalAlignment="Center">
         <Button x:Name="MergePreviousButton" Classes="quiet icon merge-tool" AutomationProperties.Name="Previous change" ToolTip.Tip="Previous change or conflict (Alt+Up)">
           <Path Data="{x:Static appearance:ReviewGlyphs.ArrowUp}" Classes="review-glyph merge-tool-glyph" />
         </Button>
@@ -58,8 +58,16 @@
             </MenuFlyout>
           </Button.Flyout>
         </Button>
-        <TextBlock x:Name="MergeCounter" Grid.Column="10" Classes="merge-counter" AutomationProperties.LiveSetting="Polite" />
-        <Button x:Name="ApplyMergeButton" Grid.Column="11" Classes="primary merge-tool merge-apply" IsEnabled="False" ToolTip.ShowOnDisabled="True"
+        <!-- Possible problems the quick checks found in the result; each click goes to the next one. -->
+        <Button x:Name="MergeWarningsButton" Grid.Column="10" Classes="quiet merge-tool merge-warnings" IsVisible="False"
+                AutomationProperties.Name="Possible problems in the result">
+          <StackPanel Classes="merge-tool-label">
+            <Path Data="{x:Static appearance:ReviewGlyphs.Attention}" Classes="review-glyph merge-tool-glyph small merge-warning-glyph" />
+            <TextBlock x:Name="MergeWarningsCount" Classes="merge-tool-text" />
+          </StackPanel>
+        </Button>
+        <TextBlock x:Name="MergeCounter" Grid.Column="11" Classes="merge-counter" AutomationProperties.LiveSetting="Polite" />
+        <Button x:Name="ApplyMergeButton" Grid.Column="12" Classes="primary merge-tool merge-apply" IsEnabled="False" ToolTip.ShowOnDisabled="True"
                 AutomationProperties.Name="Apply the result" ToolTip.Tip="Resolve every conflict before applying">
           <TextBlock Text="Apply" Classes="merge-tool-text" />
         </Button>
@@ -69,6 +77,13 @@
     <StackPanel x:Name="MergeNotices" Grid.Row="1">
       <Border x:Name="MergeModeNotice" Classes="merge-notice" IsVisible="False">
         <TextBlock Text="Edited outside Treesi: only remaining conflict markers are tracked." Classes="merge-notice-text" />
+      </Border>
+      <Border x:Name="MergeWarningNotice" Classes="merge-notice warning" IsVisible="False" AutomationProperties.LiveSetting="Polite">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+          <Path Data="{x:Static appearance:ReviewGlyphs.Attention}" Classes="review-glyph merge-warning-glyph" MaxWidth="12" MaxHeight="12" />
+          <TextBlock x:Name="MergeWarningText" Grid.Column="1" Classes="merge-notice-text" />
+          <Button x:Name="MergeWarningGoButton" Grid.Column="2" Classes="merge-notice-action" IsVisible="False" />
+        </Grid>
       </Border>
       <Border x:Name="MergeOutsideNotice" Classes="merge-notice outside" IsVisible="False"
               AutomationProperties.Name="This file changed outside Treesi." AutomationProperties.LiveSetting="Assertive">

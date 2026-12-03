@@ -19,7 +19,7 @@ public enum DiffColorScheme
 /// The colour family of a changed row, an insertion rule or an overview mark. <see cref="Conflict"/> and
 /// <see cref="Change"/> are the merge editor's unresolved conflicts and one-sided changes.
 /// </summary>
-public enum DiffTone { Added, Removed, Modified, Deleted, Conflict, Change }
+public enum DiffTone { Added, Removed, Modified, Deleted, Conflict, Change, Warning }
 
 /// <summary>Chooses the tone of each change for a colour scheme and names the theme resources of every tone.</summary>
 public static class DiffColors
@@ -62,6 +62,7 @@ public static class DiffColors
         DiffTone.Modified => "Diff.ModifiedBackground",
         DiffTone.Conflict => "Merge.ConflictBackground",
         DiffTone.Change => "Merge.ChangeBackground",
+        DiffTone.Warning => "Status.WarningSoft",
         _ => "Diff.DeletedBackground"
     };
 
@@ -72,6 +73,7 @@ public static class DiffColors
         DiffTone.Modified => "Diff.ModifiedMarker",
         DiffTone.Conflict => "Merge.ConflictMarker",
         DiffTone.Change => "Merge.ChangeMarker",
+        DiffTone.Warning => "Status.Warning",
         _ => "Diff.DeletedMarker"
     };
 

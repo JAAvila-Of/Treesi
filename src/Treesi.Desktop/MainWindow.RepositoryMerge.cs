@@ -162,7 +162,10 @@ public sealed partial class MainWindow
             _ => "Apply result"
         };
         Required<TextBlock>("MergeWritePath").Text = model.Path;
-        Required<TextBlock>("MergeWriteError").Text = null;
+        // The quick checks never block writing, but the confirmation says what they found.
+        var warnings = side is null ? _mergeEditor.CurrentWarnings().Count : 0;
+        Required<TextBlock>("MergeWriteError").Text = warnings == 0 ? null
+            : $"{(warnings == 1 ? "1 possible problem was" : $"{warnings} possible problems were")} found in the result. Use the amber mark in the toolbar to review {(warnings == 1 ? "it" : "them")}.";
         Required<Control>("MergeWritePanel").IsVisible = true;
         UpdateRepositoryWriteChrome();
         RequestWorkingTreeWrite(side is null ? WorkingTreeAction.ApplyResolution : WorkingTreeAction.ResolveConflict, "MergeWriteConfirmation",

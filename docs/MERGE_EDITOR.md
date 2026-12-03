@@ -20,6 +20,7 @@ When a merge, rebase, cherry-pick or revert leaves a regular text file in confli
 | Faint purple with a check mark | A change already applied to the result. |
 | Sparkle mark | A conflict resolved automatically by the wand. |
 | Grey background | A conflict side you discarded. |
+| Amber bar or mark | A possible problem the checks found in the result. |
 
 Blue is reserved for interaction. Both light and dark themes are supported.
 
@@ -37,7 +38,7 @@ Each region has actions in the channel between panes:
 The toolbar, in order:
 
 - Up and down arrows move to the previous or next change or conflict, wrapping at either end. The block you land on is framed in blue in all three panes and in both channels, and its position, such as `3 of 8`, appears beside the arrows. Alt+Left and Alt+Right act on that block.
-- **Current**, **Both** and **Incoming** re-apply the non-conflicting changes from that side that you reverted. They are disabled until something has been reverted and act as one undo step.
+- **Current**, **Both** and **Incoming** re-apply the non-conflicting changes from that side that you reverted. They appear only once you have reverted something, since the result starts with all of those changes applied, and each acts as one undo step.
 - The wand (**Resolve simple conflicts**) is described below.
 - **Accept current** and **Accept incoming** take a whole file, after an inline confirmation. In a narrow window they move into the options menu, and the re-apply buttons keep only their arrows, so the counter is never cut.
 - The counter shows changes and unresolved conflicts, such as `4 changes · 1 conflict`.
@@ -58,6 +59,18 @@ On macOS, Cmd replaces Ctrl for undo and redo.
 ## The wand
 
 A conflict is simple when a word-level three-way merge of the region has no overlapping or touching edits. For example, one side changed `0.19m` and the other changed text elsewhere on the same line. The wand applies that merge to every simple conflict and marks each as resolved automatically; a click on the mark reverts it. It never decides a conflict where both sides edit the same words, and it skips regions larger than 4,000 tokens. In markers-only mode, a block written without a base section, as Git's default style writes it, has no known base, so the wand leaves it alone. With no simple conflicts left, the button is disabled and its tooltip says so.
+
+## Checks on the result
+
+While you decide, Treesi checks the result for problems your choices may have caused. The checks read only the three versions and the result. They do not compile anything, run the project's tools or read other files, so they finish at once and can be wrong. A warning never blocks Apply.
+
+- **Names left out:** a name one side introduced in several of its blocks, such as a field declared in one block and used in another, that the result keeps in some of those blocks and drops from another you already decided. Undecided conflicts are not counted yet. Code files only.
+- **Brackets:** the result opens more `(`, `[` or `{` than it closes, or the other way round, while all three versions balance them. Strings and comments are skipped.
+- **JSON and XML:** the result does not parse while all three versions do. XML is read without document types or external entities.
+- **Repeated lines:** taking both sides of a conflict that bring the same line.
+- **Leftover markers:** a conflict marker line in the result that none of the versions has.
+
+A region with a warning gets an amber bar at the result's right edge and an amber mark on the overview. The amber button in the toolbar shows how many there are and moves to the next one. On a block with a warning, a one-line notice above the panes says what was found and, for a name left out, offers **Go to block N**. Results over 2 MB are not checked.
 
 ## Apply safety
 
@@ -85,6 +98,8 @@ Only a merge is completed in Treesi, through **Review merge**. For the others, r
 During an operation the list groups files as **Conflicts (n)** and **Resolved or merged (n)**. Each conflicted file shows its number of conflict blocks in place of a generic mark. That count comes from the markers in the file, so it can differ from the editor's, because Git joins nearby conflicts into one block.
 
 The change-block counter in diffs counts runs of changed lines rather than hunks, so a file shown with full context no longer counts as one block. When a hunk holds several runs, the stage action reads **Stage N blocks**.
+
+While a conflict is open, Treesi reads the next conflicted file in the list in the background, so stepping to it with F7 or after Apply opens it without waiting for Git. Right after it opens, Treesi checks that the file has not changed since then; if it has, the editor reloads it the way any outside change does, and Apply always checks again before writing.
 
 ## Command line
 

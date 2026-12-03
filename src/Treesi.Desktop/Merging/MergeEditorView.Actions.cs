@@ -20,6 +20,11 @@ public sealed partial class MergeEditorView
     private bool _navigating, _canAccept, _canApply = true, _outsideChange;
     private int _toolbarLevel;
     private double _labelsWidth, _acceptWidth;
+    private IReadOnlyList<MergeWarning> _warnings = [];
+    private MergeSession? _warningsSession;
+    private CancellationTokenSource? _checking;
+    // Typing waits for a pause before the result is checked again, so each keystroke does not start a check.
+    private readonly DispatcherTimer _checkDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private bool _fitScheduled;
 
     /// <summary>
@@ -141,6 +146,9 @@ public sealed partial class MergeEditorView
         ApplyMergeButton.Click += (_, _) => { if (CanApplyNow) ApplyRequested?.Invoke(this, EventArgs.Empty); };
         MergeReloadButton.Click += (_, _) => { if (Model is not null) ReloadRequested?.Invoke(this, EventArgs.Empty); };
         RestoreGitResultItem.Click += (_, _) => RestoreGitResult();
+        MergeWarningsButton.Click += (_, _) => NextWarning();
+        MergeWarningGoButton.Click += (_, _) => { if (MergeWarningGoButton.Tag is int region) GoTo(region); };
+        _checkDelay.Tick += (_, _) => RunChecks();
         ResultRuler.Attach(ResultEditor);
         // Undo belongs to the merge, not to the editor, wherever the focus is in the view or its toolbar.
         AddHandler(KeyDownEvent, OnHistoryKey, RoutingStrategies.Tunnel);
@@ -201,6 +209,13 @@ public sealed partial class MergeEditorView
         var target = direction > 0
             ? stops.FirstOrDefault(index => index > (_anchorRegion ?? -1), stops[0])
             : stops.LastOrDefault(index => index < (_anchorRegion ?? regions.Count), stops[^1]);
+        GoTo(target);
+    }
+
+    // Makes a region the target, puts the caret at its start and brings it to the reading line.
+    private void GoTo(int target)
+    {
+        if (Model is null || target < 0 || target >= _session.Regions.Count) return;
         _anchorRegion = TargetRegion = target;
         _navigating = true;
         try
@@ -210,6 +225,14 @@ public sealed partial class MergeEditorView
         }
         finally { _navigating = false; }
         Reveal(_layout.Result[target].Start);
+    }
+
+    /// <summary>Moves to the next region with a possible problem, wrapping around, as the toolbar's warning button does.</summary>
+    internal void NextWarning()
+    {
+        var regions = _warnings.Select(warning => warning.Region).Distinct().Order().ToArray();
+        if (Model is null || regions.Length == 0) return;
+        GoTo(regions.FirstOrDefault(index => index > (_anchorRegion ?? -1), regions[0]));
     }
 
     /// <summary>Returns the result to what Git left, as one step that can be undone.</summary>
@@ -261,6 +284,9 @@ public sealed partial class MergeEditorView
         ShowSession();
         if (regionsChanged) _anchorRegion = TargetRegion = null;
         if (regionsChanged || typed) FollowCaret();
+        // What was found belongs to the previous result: its regions may have moved, so it goes until the new check.
+        if (regionsChanged) ShowWarnings([]);
+        CheckResult(afterTyping: typed);
         SessionChanged?.Invoke(this, next);
         return changedAt;
     }
@@ -434,6 +460,127 @@ public sealed partial class MergeEditorView
         ReferenceEquals(left, right) || left.Status == right.Status && left.Text == right.Text && left.Region.Equals(right.Region);
 
     // Unresolved conflicts are red marks on the result's ruler; changes, settled conflicts and hand edits are purple.
+    /// <summary>The possible problems the quick checks found in the result shown, ordered by region.</summary>
+    internal IReadOnlyList<MergeWarning> Warnings => _warnings;
+
+    /// <summary>The check of the result running in the background, for inspection; completed when none is running.</summary>
+    internal Task PendingChecks { get; private set; } = Task.CompletedTask;
+
+    // After typing the check waits for a pause; after an action or on showing a file it runs at once.
+    private void CheckResult(bool afterTyping)
+    {
+        _checkDelay.Stop();
+        _checking?.Cancel();
+        _checking = null;
+        if (Model is null) { ShowWarnings([]); return; }
+        if (afterTyping) _checkDelay.Start(); else RunChecks();
+    }
+
+    // The checks read only the immutable session, so they run off the interface thread; a result that changed meanwhile
+    // drops what they found.
+    private void RunChecks()
+    {
+        _checkDelay.Stop();
+        if (Model is not { } model) return;
+        var session = _session;
+        var cancellation = _checking = new CancellationTokenSource();
+        var token = cancellation.Token;
+        PendingChecks = Check();
+
+        async Task Check()
+        {
+            IReadOnlyList<MergeWarning> found;
+            try { found = await Task.Run(() => MergeChecks.Check(session, model.Path, token), token); }
+            catch (OperationCanceledException) { return; }
+#pragma warning disable CA1031 // A check that fails on unusual text must not leave the previous result's warnings on screen.
+            catch (Exception) { found = []; }
+#pragma warning restore CA1031
+            if (token.IsCancellationRequested || !ReferenceEquals(session, _session) || !ReferenceEquals(model, Model)) return;
+            ShowWarnings(found, session);
+        }
+    }
+
+    /// <summary>
+    /// The warnings for the result as it is now. When the last check was for an earlier result, such as right after
+    /// typing, the check runs here at once, so a confirmation never quotes a stale count.
+    /// </summary>
+    internal IReadOnlyList<MergeWarning> CurrentWarnings()
+    {
+        if (Model is not { } model || ReferenceEquals(_warningsSession, _session)) return _warnings;
+        _checkDelay.Stop();
+        _checking?.Cancel();
+        _checking = null;
+        IReadOnlyList<MergeWarning> found;
+        try { found = MergeChecks.Check(_session, model.Path); }
+#pragma warning disable CA1031 // As in the background check: a failing check shows nothing rather than stale warnings.
+        catch (Exception) { found = []; }
+#pragma warning restore CA1031
+        ShowWarnings(found, _session);
+        return found;
+    }
+
+    private void ShowWarnings(IReadOnlyList<MergeWarning> found, MergeSession? checkedSession = null)
+    {
+        _warnings = found;
+        _warningsSession = checkedSession;
+        _resultDecoration.Warned = found.Select(warning => warning.Region).ToHashSet();
+        MergeWarningsButton.IsVisible = found.Count > 0;
+        MergeWarningsCount.Text = found.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        ToolTip.SetTip(MergeWarningsButton, found.Count == 1 ? "1 possible problem in the result · go to it"
+            : $"{found.Count} possible problems in the result · go to the next");
+        ShowOverview();
+        UpdateWarningNotice();
+        ScheduleFit();
+    }
+
+    // A one-line notice above the panes for the target region's problems, with a way to the block it points at.
+    private void UpdateWarningNotice()
+    {
+        var here = Model is not null && _target is { } target ? _warnings.Where(warning => warning.Region == target).ToArray() : [];
+        MergeWarningNotice.IsVisible = here.Length > 0;
+        if (here.Length == 0) return;
+        MergeWarningText.Text = Describe(here[0]) + (here.Length > 1 ? $" (+{here.Length - 1} more)" : "");
+        ToolTip.SetTip(MergeWarningNotice, string.Join("\n", here.Select(Describe)));
+        var related = here[0].RelatedRegion;
+        MergeWarningGoButton.IsVisible = related is not null;
+        MergeWarningGoButton.Tag = related;
+        MergeWarningGoButton.Content = related is { } place ? "Go to " + BlockName(place) : null;
+    }
+
+    /// <summary>A warning in words, naming blocks the way the position beside the arrows counts them.</summary>
+    internal string Describe(MergeWarning warning)
+    {
+        var one = warning.Names.Count == 1;
+        return warning.Kind switch
+        {
+            MergeWarningKind.MissingCounterpart =>
+                $"{Quoted(warning.Names)} {(one ? "comes" : "come")} from {(warning.Side == MergeSide.Current ? "current" : "incoming")}, which also has " +
+                $"{(one ? "it" : "them")} in {BlockName(warning.RelatedRegion ?? warning.Region)}, but the result leaves {(one ? "it" : "them")} out there.",
+            MergeWarningKind.UnbalancedBrackets => warning.Count > 0
+                ? $"The result has {warning.Count} more “{warning.Names[0]}” than “{warning.Names[1]}”."
+                : $"The result has {-warning.Count} more “{warning.Names[1]}” than “{warning.Names[0]}”.",
+            MergeWarningKind.InvalidStructure => $"The result is not valid {warning.Names[0]}: {warning.Names[1]}.",
+            MergeWarningKind.DuplicateLines => $"Both sides bring {Quoted(warning.Names.Take(1).ToArray())}" +
+                (one ? "" : $" and {warning.Names.Count - 1} more {(warning.Names.Count == 2 ? "line" : "lines")}") + ", so it appears twice.",
+            _ => "A conflict marker is left in the result."
+        };
+
+        static string Quoted(IReadOnlyList<string> names)
+        {
+            var shown = names.Take(3).Select(name => $"“{name}”").ToArray();
+            var rest = names.Count - shown.Length;
+            return shown.Length == 1 ? shown[0]
+                : rest > 0 ? $"{string.Join(", ", shown)} and {rest} more"
+                : $"{string.Join(", ", shown[..^1])} and {shown[^1]}";
+        }
+    }
+
+    // "block 3" for a change or conflict, numbered like the position beside the arrows; "line 40" for unchanged text.
+    private string BlockName(int region) =>
+        region < _session.Regions.Count && IsStop(_session.Regions[region])
+            ? "block " + _session.Regions.Take(region + 1).Count(IsStop).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "line " + _layout.Result[Math.Min(region, _layout.Result.Count - 1)].Start.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private void ShowOverview()
     {
         var marks = new List<DiffOverviewMark>();
@@ -448,6 +595,13 @@ public sealed partial class MergeEditorView
             var run = _layout.Result[index];
             marks.Add(new DiffOverviewMark(Math.Min(run.Start, lastRow), Math.Max(run.Count, 1), tone));
         }
+        // Possible problems are drawn last, in amber, so they stay visible over the region's own mark.
+        foreach (var region in _warnings.Select(warning => warning.Region).Distinct())
+        {
+            if (region >= _layout.Result.Count) continue;
+            var run = _layout.Result[region];
+            marks.Add(new DiffOverviewMark(Math.Min(run.Start, lastRow), Math.Max(run.Count, 1), DiffTone.Warning));
+        }
         ResultRuler.Show(marks);
     }
 
@@ -458,6 +612,9 @@ public sealed partial class MergeEditorView
         var conflicts = session.UnresolvedConflicts;
         MergeCounter.Text = shown ? $"{Count(session.ChangeCount, "change")} · {(conflicts == 0 ? "no conflicts" : Count(conflicts, "conflict"))}" : "";
         MergePreviousButton.IsEnabled = MergeNextButton.IsEnabled = shown && session.Regions.Any(IsStop);
+        // The result starts with every change that has no conflict applied, so re-applying only means something once one
+        // was reverted; until then the three buttons give their room back to the toolbar.
+        ReapplyCurrentButton.IsVisible = ReapplyBothButton.IsVisible = ReapplyIncomingButton.IsVisible = shown && session.CanReapply(null);
         ReapplyCurrentButton.IsEnabled = shown && session.CanReapply(MergeSide.Current);
         ReapplyBothButton.IsEnabled = shown && session.CanReapply(null);
         ReapplyIncomingButton.IsEnabled = shown && session.CanReapply(MergeSide.Incoming);
@@ -486,6 +643,7 @@ public sealed partial class MergeEditorView
         _currentDecoration.Target = _resultDecoration.Target = _incomingDecoration.Target = target;
         CurrentGutter.Target = IncomingGutter.Target = target;
         UpdatePosition();
+        UpdateWarningNotice();
         ScheduleFit();
     }
 
@@ -514,12 +672,15 @@ public sealed partial class MergeEditorView
         var available = MergeToolbar.Bounds.Width - MergeToolbar.Padding.Left - MergeToolbar.Padding.Right;
         if (available <= 0) return;
         var labels = ReapplyLabels().ToList();
-        if (_toolbarLevel == 0) _labelsWidth = labels.Sum(label => label.DesiredSize.Width + ((label.Parent as StackPanel)?.Spacing ?? 0));
+        var reapplyShown = ReapplyCurrentButton.IsVisible;
+        if (_toolbarLevel == 0 && reapplyShown) _labelsWidth = labels.Sum(label => label.DesiredSize.Width + ((label.Parent as StackPanel)?.Spacing ?? 0));
         if (_toolbarLevel < 2) _acceptWidth = AcceptCurrentButton.DesiredSize.Width + AcceptIncomingButton.DesiredSize.Width;
         var shown = MergeToolbarItems.Children.Where(child => child.IsVisible && child != MergeCounter).Sum(child => child.DesiredSize.Width)
             + MergeToolbarItems.ColumnSpacing * (MergeToolbarItems.ColumnDefinitions.Count - 1) + CounterWidth();
-        var full = shown + (_toolbarLevel >= 1 ? _labelsWidth : 0) + (_toolbarLevel >= 2 ? _acceptWidth : 0);
-        var level = full <= available ? 0 : full - _labelsWidth <= available ? 1 : 2;
+        // Hidden re-apply buttons have no names to drop.
+        var labelsWidth = reapplyShown ? _labelsWidth : 0;
+        var full = shown + (_toolbarLevel >= 1 ? labelsWidth : 0) + (_toolbarLevel >= 2 ? _acceptWidth : 0);
+        var level = full <= available ? 0 : full - labelsWidth <= available ? 1 : 2;
         if (level == _toolbarLevel) return;
         _toolbarLevel = level;
         foreach (var label in labels) label.IsVisible = level == 0;

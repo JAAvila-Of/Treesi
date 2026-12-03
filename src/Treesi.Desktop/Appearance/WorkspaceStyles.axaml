@@ -614,12 +614,15 @@
     <Setter Property="MinHeight" Value="24" /><Setter Property="Padding" Value="10,0,4,0" /><Setter Property="Background" Value="{DynamicResource Diff.Gutter}" />
     <Setter Property="BorderThickness" Value="0,0,0,1" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
   </Style>
-  <Style Selector="Border.merge-notice.outside"><Setter Property="Background" Value="{DynamicResource Status.WarningSoft}" /></Style>
+  <Style Selector="Border.merge-notice.outside, Border.merge-notice.warning"><Setter Property="Background" Value="{DynamicResource Status.WarningSoft}" /></Style>
+  <!-- Possible problems in the result are amber: neither a conflict's red nor a change's purple, and never interaction blue. -->
+  <Style Selector="Path.merge-warning-glyph"><Setter Property="Stroke" Value="{DynamicResource Status.Warning}" /></Style>
+  <Style Selector="Button.merge-warnings TextBlock"><Setter Property="Foreground" Value="{DynamicResource Status.Warning}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
   <Style Selector="TextBlock.merge-notice-text">
     <Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" /><Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="TextWrapping" Value="NoWrap" /><Setter Property="TextTrimming" Value="CharacterEllipsis" />
   </Style>
-  <Style Selector="Border.merge-notice.outside TextBlock.merge-notice-text">
+  <Style Selector="Border.merge-notice.outside TextBlock.merge-notice-text, Border.merge-notice.warning TextBlock.merge-notice-text">
     <Setter Property="Foreground" Value="{DynamicResource Status.Warning}" /><Setter Property="FontWeight" Value="Medium" />
   </Style>
   <Style Selector="Button.merge-notice-action">

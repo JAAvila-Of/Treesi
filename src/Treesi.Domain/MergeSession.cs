@@ -52,6 +52,9 @@ public sealed class MergeSession
 
     public IReadOnlyList<MergeRegionState> Regions { get; }
 
+    /// <summary>The merge this session decides on; every session derived from it shares the same model.</summary>
+    public MergeModel Model => _model;
+
     /// <summary>The merged text: every region's <see cref="MergeRegionState.Text"/> in order.</summary>
     public string Result { get; }
 

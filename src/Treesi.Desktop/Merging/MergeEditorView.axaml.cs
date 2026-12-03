@@ -171,7 +171,9 @@ public sealed partial class MergeEditorView : UserControl
         MergeModeNotice.IsVisible = model.Model.Mode == MergeSourceMode.MarkersOnly;
         _outsideChange = false;
         MergeOutsideNotice.IsVisible = false;
+        ShowWarnings([]);
         ShowSession();
+        CheckResult(afterTyping: false);
         foreach (var editor in new TextEditor[] { CurrentEditor, ResultEditor, IncomingEditor }) editor.ScrollToHome();
         _scroll.Hold(0, 0, 0);
         StartFolded();
@@ -192,6 +194,7 @@ public sealed partial class MergeEditorView : UserControl
         UseHistory(null);
         MergeModeNotice.IsVisible = MergeOutsideNotice.IsVisible = _outsideChange = false;
         foreach (var decoration in new[] { _currentDecoration, _resultDecoration, _incomingDecoration }) decoration.Clear();
+        CheckResult(afterTyping: false);
         CurrentGutter.Show(null, null); IncomingGutter.Show(null, null);
         CurrentFoldMarks.Show(null, null, MergeSide.Current); IncomingFoldMarks.Show(null, null, MergeSide.Incoming);
         ResultRuler.Show(Array.Empty<DiffOverviewMark>());
