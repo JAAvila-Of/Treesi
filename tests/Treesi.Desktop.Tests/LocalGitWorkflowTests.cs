@@ -261,7 +261,10 @@ public sealed class LocalGitWorkflowTests
             position.Text.Test().Be("Block 3 of 3");
             Get<TextEditor>(window, "DiffEditor").SelectedText.Test().Be("-Line 30");
             ToolTip.GetTip(block).Test().Be("Stage only this change block");
+            block.Content.Test().Be("Stage block");
+            AutomationProperties.GetName(block).Test().Be("Stage block");
             await Write(window, "ChangeBlockIndexButton");
+            Get<TextBlock>(window, "OperationStatus").Text!.Contains("Change block staged.", StringComparison.Ordinal).Test().BeTrue();
             var staged = repo.Git("diff", "--cached", "--", "sample.txt");
             staged.Contains("+third change", StringComparison.Ordinal).Test().BeTrue();
             staged.Contains("+first change", StringComparison.Ordinal).Test().BeFalse();
@@ -274,7 +277,11 @@ public sealed class LocalGitWorkflowTests
             position.Text.Test().Be("Block 2 of 2");
             Get<TextEditor>(window, "DiffEditor").SelectedText.Test().Be("-Line 7");
             ToolTip.GetTip(block).Test().Be("Stage this change block together with 1 nearby block");
+            // The label and the accessible name carry the count too, for keyboard and screen reader use.
+            block.Content.Test().Be("Stage 2 blocks");
+            AutomationProperties.GetName(block).Test().Be("Stage 2 blocks");
             await Write(window, "ChangeBlockIndexButton");
+            Get<TextBlock>(window, "OperationStatus").Text!.Contains("2 change blocks staged.", StringComparison.Ordinal).Test().BeTrue();
             staged = repo.Git("diff", "--cached", "--", "sample.txt");
             staged.Contains("+first change", StringComparison.Ordinal).Test().BeTrue();
             staged.Contains("+second change", StringComparison.Ordinal).Test().BeTrue();

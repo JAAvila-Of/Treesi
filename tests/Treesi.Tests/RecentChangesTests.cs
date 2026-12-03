@@ -59,6 +59,92 @@ public sealed class RecentChangesTests
         Blocks(await git.ChangesAsync(target, edited, new(target.Id, ["src/Orders.cs"])), "src/Orders.cs").Test().Be(0);
     }
 
+    [Test]
+    public async Task ConflictBlocksAreCountedOffTheCallerThreadWithinABudget()
+    {
+        using var fixture = ConflictPlayground.Create();
+        var readme = new FileInfo(Path.Combine(fixture.Root, "README.md")).Length;
+        var settings = new FileInfo(Path.Combine(fixture.Root, "config", "settings.json")).Length;
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<(string Path, int Thread, SynchronizationContext? Context)>();
+        var git = new GitInspector
+        {
+            ConflictCountObserver = path => reads.Enqueue((path, Environment.CurrentManagedThreadId, SynchronizationContext.Current)),
+            // Room for README.md and settings.json only: Orders.cs, listed last, is left out.
+            ConflictCountBudget = readme + settings,
+        };
+        var target = (await git.CatalogAsync(fixture.Root)).Targets.Single(item => item.Branch == "refs/heads/main");
+
+        // The caller stands for the UI thread: one thread with its own synchronization context.
+        using var caller = new SingleThreadContext();
+        var snapshot = await caller.Run(() => git.ChangesAsync(target, null, null));
+
+        // The budget is spent after the second file, so Orders.cs is not even opened.
+        reads.Select(read => read.Path).Test().BeSequenceEqualTo(["README.md", "config/settings.json"]);
+        reads.All(read => read.Thread != caller.ThreadId && read.Context is null).Test().BeTrue();
+        int Blocks(string path) => snapshot.Files.Single(file => file.Path == path).ConflictBlocks;
+        Blocks("README.md").Test().Be(1);
+        Blocks("config/settings.json").Test().Be(1);
+        Blocks("src/Orders.cs").Test().Be(0);
+
+        // A budget spent on a file that did not fit stops the counting: nothing after it is read.
+        reads.Clear();
+        git.ConflictCountBudget = readme - 1;
+        snapshot = await caller.Run(() => git.ChangesAsync(target, null, null));
+        reads.Select(read => read.Path).Test().BeSequenceEqualTo(["README.md"]);
+        snapshot.Files.Where(file => file.IsConflicted).All(file => file.ConflictBlocks == 0).Test().BeTrue();
+    }
+
+    [Test]
+    public void ConflictStartsAreFoundAcrossReadPieces()
+    {
+        var text = System.Text.Encoding.UTF8.GetBytes(
+            "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> topic\r\n<<<<<<<\r\n<<<<<<<< eight\n<<<<<<<x\n <<<<<<< indented\n<<<<<<<\n<<<<<<<");
+        GitInspector.CountConflictStarts(text).Test().Be(4);
+        foreach (var piece in new[] { 1, 2, 3, 7, 8, 64 })
+        {
+            var counter = new GitInspector.ConflictStartCounter();
+            for (var start = 0; start < text.Length; start += piece) counter.Add(text.AsSpan(start, Math.Min(piece, text.Length - start)));
+            counter.Complete().Test().Be(4);
+        }
+        GitInspector.CountConflictStarts([]).Test().Be(0);
+        GitInspector.CountConflictStarts("<<<<<<<\r"u8).Test().Be(1);
+    }
+
+    // Runs work on one dedicated thread that posts every continuation back to itself, like a UI dispatcher.
+    private sealed class SingleThreadContext : SynchronizationContext, IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = [];
+        private readonly Thread _thread;
+
+        public SingleThreadContext()
+        {
+            _thread = new Thread(() =>
+            {
+                SetSynchronizationContext(this);
+                foreach (var (callback, state) in _queue.GetConsumingEnumerable()) callback(state);
+            })
+            { IsBackground = true };
+            _thread.Start();
+        }
+
+        public int ThreadId => _thread.ManagedThreadId;
+
+        public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
+
+        public Task<T> Run<T>(Func<Task<T>> work)
+        {
+            var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Post(async _ =>
+            {
+                try { done.SetResult(await work()); }
+                catch (Exception error) { done.SetException(error); }
+            }, null);
+            return done.Task;
+        }
+
+        public void Dispose() => _queue.CompleteAdding();
+    }
+
     [TestCase(false), TestCase(true)]
     public async Task CatalogAndDeltasSeparateWorktreesAndRetainOtherChangedPaths(bool sha256)
     {

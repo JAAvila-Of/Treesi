@@ -1,3 +1,4 @@
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Treesi.Application;
 using Treesi.Domain;
@@ -57,23 +58,32 @@ public sealed partial class MainWindow
         button.IsVisible = visible;
         if (!visible) return;
         var staged = diff!.Comparison == Comparison.Staged;
-        button.Content = staged ? "Unstage block" : "Stage block";
+        var verb = staged ? "Unstage" : "Stage";
         var hunk = SelectedWriteBlock;
+        // Git keeps nearby blocks in one hunk and the action applies the whole hunk, so the label itself says how many
+        // blocks move: a tooltip is not read when the button is used from the keyboard.
+        var blocks = SelectedWriteBlockCount;
+        button.Content = blocks > 1 ? $"{verb} {blocks} blocks" : $"{verb} block";
+        AutomationProperties.SetName(button, (string)button.Content);
         button.IsEnabled = !_writeBusy && !_cancel.IsVisible && hunk >= 0;
-        // Git keeps nearby blocks in one hunk, and the action applies the whole hunk, so the tooltip names what else moves.
-        var nearby = hunk < 0 ? 0 : BlocksInHunk(hunk) - 1;
+        var nearby = blocks - 1;
         ToolTip.SetTip(button, hunk < 0 ? "Use the arrows to select a change block."
-            : nearby > 0 ? $"{(staged ? "Unstage" : "Stage")} this change block together with {nearby} nearby {(nearby == 1 ? "block" : "blocks")}"
+            : nearby > 0 ? $"{verb} this change block together with {nearby} nearby {(nearby == 1 ? "block" : "blocks")}"
             : staged ? "Unstage only this change block" : "Stage only this change block");
     }
+
+    // How many change blocks the block action moves: every block of the selected hunk, at least one.
+    private int SelectedWriteBlockCount => Math.Max(1, BlocksInHunk(SelectedWriteBlock));
 
     private void ChangeSelectedBlock()
     {
         var block = SelectedWriteBlock;
+        var count = SelectedWriteBlockCount;
         if (_writer is not { } writer || CurrentWriteTarget() is not { } target || _currentDiff is not { } diff ||
             !IsCurrentWritableBlockDiff(diff) || block < 0) return;
         PendingWrite = RunRepositoryWriteAsync(target, () => writer.ChangeBlockAsync(target, diff, block),
-            diff.Comparison == Comparison.Staged ? "Change block unstaged." : "Change block staged.", refreshCatalog: false);
+            (count > 1 ? $"{count} change blocks " : "Change block ") + (diff.Comparison == Comparison.Staged ? "unstaged." : "staged."),
+            refreshCatalog: false);
     }
 
     private void UpdateStashChrome(bool available, RepositoryWriteTarget? target, bool draftAvailable)

@@ -190,69 +190,6 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
         return result;
     }
 
-    /// <summary>The largest working file read to count its conflict blocks; a larger one reports 0 (unknown).</summary>
-    internal const int ConflictCountByteLimit = 2 * 1024 * 1024;
-
-    // Bounds the reading on a refresh when a merge leaves very many files in conflict; the rest report 0 (unknown).
-    private const int ConflictCountFileLimit = 256;
-
-    /// <summary>
-    /// Fills <see cref="FileChange.ConflictBlocks"/> for each conflicted file from its working file. Only regular files
-    /// inside the worktree up to <see cref="ConflictCountByteLimit"/> are read, without following links; any other file
-    /// keeps 0. Git's conflict-marker-size attribute is not read, so blocks with a custom marker size are not counted.
-    /// </summary>
-    private static async Task<IReadOnlyList<FileChange>> CountConflictBlocksAsync(string root, IReadOnlyList<FileChange> files, CancellationToken token)
-    {
-        if (!files.Any(file => file.IsConflicted)) return files;
-        var counted = new FileChange[files.Count];
-        var read = 0;
-        for (var index = 0; index < files.Count; index++)
-        {
-            var file = files[index];
-            counted[index] = file.IsConflicted && read++ < ConflictCountFileLimit
-                ? file with { ConflictBlocks = await CountConflictBlocksAsync(root, file.Path, token) } : file;
-        }
-        return counted;
-    }
-
-    private static async Task<int> CountConflictBlocksAsync(string root, string path, CancellationToken token)
-    {
-        try
-        {
-            if (!ValidRecentPath(path)) return 0;
-            var fullRoot = Path.GetFullPath(root);
-            var fullPath = Path.GetFullPath(Path.Combine(fullRoot, path));
-            RejectLinks(fullRoot, fullPath);
-            if (!File.Exists(fullPath)) return 0;
-            await using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (stream.Length > ConflictCountByteLimit) return 0;
-            // One byte past the limit tells a file that grew while it was read from one that fits.
-            var buffer = new byte[(int)stream.Length + 1];
-            var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, token);
-            return size > ConflictCountByteLimit ? 0 : CountConflictStarts(buffer.AsSpan(0, size));
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InspectionException or ArgumentException or NotSupportedException)
-        {
-            return 0;
-        }
-    }
-
-    /// <summary>Counts the lines that open a conflict: exactly seven '&lt;' followed by a space or the end of the line.</summary>
-    internal static int CountConflictStarts(ReadOnlySpan<byte> text)
-    {
-        var count = 0;
-        while (!text.IsEmpty)
-        {
-            var end = text.IndexOf((byte)'\n');
-            var line = end < 0 ? text : text[..end];
-            if (line.Length >= 7 && !line[..7].ContainsAnyExcept((byte)'<') &&
-                (line.Length == 7 || line[7] == (byte)' ' || line.Length == 8 && line[7] == (byte)'\r')) count++;
-            text = end < 0 ? [] : text[(end + 1)..];
-        }
-        return count;
-    }
-
     private static void RejectLinks(string root, string path)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
