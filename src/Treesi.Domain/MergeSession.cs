@@ -66,7 +66,8 @@ public sealed class MergeSession
 
     /// <summary>
     /// The undecided conflicts (pending, no side taken or discarded) whose sides <see cref="WordMerge"/> can merge
-    /// without overlapping edits.
+    /// without overlapping edits. A conflict read from markers without a base section has no known base, so it never
+    /// counts: merging its sides against an empty base would choose between two different changes.
     /// </summary>
     public int SimpleConflictCount => Regions.Count(state => IsUndecided(state) && SimpleText(state.Region) is not null);
 
@@ -158,8 +159,10 @@ public sealed class MergeSession
     /// Replaces regions <paramref name="firstRegion"/> to <paramref name="lastRegion"/> with one
     /// <see cref="MergeRegionStatus.Edited"/> region showing <paramref name="text"/>, which counts as resolved. The
     /// collapsed region joins the base, current and incoming texts of the regions it replaces. Its kind is
-    /// <see cref="MergeRegionKind.Conflict"/> when any of them was a conflict, so conflict counters keep counting it,
-    /// and otherwise the first region's kind; only the status says it was edited by hand.
+    /// <see cref="MergeRegionKind.Conflict"/> when any of them was a conflict, so conflict counters keep counting it;
+    /// <see cref="MergeRegionKind.Unchanged"/> only when all of them were unchanged; and otherwise the first changed
+    /// region's kind, so an edit that joins a change to the text around it still counts and shows as a change. Only
+    /// the status says it was edited by hand.
     /// </summary>
     public MergeSession Edit(int firstRegion, int lastRegion, string text)
     {
@@ -168,7 +171,9 @@ public sealed class MergeSession
         ArgumentOutOfRangeException.ThrowIfLessThan(lastRegion, firstRegion);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lastRegion, Regions.Count);
         var collapsed = Regions.Skip(firstRegion).Take(lastRegion - firstRegion + 1).Select(state => state.Region).ToArray();
-        var kind = collapsed.Any(region => region.Kind == MergeRegionKind.Conflict) ? MergeRegionKind.Conflict : collapsed[0].Kind;
+        var kind = collapsed.Any(region => region.Kind == MergeRegionKind.Conflict)
+            ? MergeRegionKind.Conflict
+            : collapsed.Select(region => region.Kind).FirstOrDefault(found => found != MergeRegionKind.Unchanged);
         var region = collapsed.Length == 1 ? collapsed[0] : new MergeRegion(kind,
             string.Concat(collapsed.Select(part => part.Base)),
             string.Concat(collapsed.Select(part => part.Current)),
@@ -264,8 +269,10 @@ public sealed class MergeSession
     private static bool IsUndecided(MergeRegionState state) =>
         state.Status == MergeRegionStatus.Pending && state.Taken.Count == 0 && state.Discarded.Count == 0;
 
-    private static string? SimpleText(MergeRegion region) =>
-        SimpleMerges.GetValue(region, static key => new SimpleMerge(
+    // The word merge of a conflict, or null when its sides overlap or its base is unknown: a conflict read from markers
+    // without a base section has an empty base, and merging against it could pick one of two different changes.
+    private string? SimpleText(MergeRegion region) =>
+        _model.Mode == MergeSourceMode.MarkersOnly && region.Base.Length == 0 ? null : SimpleMerges.GetValue(region, static key => new SimpleMerge(
             WordMerge.TryMerge(key.Base, key.Current, key.Incoming, out var merged) ? merged : null)).Text;
 
     private sealed record SimpleMerge(string? Text);

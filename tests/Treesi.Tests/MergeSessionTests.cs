@@ -238,11 +238,46 @@ public sealed class MergeSessionTests
         session.Result.Test().EndWith("            return 0m;\n" + Closing);
 
         var plain = MergeSession.Start(Orders).Edit(2, 4, "x\n");
-        plain.Regions[2].Region.Kind.Test().Be(MergeRegionKind.Unchanged);
+        plain.Regions[2].Region.Kind.Test().Be(MergeRegionKind.Current);
         plain.Regions[2].Status.Test().Be(MergeRegionStatus.Edited);
-        plain.ChangeCount.Test().Be(1);
+        plain.ChangeCount.Test().Be(2);
+        var unchanged = MergeSession.Start(Orders).Edit(4, 4, "x\n");
+        unchanged.Regions[4].Region.Kind.Test().Be(MergeRegionKind.Unchanged);
+        unchanged.ChangeCount.Test().Be(2);
         plain.UnresolvedConflicts.Test().Be(3);
         new Action(() => MergeSession.Start(Orders).Edit(4, 3, "")).Test().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Test]
+    public void JoiningAChangeToTheTextBeforeItKeepsItAChange()
+    {
+        // Backspace at the first column of an applied change joins it into the unchanged region above it.
+        var start = MergeSession.Start(Orders);
+        var joined = start.Regions[2].Text[..^1] + start.Regions[CurrentChange].Text;
+
+        var session = start.Edit(2, CurrentChange, joined);
+
+        session.Regions[2].Region.Kind.Test().Be(MergeRegionKind.Current);
+        session.Regions[2].Status.Test().Be(MergeRegionStatus.Edited);
+        session.ChangeCount.Test().Be(start.ChangeCount);
+        session.UnresolvedConflicts.Test().Be(3);
+    }
+
+    [Test]
+    public void ConflictsWithoutAKnownBaseAreNeverSimple()
+    {
+        // A merge-style block has no base section, so a delete/modify conflict reads with an empty base and an empty
+        // current side; the word merge would otherwise take the incoming change over the deletion.
+        var markers = MergeModelBuilder.FromMarkers("a\n<<<<<<< ours\n=======\nchanged\n>>>>>>> theirs\nc\n");
+        var exact = new MergeModel([new MergeRegion(MergeRegionKind.Conflict, "", "", "added\n")], MergeSourceMode.Exact);
+
+        var session = MergeSession.Start(markers);
+
+        markers.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+        session.UnresolvedConflicts.Test().Be(1);
+        session.SimpleConflictCount.Test().Be(0);
+        session.ResolveSimple().Test().BeSameAs(session);
+        MergeSession.Start(exact).SimpleConflictCount.Test().Be(1);
     }
 
     [Test]

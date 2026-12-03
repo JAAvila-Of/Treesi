@@ -15,6 +15,9 @@ public enum MergeSourceMode { Exact, MarkersOnly }
 /// One stretch of a merge. Texts are whole lines including their line breaks; an empty string means no lines.
 /// For <see cref="MergeRegionKind.Current"/>, <see cref="MergeRegionKind.Incoming"/> and <see cref="MergeRegionKind.Both"/>
 /// the untouched side equals <see cref="Base"/>; for <see cref="MergeRegionKind.Unchanged"/> all three are equal.
+/// A region that <see cref="MergeSession.Edit"/> collapsed from several joins their texts instead: it is a
+/// <see cref="MergeRegionKind.Conflict"/> when any of them was, <see cref="MergeRegionKind.Unchanged"/> only when all of
+/// them were, and otherwise the first change's kind, so its untouched side may differ from its base.
 /// </summary>
 public sealed record MergeRegion(MergeRegionKind Kind, string Base, string Current, string Incoming);
 
