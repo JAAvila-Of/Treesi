@@ -60,7 +60,7 @@ public sealed class MergeEditorFlowTests
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be(ReadmePath);
             view.Model!.Path.Test().Be(ReadmePath);
             Drafts(window).HasUnapplied().Test().BeFalse();
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflicted file");
         }
         finally { window.Close(); }
     }
@@ -431,6 +431,23 @@ public sealed class MergeEditorFlowTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTest]
+    public async Task RebaseResolvedBeforeOpeningDoesNotClaimResolvedConflicts()
+    {
+        using var repo = RebasePlayground();
+        // Resolved in a terminal before Treesi saw the conflict: Treesi only knows none is left.
+        repo.Write(OrdersPath, OrdersCurrent);
+        repo.Git("add", "--", OrdersPath);
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenRecent(window, repo);
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("No conflicts left · run git rebase --continue");
+            Get<Button>(window, "CopyContinueButton").IsEffectivelyVisible.Test().BeTrue();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
     [Test]
     public void DraftsAreKeptPerWorktreeFileAndConflict()
     {
@@ -538,6 +555,64 @@ public sealed class MergeEditorFlowTests
         var close = text.IndexOf(">>>>>>>", start, StringComparison.Ordinal);
         var end = text.IndexOf('\n', close) + 1;
         return text[..start] + resolution + text[end..];
+    }
+
+    [AvaloniaTest]
+    public async Task LiveRefreshOfAnUnchangedConflictReadsOnlyItsFingerprint()
+    {
+        using var repo = Playground();
+        var merge = new CountingMerge(new Treesi.Git.GitInspector());
+        var window = CreateWindow("dark", 1400, 800, merge: merge);
+        try
+        {
+            await OpenConflict(window, repo);
+            var shown = window.ShownConflictModel;
+            shown.Test().NotBeNull();
+            var models = merge.Models;
+
+            await Refresh(window);
+            merge.Fingerprints.Test().BePositive();
+            merge.Models.Test().Be(models);
+            window.ShownConflictModel.Test().BeSameAs(shown);
+
+            // A file changed outside moves the fingerprint, so the model is read again.
+            var working = File.ReadAllText(Path.Combine(repo.Root, OrdersPath));
+            repo.Write(OrdersPath, ResolveFirstBlock(working, "        private readonly decimal _taxRate = 0.20m;\n"));
+            await Refresh(window);
+            merge.Models.Test().BeGreaterThan(models);
+            window.ShownConflictModel!.Fingerprint.Test().NotBe(shown!.Fingerprint);
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    // Reads through Git and counts the reads of whole conflict models and of fingerprints alone.
+    private sealed class CountingMerge(Treesi.Git.GitInspector git) : IRepositoryMerge
+    {
+        public int Models { get; private set; }
+        public int Fingerprints { get; private set; }
+
+        public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token)
+        {
+            Models++;
+            return git.ReadConflictModelAsync(target, path, token);
+        }
+
+        public Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token)
+        {
+            Fingerprints++;
+            return git.ReadConflictFingerprintAsync(target, path, token);
+        }
+
+        public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) => git.ReadMergeAsync(target, token);
+        public Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token) => git.StartMergeAsync(target, source, token);
+        public Task<ConflictReview> ReadConflictAsync(RepositoryWriteTarget target, string path, DiffOptions options, CancellationToken token) =>
+            git.ReadConflictAsync(target, path, options, token);
+        public Task ResolveConflictAsync(RepositoryWriteTarget target, string path, ConflictFingerprint fingerprint, ConflictSide side, CancellationToken token) =>
+            git.ResolveConflictAsync(target, path, fingerprint, side, token);
+        public Task ApplyResolutionAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token) =>
+            git.ApplyResolutionAsync(target, model, result, token);
+        public Task CommitMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) => git.CommitMergeAsync(target, draft, token);
+        public Task AbortMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) => git.AbortMergeAsync(target, draft, token);
     }
 
     // The working text with every conflict block replaced by its base section (none in Git's default style).

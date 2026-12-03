@@ -10,6 +10,9 @@ public sealed partial class MainWindow
 {
     private CancellationTokenSource? _checkingOperation;
     private bool _conflictsOnly, _reviewingConflicts, _updatingConflictNavigation;
+    // The working trees whose current operation was seen with conflicts, so a stop without any (a rebase at an edit or
+    // break) does not read as conflicts resolved.
+    private readonly HashSet<(string Root, RepositoryOperationKind Kind)> _operationsWithConflicts = [];
     internal Task PendingOperationCheck { get; private set; } = Task.CompletedTask;
 
     /// <summary>The copy of the continue command to the clipboard, for headless tests to wait on.</summary>
@@ -41,10 +44,15 @@ public sealed partial class MainWindow
         UpdateConflictBanner();
     }
 
-    internal static string ConflictBannerCopy(RepositoryOperationState state)
+    /// <summary>
+    /// The banner's text. It counts conflicted files, not the conflict blocks inside them. Once none is left, an operation
+    /// that continues outside Treesi names the provider's command, as resolved only when <paramref name="hadConflicts"/>.
+    /// </summary>
+    internal static string ConflictBannerCopy(RepositoryOperationState state, bool hadConflicts = true)
     {
         // Only a merge completes from Treesi; the provider names the command that continues the others.
-        if (state.ConflictCount == 0 && state.ContinueCommand is { Length: > 0 } command) return "All conflicts resolved · run " + command;
+        if (state.ConflictCount == 0 && state.ContinueCommand is { Length: > 0 } command)
+            return (hadConflicts ? "All conflicts resolved · run " : "No conflicts left · run ") + command;
         var operation = state.Kind switch
         {
             RepositoryOperationKind.Merge => "Merge in progress",
@@ -56,8 +64,8 @@ public sealed partial class MainWindow
         var conflicts = state.ConflictCount switch
         {
             0 => operation is null ? "" : "no conflicts left",
-            1 => "1 conflict",
-            var count => count.ToString(CultureInfo.InvariantCulture) + " conflicts"
+            1 => "1 conflicted file",
+            var count => count.ToString(CultureInfo.InvariantCulture) + " conflicted files"
         };
         return operation is null ? conflicts : operation + " · " + conflicts;
     }
@@ -68,9 +76,14 @@ public sealed partial class MainWindow
         var banner = Required<Border>("ConflictBanner");
         var state = _snapshot?.Operation ?? RepositoryOperationState.None;
         var visible = !_closed && _snapshot is not null && state.NeedsAttention && !Required<Control>("HomeSurface").IsVisible;
+        if (_snapshot is { } snapshot)
+        {
+            if (state.Kind == RepositoryOperationKind.None) _operationsWithConflicts.RemoveWhere(seen => seen.Root == snapshot.Root);
+            else if (state.ConflictCount > 0) _operationsWithConflicts.Add((snapshot.Root, state.Kind));
+        }
         if (visible)
         {
-            var copy = ConflictBannerCopy(state);
+            var copy = ConflictBannerCopy(state, _operationsWithConflicts.Contains((_snapshot!.Root, state.Kind)));
             Required<TextBlock>("ConflictBannerText").Text = copy;
             ToolTip.SetTip(Required<TextBlock>("ConflictBannerText"), copy);
             AutomationProperties.SetName(banner, copy);

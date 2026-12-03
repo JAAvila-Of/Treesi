@@ -104,7 +104,11 @@ public sealed class MergeEditorViewTests
                 var sha = repo.Git("rev-parse", "topic").Trim();
                 var authored = repo.Git("log", "-1", "--format=%aI", "topic").Trim();
                 // Hovering the header still shows the details; a click on it still folds the side (FoldingASideLeavesAStripAndPersists).
-                ToolTip.GetTip(Part<Button>(view, "IncomingHeader"))!.ToString()!.Contains(sha, StringComparison.Ordinal).Test().BeTrue();
+                var tip = ToolTip.GetTip(Part<Button>(view, "IncomingHeader"))!.ToString()!;
+                tip.Contains(sha, StringComparison.Ordinal).Test().BeTrue();
+                // The date reads as in the details flyout, not as Git's ISO text.
+                tip.Contains(CommitDates.Describe(authored), StringComparison.Ordinal).Test().BeTrue();
+                tip.Contains(authored, StringComparison.Ordinal).Test().BeFalse();
 
                 var info = Part<Button>(view, "IncomingDetailsButton");
                 AutomationProperties.GetName(info).Test().Be("Incoming commit details");
@@ -118,7 +122,7 @@ public sealed class MergeEditorViewTests
                 var texts = details.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text).ToArray();
                 texts.Test().Contain("feat: apply discounts to order totals");
                 texts.Test().Contain("Treesi Test");
-                texts.Test().Contain(MainWindow.DescribeCommitDate(authored));
+                texts.Test().Contain(CommitDates.Describe(authored));
                 texts.Test().Contain(sha);
                 var copy = details.GetVisualDescendants().OfType<Button>().Single();
                 copy.Content.Test().Be("Copy commit ID");
@@ -333,6 +337,49 @@ public sealed class MergeEditorViewTests
     }
 
     [AvaloniaTest]
+    public async Task TypingALineIntoUnchangedTextKeepsTheSidesOnMatchingRows()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var regions = view.Session.Regions;
+            var plain = Enumerable.Range(0, regions.Count).Last(index => regions[index].Region.Kind == MergeRegionKind.Conflict) - 1;
+            regions[plain].Region.Kind.Test().Be(MergeRegionKind.Unchanged);
+            // A new line typed at the start of the unchanged text's last row, so the rows below it move down by one.
+            var (start, length) = view.Session.Spans[plain];
+            view.Result.Document.Insert(view.Result.Document.GetLineByOffset(start + length - 1).Offset, "\n");
+            Frame(window);
+            view.Session.Regions[plain].Status.Test().Be(MergeRegionStatus.Edited);
+            var layout = view.Layout;
+            (layout.Result[plain].Count - layout.Current[plain].Count).Test().Be(1);
+            var scroller = view.Result.FindDescendantOfType<ScrollViewer>()!;
+            scroller.Offset = scroller.Offset.WithY(DiffScrollLink.ReadingOffset(view.Result, scroller, layout.Result[plain].Start + layout.Result[plain].Count - 1));
+            Frame(window); Frame(window);
+            // The last row of the edited text in the result still meets the same row of each side, not the conflict after it.
+            ReadingRow(view.Result).Test().Be(layout.Result[plain].Start + layout.Result[plain].Count - 1);
+            ReadingRow(view.CurrentSide).Test().Be(layout.Current[plain].Start + layout.Current[plain].Count - 1);
+            ReadingRow(view.IncomingSide).Test().Be(layout.Incoming[plain].Start + layout.Incoming[plain].Count - 1);
+        }
+        finally { window.Close(); }
+    }
+
+    [Test]
+    public void LayoutLinksHandEditedUnchangedText()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\nb\n", "a\nb\n", "a\nb\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "c\n", "c1\n", "c2\n")], MergeSourceMode.Exact);
+        var session = MergeSession.Start(model).Edit(0, 0, "a\nnew\nb\n");
+        var layout = MergeLayout.Create(session);
+        layout.Blocks(MergeSide.Current).Select(block => (block.BeforeRow, block.BeforeCount, block.AfterRow, block.AfterCount)).ToArray()
+            .Test().BeSequenceEqualTo([(1, 2, 1, 3), (3, 1, 4, 1)]);
+        MergeLayout.Create(MergeSession.Start(model)).Blocks(MergeSide.Current).Count.Test().Be(1);
+    }
+
+    [AvaloniaTest]
     public async Task UnsupportedConflictKeepsTheNotice()
     {
         using var repo = new GitFixture();
@@ -520,13 +567,13 @@ public sealed class MergeEditorViewTests
         frame!.Save(Path.Combine(directory, name), new PngBitmapEncoderOptions());
     }
 
-    internal static MainWindow CreateWindow(string theme, double width, double height, IReadingPreferenceStore? reading = null)
+    internal static MainWindow CreateWindow(string theme, double width, double height, IReadingPreferenceStore? reading = null, IRepositoryMerge? merge = null)
     {
         var git = new GitInspector();
         return new MainWindow(new InspectionService(git), null, new ThemeController(Avalonia.Application.Current!, new Preferences(theme)),
             revisions: new RevisionService(git), history: new HistoryService(git), graphs: new GraphService(git), worktrees: new WorktreeService(git),
             comparisonHistory: new ComparisonHistoryService(git), recentChanges: git, activitySource: null,
-            repositoryFiles: git, writer: new RepositoryWriteService(git, git), sync: new RepositorySyncService(git, git), merge: new RepositoryMergeService(git),
+            repositoryFiles: git, writer: new RepositoryWriteService(git, git), sync: new RepositorySyncService(git, git), merge: new RepositoryMergeService(merge ?? git),
             readingPreferences: reading ?? new MergeStore())
         { Width = width, Height = height };
     }

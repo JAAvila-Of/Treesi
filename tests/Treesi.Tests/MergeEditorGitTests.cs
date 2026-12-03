@@ -40,9 +40,13 @@ public sealed class MergeEditorGitTests
     {
         using var fixture = Playground();
         var git = new GitInspector();
-        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+        var target = await Target(git, fixture);
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(target, "Orders.cs");
 
         conflict.Test().NotBeNull();
+        // The fingerprint alone, as a live refresh reads it, matches the model's.
+        (await new RepositoryMergeService(git).ReadConflictFingerprintAsync(target, "Orders.cs")).Test().Be(conflict!.Fingerprint);
+        (await new RepositoryMergeService(git).ReadConflictFingerprintAsync(target, "Missing.cs")).Test().BeNull();
         conflict!.Path.Test().Be("Orders.cs");
         conflict.Operation.Test().Be(RepositoryOperationKind.Merge);
         conflict.Model.Mode.Test().Be(MergeSourceMode.Exact);
@@ -400,6 +404,21 @@ public sealed class MergeEditorGitTests
             conflict!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
             conflict.Model.ConflictCount.Test().Be(2);
         }
+    }
+
+    [Test]
+    public async Task VersionsGitCannotReadLeaveTheFileUnsupported()
+    {
+        using var fixture = Playground();
+        var tooLarge = new GitInspector(arguments => arguments.Contains("cat-file") ? throw new InspectionException("output_limit", "Simulated limit.") : null);
+        var failing = new GitInspector(arguments => arguments.Contains("cat-file") ? new GitResult(128, "") : null);
+        var cancelled = new GitInspector(arguments => arguments.Contains("cat-file") ? throw new OperationCanceledException() : null);
+
+        foreach (var git in new[] { tooLarge, failing })
+            (await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs")).Test().BeNull();
+        var target = await Target(cancelled, fixture);
+        await new Func<Task>(() => new RepositoryMergeService(cancelled).ReadConflictModelAsync(target, "Orders.cs"))
+            .Test().ThrowAsync<OperationCanceledException>();
     }
 
     [Test]

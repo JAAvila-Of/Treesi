@@ -132,6 +132,15 @@ public sealed class MergeGutter : Control
     /// <summary>Raised when the focused action went away and no other action of its region is left to take the focus.</summary>
     public event Action? FocusReleased;
 
+    /// <summary>
+    /// Releases the focus of a focused glyph, for a step that renumbers the regions: a glyph stands for a region by its
+    /// index, so after an undo or redo that adds or removes regions it could act on another region.
+    /// </summary>
+    internal void ReleaseFocus()
+    {
+        if (_buttons.Any(button => button.IsFocused)) FocusReleased?.Invoke();
+    }
+
     // Gives each region on screen its actions. A button keeps standing for the same region and action while that action
     // is offered, so a focused glyph never turns into another region's glyph under the keyboard; a focused glyph whose
     // action went away hands the focus to another action of its region, or releases it.
@@ -255,8 +264,8 @@ public sealed class MergeGutter : Control
         for (var index = 0; index < session.Regions.Count; index++)
         {
             var state = session.Regions[index];
-            if (state.Region.Kind == MergeRegionKind.Unchanged) continue;
             var (side, result) = (sideRows[index], layout.Result[index]);
+            if (!MergeLayout.Linked(state) && side.Count == result.Count) continue;
             var sideTone = MergeTones.For(sidePane, state);
             var resultTone = MergeTones.For(MergePane.Result, state);
             // A change from the other side only needs a band where it makes the panes' heights differ, so the eye can

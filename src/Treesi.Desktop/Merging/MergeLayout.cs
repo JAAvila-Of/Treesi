@@ -12,12 +12,13 @@ public readonly record struct MergeRows(int Start, int Count);
 /// </summary>
 public sealed class MergeLayout
 {
-    private MergeLayout(IReadOnlyList<MergeRows> current, IReadOnlyList<MergeRows> result, IReadOnlyList<MergeRows> incoming, IReadOnlyList<MergeRegionKind> kinds)
+    private MergeLayout(IReadOnlyList<MergeRows> current, IReadOnlyList<MergeRows> result, IReadOnlyList<MergeRows> incoming, IReadOnlyList<bool> linked)
     {
-        Current = current; Result = result; Incoming = incoming; _kinds = kinds;
+        Current = current; Result = result; Incoming = incoming; _linked = linked;
     }
 
-    private readonly IReadOnlyList<MergeRegionKind> _kinds;
+    // Whether a region joins the panes as a block whatever its rows: a change, a conflict or a hand edit.
+    private readonly IReadOnlyList<bool> _linked;
     private IReadOnlyList<DiffBlock>? _currentBlocks, _incomingBlocks;
 
     /// <summary>Each region's rows in the current side, which shows the current text of every region.</summary>
@@ -34,15 +35,16 @@ public sealed class MergeLayout
         ArgumentNullException.ThrowIfNull(session);
         var states = session.Regions;
         return new(Runs(states.Select(state => state.Region.Current)), Runs(states.Select(state => state.Text)),
-            Runs(states.Select(state => state.Region.Incoming)), states.Select(state => state.Region.Kind).ToArray());
+            Runs(states.Select(state => state.Region.Incoming)), states.Select(Linked).ToArray());
     }
 
     /// <summary>The rows of one side.</summary>
     public IReadOnlyList<MergeRows> Side(MergeSide side) => side == MergeSide.Current ? Current : Incoming;
 
     /// <summary>
-    /// Every region that is not unchanged as a block from <paramref name="side"/>'s rows (before) to the result's rows
-    /// (after), so rows between blocks correspond one to one and rows inside a block are interpolated.
+    /// Every changed, conflicting or hand-edited region, and any other region whose rows differ between
+    /// <paramref name="side"/> and the result, as a block from the side's rows (before) to the result's rows (after), so
+    /// rows between blocks correspond one to one and rows inside a block are interpolated.
     /// </summary>
     public IReadOnlyList<DiffBlock> Blocks(MergeSide side) => side == MergeSide.Current
         ? _currentBlocks ??= CreateBlocks(side)
@@ -52,14 +54,21 @@ public sealed class MergeLayout
     {
         var rows = Side(side);
         var blocks = new List<DiffBlock>();
-        for (var index = 0; index < _kinds.Count; index++)
+        for (var index = 0; index < _linked.Count; index++)
         {
-            if (_kinds[index] == MergeRegionKind.Unchanged) continue;
             var (from, to) = (rows[index], Result[index]);
+            if (!_linked[index] && from.Count == to.Count) continue;
             blocks.Add(new DiffBlock(from.Start, from.Count, to.Start, to.Count, DiffBlock.Classify(from.Count, to.Count)));
         }
         return [.. blocks];
     }
+
+    /// <summary>
+    /// Whether a region always joins the panes as a block: anything but untouched unchanged text. Typing into unchanged
+    /// text makes it an edited region whose rows in the result no longer match the sides'.
+    /// </summary>
+    internal static bool Linked(MergeRegionState state) =>
+        state.Region.Kind != MergeRegionKind.Unchanged || state.Status == MergeRegionStatus.Edited;
 
     private static MergeRows[] Runs(IEnumerable<string> texts)
     {

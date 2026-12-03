@@ -230,7 +230,7 @@ public sealed partial class MergeEditorView : UserControl
         text.Inlines = inlines;
         var label = title + (name.Length > 0 ? " · " + name : "") + (commit is null ? "" : (name.Length > 0 ? " " : " · ") + commit);
         AutomationProperties.SetName(header, label);
-        var details = string.Join("\n", new[] { side.Subject, $"{side.Author} · {side.AuthoredAt}", side.CommitId }.Where(line => !string.IsNullOrWhiteSpace(line)));
+        var details = string.Join("\n", new[] { side.Subject, $"{side.Author} · {CommitDates.Describe(side.AuthoredAt)}", side.CommitId }.Where(line => !string.IsNullOrWhiteSpace(line)));
         ToolTip.SetTip(header, details + "\nClick to fold this side");
         foldLabel.Text = title + (name.Length > 0 ? " · " + name : "");
         AutomationProperties.SetName(strip, "Show the " + title.ToLowerInvariant() + " side · " + label);
@@ -273,7 +273,7 @@ public sealed partial class MergeEditorView : UserControl
         }
         Line(side.Subject, "merge-details-subject", selectable: true);
         Line(side.Author, null);
-        Line(MainWindow.DescribeCommitDate(side.AuthoredAt), null);
+        Line(CommitDates.Describe(side.AuthoredAt), null);
         Line(side.CommitId, "merge-details-commit", selectable: true);
         var copy = new Button { Content = CopyCommitText, IsEnabled = side.CommitId.Length > 0 };
         copy.Classes.Add("merge-details-copy");

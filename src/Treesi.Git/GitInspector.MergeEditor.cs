@@ -17,6 +17,10 @@ public sealed partial class GitInspector
     public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
         WithWriteScopeAsync(target, [], token, root => ReadConflictModelCoreAsync(root, path, token), WriteOperationScope.Resolution);
 
+    public Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
+        WithWriteScopeAsync(target, [], token, async root => (await ReadConflictEntriesAsync(root, ValidateWritePath(root, path), token))?.Fingerprint,
+            WriteOperationScope.Resolution);
+
     public async Task<ConflictModel?> ReadConflictModelAsync(string root, string path, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(root) || root.Contains('\0')) throw new InspectionException("invalid_path", "A non-empty path without NUL characters is required.");
@@ -79,10 +83,17 @@ public sealed partial class GitInspector
         path = ValidateWritePath(root, path);
         var state = await ReadConflictEntriesAsync(root, path, token);
         if (state is null || state.Base is { Mode: var mode } && !IsRegularFile(mode)) return null;
-        var working = DecodeText(await ReadWorkingBytesAsync(Path.Combine(root, path), token));
-        var current = await ReadBlobTextAsync(root, state.Current.Blob, token);
-        var incoming = await ReadBlobTextAsync(root, state.Incoming.Blob, token);
-        var baseText = state.Base is null ? "" : await ReadBlobTextAsync(root, state.Base.Blob, token);
+        string? working, current, incoming, baseText;
+        // A file too large for the editor, or a version Git cannot read, leaves the file to the previous comparison instead
+        // of an error; cancellation still propagates.
+        try
+        {
+            working = DecodeText(await ReadWorkingBytesAsync(Path.Combine(root, path), token));
+            current = await ReadBlobTextAsync(root, state.Current.Blob, token);
+            incoming = await ReadBlobTextAsync(root, state.Incoming.Blob, token);
+            baseText = state.Base is null ? "" : await ReadBlobTextAsync(root, state.Base.Blob, token);
+        }
+        catch (InspectionException error) when (error.Code is "output_limit" or "git_failed") { return null; }
         if (working is null || current is null || incoming is null || baseText is null) return null;
 
         var workingMarkerSize = await ReadMarkerSizeAsync(root, path, token);

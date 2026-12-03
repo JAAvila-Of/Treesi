@@ -413,6 +413,15 @@ public sealed partial class MainWindow : Window
         try
         {
             var revisions = _revisionComparison;
+            // A live refresh of the conflict on screen checks its fingerprint first and rereads the model only when it moved.
+            if (live && await ShownConflictUnchangedAsync(item.Change, cancellation.Token))
+            {
+                if (_closed || _loading != cancellation) return;
+                _mergeEditor.OutsideChange = false;
+                _status.Text = "Live · no new differences";
+                return;
+            }
+            if (_closed || _loading != cancellation) return;
             var model = await ReadConflictModelAsync(item.Change, cancellation.Token);
             if (_closed || _loading != cancellation) return;
             if (model is not null) cancellation.Token.ThrowIfCancellationRequested();

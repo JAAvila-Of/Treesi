@@ -573,6 +573,38 @@ public sealed class MergeEditorActionsTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTest]
+    public async Task AnUndoThatRenumbersRegionsReleasesAFocusedGlyph()
+    {
+        using var repo = Playground();
+        // Tall enough that every glyph stays on screen, so the focused button is kept for whatever region its index names.
+        var window = CreateWindow("dark", 1400, 2800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var conflicts = Conflicts(view);
+            // A deletion from the first conflict into the change after it collapses three regions into one.
+            var from = view.Session.Spans[conflicts[0]].Start + 2;
+            view.Result.Document.Remove(from, view.Session.Spans[conflicts[0] + 2].Start + 2 - from);
+            Frame(window);
+            var count = view.Session.Regions.Count;
+            count.Test().Be(view.Model!.Model.Regions.Count - 2);
+            var last = Conflicts(view)[^1];
+            var glyph = Action(view, MergeSide.Current, last, "Take current");
+            glyph.Focus(NavigationMethod.Tab).Test().BeTrue();
+
+            // The undo brings the regions back, so the glyph's index now names an earlier conflict.
+            view.Step(redo: false);
+            Frame(window);
+            view.Session.Regions.Count.Test().Be(count + 2);
+            var focused = TopLevel.GetTopLevel(view)!.FocusManager!.GetFocusedElement();
+            (focused is Button { Classes: var classes } && classes.Contains("merge-action")).Test().BeFalse();
+            view.Result.TextArea.IsFocused.Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
     [Test]
     public void HistoryKeepsABoundedNumberOfCharacters()
     {

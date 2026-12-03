@@ -24,9 +24,9 @@ public sealed class ConflictAccessTests
 {
     private static readonly string[] Quiet = ["-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "-c", "core.editor=true"];
 
-    [TestCase(RepositoryOperationKind.Merge, 3, null, "Merge in progress · 3 conflicts")]
-    [TestCase(RepositoryOperationKind.Rebase, 1, "git rebase --continue", "Rebase in progress · 1 conflict")]
-    [TestCase(RepositoryOperationKind.None, 2, null, "2 conflicts")]
+    [TestCase(RepositoryOperationKind.Merge, 3, null, "Merge in progress · 3 conflicted files")]
+    [TestCase(RepositoryOperationKind.Rebase, 1, "git rebase --continue", "Rebase in progress · 1 conflicted file")]
+    [TestCase(RepositoryOperationKind.None, 2, null, "2 conflicted files")]
     [TestCase(RepositoryOperationKind.Merge, 0, null, "Merge in progress · no conflicts left")]
     [TestCase(RepositoryOperationKind.Rebase, 0, "git rebase --continue", "All conflicts resolved · run git rebase --continue")]
     [TestCase(RepositoryOperationKind.CherryPick, 0, "git cherry-pick --continue", "All conflicts resolved · run git cherry-pick --continue")]
@@ -35,6 +35,15 @@ public sealed class ConflictAccessTests
     [TestCase(RepositoryOperationKind.Rebase, 0, null, "Rebase in progress · no conflicts left")]
     public void ConflictBannerCopy(RepositoryOperationKind kind, int conflicts, string? command, string expected) =>
         MainWindow.ConflictBannerCopy(new RepositoryOperationState(kind, conflicts) { ContinueCommand = command }).Test().Be(expected);
+
+    [Test]
+    public void ConflictBannerCopyForAStopThatHadNoConflicts()
+    {
+        // A rebase stopped at an edit or break never had conflicts, so nothing reads as resolved.
+        var state = new RepositoryOperationState(RepositoryOperationKind.Rebase, 0) { ContinueCommand = "git rebase --continue" };
+        MainWindow.ConflictBannerCopy(state, hadConflicts: false).Test().Be("No conflicts left · run git rebase --continue");
+        MainWindow.ConflictBannerCopy(state with { ConflictCount = 2 }, hadConflicts: false).Test().Be("Rebase in progress · 2 conflicted files");
+    }
 
 
     [AvaloniaTest]
@@ -47,7 +56,7 @@ public sealed class ConflictAccessTests
         {
             await Open(window, repo);
             Get<Border>(window, "ConflictBanner").IsVisible.Test().BeTrue();
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflicted file");
             Get<Button>(window, "ReviewConflictsButton").Content.Test().Be("Review conflicts");
 
             await Review(window);
@@ -77,7 +86,7 @@ public sealed class ConflictAccessTests
             inspection.OperationReads.Test().Be(0);
             Get<FileTreeView>(window, "ChangedFiles").FileItems.Any(item => item.Path == "sample.txt").Test().BeTrue();
             Get<Border>(window, "ConflictBanner").IsVisible.Test().BeTrue();
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflicted file");
 
             await Review(window);
             Get<Control>(window, "RecentHeader").IsVisible.Test().BeTrue();
@@ -104,7 +113,7 @@ public sealed class ConflictAccessTests
             StartConflict(repo, "merge");
             await Activate(window);
             Get<Border>(window, "ConflictBanner").IsVisible.Test().BeTrue();
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflicted file");
             Get<FileTreeView>(window, "ChangedFiles").FileItems.Any(item => item.Path == "sample.txt").Test().BeTrue();
             inspection.Inspections.Test().Be(inspections + 1);
 
@@ -134,7 +143,7 @@ public sealed class ConflictAccessTests
             Dispatcher.UIThread.RunJobs();
             await window.PendingOperationCheck;
             Get<Border>(window, "ConflictBanner").IsVisible.Test().BeTrue();
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflicted file");
         }
         finally { window.Close(); }
     }
@@ -173,7 +182,7 @@ public sealed class ConflictAccessTests
         try
         {
             await Open(window, repo);
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("1 conflicted file");
             await Review(window);
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("sample.txt");
             Get<Button>(window, "ResolveConflictButton").IsVisible.Test().BeFalse();
@@ -226,7 +235,7 @@ public sealed class ConflictAccessTests
             await window.PendingOperationCheck;
             await GraphSettled(window);
             banner.IsVisible.Test().BeTrue();
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflicted file");
             tabs.SelectedIndex = 1;
             await window.PendingOperationCheck;
             await GraphSettled(window);
@@ -514,7 +523,7 @@ public sealed class ConflictAccessTests
             repo.Git("show", ":sample.txt").ReplaceLineEndings("\n").Test().Be("first\ntopic\nlast\n");
             Get<FileTreeView>(window, "ChangedFiles").SelectedFile!.Path.Test().Be("second.txt");
             Paths(window).Test().Be("second.txt");
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflicted file");
             Get<ToggleButton>(window, "ConflictFilterChip").Content.Test().Be("Conflicts (1)");
             Get<Button>(window, "NextConflictButton").IsVisible.Test().BeFalse();
             AcceptsWholeFiles(window, true);
@@ -540,7 +549,7 @@ public sealed class ConflictAccessTests
             files.SelectedFile.Test().NotBeNull();
             files.SelectedFile!.Path.Test().Be("second.txt");
             Paths(window).Test().Be("second.txt");
-            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflict");
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("Merge in progress · 1 conflicted file");
             AcceptsWholeFiles(window, true);
             Get<TextBlock>(window, "EmptyTitle").Text.Test().NotBe("This file has no pending changes.");
             ShowsMergeEditor(window, "second.txt");

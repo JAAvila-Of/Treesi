@@ -423,7 +423,7 @@ public sealed partial class MainWindow
         Required<TextBlock>("GraphCommitAvatar").Text = row.AvatarInitials;
         Required<Border>("GraphCommitAvatarTile").BorderBrush = this.FindResource(ActualThemeVariant, "Graph.Lane" + row.Lane % 8) as IBrush;
         Required<TextBlock>("GraphCommitAuthor").Text = row.Author;
-        Required<TextBlock>("GraphCommitDate").Text = DescribeCommitDate(row.Commit.AuthoredAt);
+        Required<TextBlock>("GraphCommitDate").Text = CommitDates.Describe(row.Commit.AuthoredAt);
         Required<ItemsControl>("GraphCommitParents").ItemsSource = row.Commit.Parents.Count == 0
             ? new object[] { "Initial commit" } : row.Commit.Parents.Select(parent => (object)new GraphParentLink(parent, SelectGraphCommit)).ToArray();
         var references = row.Badges.Where(badge => !badge.IsHead).ToArray();
@@ -431,10 +431,6 @@ public sealed partial class MainWindow
         Required<ItemsControl>("GraphCommitReferences").IsVisible = references.Length > 0;
         if (_describedGraphCommit != (row.Commit.CommitId, _snapshot?.Root ?? "")) PendingGraphDetails = DescribeGraphCommitAsync(row);
     }
-
-    internal static string DescribeCommitDate(string authoredAt) =>
-        DateTimeOffset.TryParse(authoredAt, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date)
-            ? date.ToLocalTime().ToString("ddd, MMM d, yyyy 'at' HH:mm", System.Globalization.CultureInfo.InvariantCulture) : authoredAt;
 
     private void InitializeGraphCommitPanel()
     {

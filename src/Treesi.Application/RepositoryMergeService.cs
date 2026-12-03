@@ -26,6 +26,13 @@ public interface IRepositoryMerge
     /// <summary>Reads a conflicted file's merge model; null when the file is unsupported (a missing or special side, binary or non-UTF-8 text).</summary>
     Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token);
 
+    /// <summary>
+    /// Reads only the state a conflicted file's model would carry, or null when a side is missing or not a regular file. Much
+    /// cheaper than <see cref="ReadConflictModelAsync"/>, so a refresh can tell whether the model it shows is still current.
+    /// </summary>
+    async Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
+        (await ReadConflictModelAsync(target, path, token))?.Fingerprint;
+
     /// <summary>Writes <paramref name="result"/> to the conflicted file read as <paramref name="model"/> and marks it resolved.</summary>
     Task ApplyResolutionAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token);
     Task CommitMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token);
@@ -79,6 +86,15 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
         if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
             throw new InspectionException("invalid_path", "Choose a conflicted repository file.");
         return repository.ReadConflictModelAsync(target, path, token);
+    }
+
+    /// <summary>The fingerprint a fresh <see cref="ReadConflictModelAsync"/> would carry, read without building the model.</summary>
+    public Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token = default)
+    {
+        ValidateResolution(target);
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
+            throw new InspectionException("invalid_path", "Choose a conflicted repository file.");
+        return repository.ReadConflictFingerprintAsync(target, path, token);
     }
 
     public Task ApplyAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token = default)

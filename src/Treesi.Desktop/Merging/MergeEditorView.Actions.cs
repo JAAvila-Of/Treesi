@@ -377,6 +377,7 @@ public sealed partial class MergeEditorView
     {
         var previous = _session;
         if ((redo ? _history.Redo() : _history.Undo()) is not { } next) return;
+        if (next.Regions.Count != previous.Regions.Count) { CurrentGutter.ReleaseFocus(); IncomingGutter.ReleaseFocus(); }
         var changedAt = Present(next);
         _navigating = true;
         try

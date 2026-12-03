@@ -55,13 +55,25 @@ public sealed partial class MainWindow
     /// working tree that can be written. Null when the file is not conflicted there or its versions are not supported
     /// text, which keeps the previous comparison and its notices.
     /// </summary>
-    private async Task<ConflictModel?> ReadConflictModelAsync(FileChange change, CancellationToken token)
+    private async Task<ConflictModel?> ReadConflictModelAsync(FileChange change, CancellationToken token) =>
+        ConflictSource(change) is var (merge, target) ? await merge.ReadConflictModelAsync(target, change.Path, token) : null;
+
+    /// <summary>
+    /// On a live refresh of the conflict the merge editor shows, reads only its fingerprint, which takes a few Git
+    /// processes instead of the whole model's; true when it is unchanged, so the editor stays as it is.
+    /// </summary>
+    private async Task<bool> ShownConflictUnchangedAsync(FileChange change, CancellationToken token)
     {
-        if (_merge is not { } merge || !change.IsConflicted || _revisionComparison is not null || _snapshot?.Operation.Kind is not
-            (RepositoryOperationKind.Merge or RepositoryOperationKind.Rebase or RepositoryOperationKind.CherryPick or RepositoryOperationKind.Revert) ||
-            CurrentWriteTarget() is not { } target) return null;
-        return await merge.ReadConflictModelAsync(target, change.Path, token);
+        if (_conflictModel is not { } shown || shown.Path != change.Path || ConflictSource(change) is not var (merge, target) ||
+            target.Root != _conflictRoot) return false;
+        return await merge.ReadConflictFingerprintAsync(target, change.Path, token) == shown.Fingerprint;
     }
+
+    // The service and working tree a conflicted file is read from, while an operation waits on it outside a revision comparison.
+    private (RepositoryMergeService Merge, RepositoryWriteTarget Target)? ConflictSource(FileChange change) =>
+        _merge is { } merge && change.IsConflicted && _revisionComparison is null && _snapshot?.Operation.Kind is
+            RepositoryOperationKind.Merge or RepositoryOperationKind.Rebase or RepositoryOperationKind.CherryPick or RepositoryOperationKind.Revert &&
+            CurrentWriteTarget() is { } target ? (merge, target) : null;
 
     /// <summary>
     /// Shows the merge editor for the file just read, or keeps it, and returns false when the file is not one for the
