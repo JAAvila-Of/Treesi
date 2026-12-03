@@ -329,6 +329,28 @@ public sealed class IndentGuideRenderingTests
         }
     }
 
+    [AvaloniaTest]
+    public void NewTextInfersItsOwnIndentation()
+    {
+        const string TwoSpaces = "class A\n{\n  void M()\n  {\n    x();\n  }\n}\n";
+        const string FourSpaces = "class B\n{\n    void M()\n    {\n        y();\n    }\n}\n";
+        var (window, editor) = Host(TwoSpaces);
+        try
+        {
+            editor.IndentGuides.Layout.Unit.Size.Test().Be(2);
+            // Setting the text replaces the whole document in one small change; it is new text all the same.
+            editor.Text = FourSpaces; Settle(window);
+            editor.IndentGuides.Layout.Unit.Size.Test().Be(4);
+            // The search preview and the merge panes set their text through the syntax colours.
+            new FileSyntaxColors(editor).SetText(TwoSpaces); Settle(window);
+            editor.IndentGuides.Layout.Unit.Size.Test().Be(2);
+            // A small edit keeps the unit already read.
+            editor.Document.Insert(editor.Document.GetLineByNumber(3).Offset, "    "); Settle(window);
+            editor.IndentGuides.Layout.Unit.Size.Test().Be(2);
+        }
+        finally { window.Close(); }
+    }
+
     private static string[] Active(ReadOnlyDiffEditor editor) =>
         [.. editor.IndentGuides.Segments(editor.TextArea.TextView).Where(segment => segment.Active).Select(segment => $"{segment.Row}:{segment.Level}")];
 

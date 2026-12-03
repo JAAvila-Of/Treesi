@@ -72,10 +72,12 @@ internal sealed class IndentGuideRenderer : IBackgroundRenderer
         }
     }
 
-    // Typing keeps the indentation unit, so a key in a long file never samples its rows again; a whole new text does.
+    // Typing keeps the indentation unit, so a key in a long file never samples its rows again. New text infers it again,
+    // however short: a large change, or one that replaced the whole text, such as setting the editor's text.
     private void OnTextChanged(object? sender, DocumentChangeEventArgs args)
     {
-        var kept = args.InsertionLength + args.RemovalLength <= SmallEdit ? _layout?.KnownUnit ?? _keptUnit : null;
+        var wholeText = args.Offset == 0 && sender is TextDocument document && document.TextLength == args.InsertionLength;
+        var kept = !wholeText && args.InsertionLength + args.RemovalLength <= SmallEdit ? _layout?.KnownUnit ?? _keptUnit : null;
         Invalidate();
         _keptUnit = kept;
     }

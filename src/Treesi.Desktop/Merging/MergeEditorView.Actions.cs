@@ -205,7 +205,11 @@ public sealed partial class MergeEditorView
     {
         if (_settingResult || Model is null || _session.Regions.Count == 0) return;
         var spans = _session.Spans;
-        var (first, last) = Touched(spans, args.Offset, args.RemovalLength, index => _session.Regions[index].Status == MergeRegionStatus.Pending);
+        // A conflict without rows takes text typed at its place only at a line start; elsewhere the text belongs to the
+        // line it was typed on, so the conflict keeps starting a line.
+        var atLineStart = AtLineStart(ResultEditor.Document, args.Offset, args.InsertionLength);
+        var (first, last) = Touched(spans, args.Offset, args.RemovalLength,
+            index => atLineStart && _session.Regions[index].Status == MergeRegionStatus.Pending);
         var (start, end) = Whole(ResultEditor.Document, spans, ref first, ref last, args.InsertionLength - args.RemovalLength);
         var next = _session.Edit(first, last, ResultEditor.Document.GetText(start, end - start));
         _history.Type(next, first);
@@ -238,6 +242,19 @@ public sealed partial class MergeEditorView
     }
 
     private const char LineFeed = '\n', CarriageReturn = '\r';
+
+    /// <summary>
+    /// Whether text inserted at <paramref name="offset"/> of the edited document went in at the start of a line: at the
+    /// very start, after a line feed, or after a lone carriage return, not between the two halves of a CR LF.
+    /// </summary>
+    internal static bool AtLineStart(TextDocument document, int offset, int inserted)
+    {
+        if (offset == 0) return true;
+        var before = document.GetCharAt(offset - 1);
+        if (before == LineFeed) return true;
+        var after = offset + inserted;
+        return before == CarriageReturn && (after >= document.TextLength || document.GetCharAt(after) != LineFeed);
+    }
 
     /// <summary>
     /// The first and last regions a change of the result touches, from the character spans of the regions. Text typed

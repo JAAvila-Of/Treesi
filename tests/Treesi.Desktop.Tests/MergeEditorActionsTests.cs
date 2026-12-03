@@ -474,8 +474,67 @@ public sealed class MergeEditorActionsTests
             (view.Result.Text == "laxst").Test().BeTrue();
             view.Session.Regions.Count.Test().Be(2);
             view.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Pending);
+            // Typing at the end of that line is not typing at the conflict's place, which only a line start is.
+            Focus(window, view, view.Result.Document.TextLength);
+            window.KeyTextInput("y");
+            Frame(window);
+            (view.Result.Text == "laxsty").Test().BeTrue();
+            view.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Pending);
+            (view.Session.Regions[0].Text == "laxsty").Test().BeTrue();
+            RegionsAreWholeLines(view);
         }
         finally { window.Close(); }
+
+        // Deleting the last line break before a conflict without rows, then typing there, keeps the conflict too.
+        var trailing = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "first\n", "first\n", "first\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "current\n", "incoming\n")], MergeSourceMode.Exact);
+        (window, view) = Standalone(trailing);
+        try
+        {
+            Focus(window, view, view.Result.Document.TextLength);
+            Chord(window, Key.Back, RawInputModifiers.None);
+            window.KeyTextInput("x");
+            Frame(window);
+            (view.Result.Text == "firstx").Test().BeTrue();
+            view.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Pending);
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            RegionsAreWholeLines(view);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void EachConflictedFileInfersItsOwnIndentation()
+    {
+        static MergeModel Indented(string indent) => new([
+            new MergeRegion(MergeRegionKind.Unchanged, $"class A\n{{\n{indent}void M()\n{indent}{{\n{indent}{indent}x();\n{indent}}}\n",
+                $"class A\n{{\n{indent}void M()\n{indent}{{\n{indent}{indent}x();\n{indent}}}\n", $"class A\n{{\n{indent}void M()\n{indent}{{\n{indent}{indent}x();\n{indent}}}\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "}\n", "} // current\n", "} // incoming\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(Indented("  "));
+        try
+        {
+            var result = (CodeEditor)view.Result;
+            result.IndentGuides.Layout.Unit.Size.Test().Be(2);
+            // A second small file, shown in the same editor, is read again rather than taking the first one's unit.
+            view.Show(view.Model! with { Model = Indented("    ") }, MergeSession.Start(Indented("    ")));
+            Frame(window);
+            result.IndentGuides.Layout.Unit.Size.Test().Be(4);
+            // Typing keeps the unit of the text being edited.
+            Focus(window, view, 0);
+            window.KeyTextInput("  ");
+            Frame(window);
+            result.IndentGuides.Layout.Unit.Size.Test().Be(4);
+        }
+        finally { window.Close(); }
+    }
+
+    // Every region with text starts a line, and the rows the layout counts are the lines of the result.
+    private static void RegionsAreWholeLines(MergeEditorView view)
+    {
+        foreach (var (start, length) in view.Session.Spans)
+            if (length > 0) (start == 0 || view.Result.Text[start - 1] == '\n').Test().BeTrue();
+        view.Layout.Result.Sum(run => run.Count).Test().Be(MergeLayout.Lines(view.Result.Text));
     }
 
     [AvaloniaTest]

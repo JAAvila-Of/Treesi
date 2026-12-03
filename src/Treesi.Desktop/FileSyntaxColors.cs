@@ -40,6 +40,8 @@ internal sealed class FileSyntaxColors : DocumentColorizingTransformer
     {
         _tokens = tokens ?? NoTokens;
         _editor.Text = text;
+        // A new text has its own indentation, never the previous text's.
+        if (_editor is CodeEditor code) code.IndentGuides.Invalidate();
         _editor.TextArea.TextView.Redraw();
     }
 
