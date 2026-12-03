@@ -425,6 +425,28 @@ public sealed class RecentChangesWorkspaceTests
         finally { window.Close(); }
         source.Active.Test().Be(0);
     }
+    [AvaloniaTest]
+    public async Task ReopeningRecentChangesWhileItIsStillLoadingEndsTheEarlierLoadQuietly()
+    {
+        var reader = new Reader();
+        var window = Create(reader, new Signals(), new Working());
+        try
+        {
+            window.Show(); await window.OpenRepositoryAsync(Root);
+            var slow = reader.Delay = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Click(window, "RecentChangesButton");
+            var earlier = window.PendingInspection;
+            // Opening it again replaces the earlier load, whose cancellation is released while that load still waits.
+            Click(window, "RecentChangesButton");
+            await window.PendingInspection;
+            slow.SetResult(new(Root, null, Reader.TwoFiles));
+            await earlier;
+            Frame(window);
+            Get<ListBox>(window, "RecentBranches").IsEnabled.Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTest, TestCase(0), TestCase(1)]
     public async Task RecentChangesOpensAlphabeticallyAndEachClickLoadsThatFilesDiff(int orderIndex)
     {

@@ -73,7 +73,7 @@ internal static class DiffMotion
 
     private static async Task<bool> RunAsync(object owner, TimeSpan duration, Easing easing, Action<double> step, Action finish)
     {
-        var cancellation = new CancellationTokenSource();
+        var cancellation = new CancellationTokenSource(); var token = cancellation.Token;
         Running.AddOrUpdate(owner, cancellation);
         var progress = new Progress();
         progress.PropertyChanged += (_, change) =>
@@ -85,7 +85,7 @@ internal static class DiffMotion
         var start = new KeyFrame { Cue = new Cue(0) }; start.Setters.Add(new Setter(Progress.ValueProperty, 0d));
         var end = new KeyFrame { Cue = new Cue(1) }; end.Setters.Add(new Setter(Progress.ValueProperty, 1d));
         var animation = new Animation { Duration = duration, Easing = easing, Children = { start, end } };
-        try { await animation.RunAsync(progress, cancellation.Token); }
+        try { await animation.RunAsync(progress, token); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         finally
         {

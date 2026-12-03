@@ -406,11 +406,11 @@ public sealed partial class RepositoryFilesView : UserControl
         if (_allFiles is not { } index || index.Tree != tree)
         {
             if (_indexing is not null) return;
-            var request = _indexing = new CancellationTokenSource();
+            var request = _indexing = new CancellationTokenSource(); var token = request.Token;
             ShowMatchesNotice("Indexing files…");
             try
             {
-                var files = await _reader.ListFilesAsync(tree, request.Token);
+                var files = await _reader.ListFilesAsync(tree, token);
                 if (request != _indexing || _tree != tree) return;
                 _allFiles = (tree, files);
             }

@@ -140,7 +140,7 @@ public sealed partial class MainWindow
         ExitRecentChanges();
         Required<TabStrip>("RecentNavigationTabs").SelectedIndex = order;
         _recentVisible = true;
-        var cancellation = _recentCancellation = new CancellationTokenSource(); var version = _recentVersion;
+        var cancellation = _recentCancellation = new CancellationTokenSource(); var token = cancellation.Token; var version = _recentVersion;
         _recentItems.Clear(); _recentSelected = null;
         Required<ListBox>("RecentBranches").IsEnabled = false;
         ShowHistorySidebar(false); ClearRevisionComparison(); ShowComparison();
@@ -158,8 +158,8 @@ public sealed partial class MainWindow
         _recentClock.Start(); UpdateComparisonSidebar();
         try
         {
-            var catalog = await _recentReader.CatalogAsync(root, cancellation.Token);
-            if (!RecentRequestCurrent(version, cancellation.Token)) return;
+            var catalog = await _recentReader.CatalogAsync(root, token);
+            if (!RecentRequestCurrent(version, token)) return;
             _recentRepositoryRoot = catalog.Root;
             _recentItems.AddRange(catalog.Targets.Select(target => new RecentChangeItem(target)));
             _recentSelected = _recentItems.FirstOrDefault(row => preferredWorktree is not null && SessionRootComparer.Equals(row.Target.WorktreeRoot, preferredWorktree))
@@ -177,9 +177,8 @@ public sealed partial class MainWindow
                 var initial = _recentSelected;
                 if (initial is not null) await SelectRecentTargetAsync(initial, initial.Target.Id == previousTarget || preferredWorktree is not null ? previousPath : null);
                 else ShowState("No local locations.", "Refresh the repository to check again.");
-                if (!RecentRequestCurrent(version, cancellation.Token)) return;
+                if (!RecentRequestCurrent(version, token)) return;
                 Required<ListBox>("RecentBranches").IsEnabled = true;
-                var token = cancellation.Token;
                 Dispatcher.UIThread.Post(() => _ = LoadOtherWorktreeSnapshotsAsync(initial, version, token), DispatcherPriority.Background);
             }
             finally { ready.TrySetResult(); }
@@ -187,9 +186,9 @@ public sealed partial class MainWindow
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            if (RecentRequestCurrent(version, cancellation.Token)) Required<TextBlock>("RecentNotice").Text = error is InspectionException known ? known.Message : "Recent changes could not be loaded. Refresh to retry.";
+            if (RecentRequestCurrent(version, token)) Required<TextBlock>("RecentNotice").Text = error is InspectionException known ? known.Message : "Recent changes could not be loaded. Refresh to retry.";
         }
-        finally { if (RecentRequestCurrent(version, cancellation.Token)) Required<ListBox>("RecentBranches").IsEnabled = true; }
+        finally { if (RecentRequestCurrent(version, token)) Required<ListBox>("RecentBranches").IsEnabled = true; }
     }
 
     private async Task LoadOtherWorktreeSnapshotsAsync(RecentChangeItem? initial, long version, CancellationToken token)

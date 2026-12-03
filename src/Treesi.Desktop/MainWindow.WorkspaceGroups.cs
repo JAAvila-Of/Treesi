@@ -223,12 +223,12 @@ public sealed partial class MainWindow
     private async Task ValidateWorkspaceRepositoryAsync(Guid id, string path, string? replace)
     {
         CancelWorkspaceRootCheck();
-        var cancellation = _addingWorkspaceRepository = new CancellationTokenSource();
+        var cancellation = _addingWorkspaceRepository = new CancellationTokenSource(); var token = cancellation.Token;
         _checkingWorkspaceRoot = true; UpdateWorkspaceGroupActions();
         ShowWorkspaceGroupNotice("Validating the selected local Git repository…");
         try
         {
-            var snapshot = await _inspector.InspectAsync(path, cancellation.Token);
+            var snapshot = await _inspector.InspectAsync(path, token);
             if (_closed || cancellation.IsCancellationRequested || _addingWorkspaceRepository != cancellation || SelectedWorkspaceId != id) return;
             if (replace is null) _workspaceCatalog.AddRepository(id, snapshot.Root);
             else _workspaceCatalog.ReplaceRepository(id, replace, snapshot.Root);

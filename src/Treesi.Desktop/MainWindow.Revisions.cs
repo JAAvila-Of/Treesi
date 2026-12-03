@@ -97,14 +97,14 @@ public sealed partial class MainWindow
     {
         if (_snapshot is null || _revisions is null) return;
         _listingReferences?.Cancel(); _listingReferences?.Dispose();
-        var cancellation = _listingReferences = new CancellationTokenSource();
+        var cancellation = _listingReferences = new CancellationTokenSource(); var token = cancellation.Token;
         var root = _snapshot.Root;
         var list = Required<ListBox>("RevisionReferencesList"); list.ItemsSource = null;
         ShowReferencePicker(true); UpdateReferenceActions();
         Required<TextBlock>("RevisionReferenceNotice").Text = "Reading local references…";
         try
         {
-            var references = await _revisions.ReferencesAsync(root, cancellation.Token);
+            var references = await _revisions.ReferencesAsync(root, token);
             if (_closed || cancellation.IsCancellationRequested || _listingReferences != cancellation || _snapshot?.Root != root) return;
             list.ItemsSource = references.Items; list.SelectedIndex = references.Items.Count > 0 ? 0 : -1;
             FocusReferencesAfterLayout();
@@ -134,7 +134,7 @@ public sealed partial class MainWindow
         if (_snapshot is null || _revisions is null) return;
         Cancel(); SaveCurrentWorkspace();
         _comparingRevisions?.Dispose();
-        var cancellation = _comparingRevisions = new CancellationTokenSource();
+        var cancellation = _comparingRevisions = new CancellationTokenSource(); var token = cancellation.Token;
         var root = _snapshot.Root;
         var preferred = preferredPath ?? _files.SelectedFile?.Path;
         var working = _revisionComparison is null ? preferred : _workingSelectedPath;
@@ -143,9 +143,9 @@ public sealed partial class MainWindow
         SetBusy(true); _status.Text = "Resolving local commits…";
         try
         {
-            var endpoints = pinned ?? await _revisions.ResolveAsync(root, selection, cancellation.Token);
-            cancellation.Token.ThrowIfCancellationRequested();
-            var comparison = await _revisions.CompareAsync(endpoints, cancellation.Token);
+            var endpoints = pinned ?? await _revisions.ResolveAsync(root, selection, token);
+            token.ThrowIfCancellationRequested();
+            var comparison = await _revisions.CompareAsync(endpoints, token);
             if (_closed || cancellation.IsCancellationRequested || _comparingRevisions != cancellation || _snapshot?.Root != root) return;
             _revisionComparison = comparison; _workingSelectedPath = working;
             _detailCommit = null;

@@ -39,12 +39,12 @@ public sealed partial class MainWindow
     {
         if (_closed || _snapshot is null || _worktrees is null || !Required<Control>("WorktreesPanel").IsVisible) return;
         _listingWorktrees?.Cancel(); _listingWorktrees?.Dispose();
-        var cancellation = _listingWorktrees = new CancellationTokenSource(); var root = _snapshot.Root;
+        var cancellation = _listingWorktrees = new CancellationTokenSource(); var token = cancellation.Token; var root = _snapshot.Root;
         var list = Required<ListBox>("RelatedWorktrees"); list.ItemsSource = null; UpdateWorktreeSelection();
         Required<TextBlock>("WorktreeNotice").Text = "Reading registered worktrees…";
         try
         {
-            var result = await _worktrees.ListAsync(root, cancellation.Token);
+            var result = await _worktrees.ListAsync(root, token);
             if (_closed || cancellation.IsCancellationRequested || _listingWorktrees != cancellation || _snapshot?.Root != root || !Required<Control>("WorktreesPanel").IsVisible) return;
             var choices = result.Items.Select(item => new WorktreeChoice(item, SessionRootComparer.Equals(SessionRoot(item.Root), SessionRoot(root)), FindRepositoryTab(item.Root) is not null)).ToArray();
             list.ItemsSource = choices; list.SelectedItem = choices.FirstOrDefault(item => item.IsCurrent) ?? choices.FirstOrDefault();

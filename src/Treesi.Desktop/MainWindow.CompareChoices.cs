@@ -90,11 +90,11 @@ public sealed partial class MainWindow
     {
         if (_snapshot is null || _revisions is null) return;
         _listingReferences?.Cancel(); _listingReferences?.Dispose();
-        var cancellation = _listingReferences = new CancellationTokenSource(); var root = _snapshot.Root;
+        var cancellation = _listingReferences = new CancellationTokenSource(); var token = cancellation.Token; var root = _snapshot.Root;
         Required<TextBlock>("ComparisonDraftNotice").Text = "Reading local choices…";
         try
         {
-            var refs = await _revisions.ReferencesAsync(root, cancellation.Token);
+            var refs = await _revisions.ReferencesAsync(root, token);
             if (_closed || cancellation.IsCancellationRequested || _listingReferences != cancellation || _snapshot?.Root != root) return;
             var graphRefs = _graphReferenceScope?.References.Select(item => new RevisionReference(item.Name, item.CommitId, item.Kind)) ?? [];
             _comparisonReferences = refs.Items.Concat(graphRefs).DistinctBy(item => item.Name, StringComparer.Ordinal).Take(400).ToArray();
@@ -102,7 +102,7 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    var page = await _history.PageAsync(root, new("HEAD", Limit: 50), cancellation.Token);
+                    var page = await _history.PageAsync(root, new("HEAD", Limit: 50), token);
                     if (cancellation.IsCancellationRequested || _listingReferences != cancellation || _snapshot?.Root != root) return;
                     _comparisonCommitChoices = page.Items.Select(CommitOption).ToArray();
                 }
@@ -126,7 +126,7 @@ public sealed partial class MainWindow
     {
         if (_snapshot is null || _history is null || CompareType != 3) return;
         _loadingCrossCommits?.Cancel(); _loadingCrossCommits?.Dispose();
-        var cancellation = _loadingCrossCommits = new CancellationTokenSource(); var root = _snapshot.Root;
+        var cancellation = _loadingCrossCommits = new CancellationTokenSource(); var token = cancellation.Token; var root = _snapshot.Root;
         var baseBranch = Required<SearchablePicker>("ComparisonBaseBranch");
         var targetBranch = Required<SearchablePicker>("ComparisonTargetBranch");
         var from = (baseBranch.SelectedItem as RevisionOption)?.Value ?? baseBranch.Text;
@@ -134,7 +134,7 @@ public sealed partial class MainWindow
         if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to)) return;
         try
         {
-            var pages = await Task.WhenAll(_history.PageAsync(root, new(from, Limit: 50), cancellation.Token), _history.PageAsync(root, new(to, Limit: 50), cancellation.Token));
+            var pages = await Task.WhenAll(_history.PageAsync(root, new(from, Limit: 50), token), _history.PageAsync(root, new(to, Limit: 50), token));
             if (_closed || cancellation.IsCancellationRequested || _loadingCrossCommits != cancellation || _snapshot?.Root != root || CompareType != 3) return;
             _updatingCompareChoices = true;
             try

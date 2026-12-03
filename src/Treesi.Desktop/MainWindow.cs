@@ -243,7 +243,7 @@ public sealed partial class MainWindow : Window
         var previousRoot = _snapshot?.Root;
         var wasHome = Required<Control>("HomeSurface").IsVisible;
         _opening?.Dispose();
-        var cancellation = _opening = new CancellationTokenSource();
+        var cancellation = _opening = new CancellationTokenSource(); var token = cancellation.Token;
         _isOpeningWorkspace = true;
         Required<Button>("DiffOptionsButton").IsEnabled = false;
         Required<Button>("CompareRevisionsButton").IsEnabled = false;
@@ -258,8 +258,8 @@ public sealed partial class MainWindow : Window
         {
             var openGraph = showGraph && _graphs is not null;
             var snapshot = openGraph
-                ? await OpenForHistoryWithOperationAsync(path, cancellation.Token)
-                : await _inspector.InspectAsync(path, cancellation.Token);
+                ? await OpenForHistoryWithOperationAsync(path, token)
+                : await _inspector.InspectAsync(path, token);
             if (_opening != cancellation || _closed) return;
             if (cancellation.IsCancellationRequested)
             {
@@ -393,7 +393,7 @@ public sealed partial class MainWindow : Window
         if (_closed) return;
         _loading?.Cancel(); _loading?.Dispose(); _loading = null;
         if (_snapshot is null || _files.SelectedFile is not { } item) return;
-        var cancellation = _loading = new CancellationTokenSource();
+        var cancellation = _loading = new CancellationTokenSource(); var token = cancellation.Token;
         var requestedOptions = _diffOptions;
         // A live refresh keeps the merge editor in place while it checks whether the conflict changed.
         var retain = (live || rollbackOptions is not null) && _currentDiff is not null || live && _conflictModel is not null;
@@ -415,7 +415,7 @@ public sealed partial class MainWindow : Window
         {
             var revisions = _revisionComparison;
             // A live refresh of the conflict on screen checks its fingerprint first and rereads the model only when it moved.
-            if (live && await ShownConflictUnchangedAsync(item.Change, cancellation.Token))
+            if (live && await ShownConflictUnchangedAsync(item.Change, token))
             {
                 if (_closed || _loading != cancellation) return;
                 _mergeEditor.OutsideChange = false;
@@ -423,9 +423,9 @@ public sealed partial class MainWindow : Window
                 return;
             }
             if (_closed || _loading != cancellation) return;
-            var (model, prefetched) = await ReadConflictForShowingAsync(item.Change, live, cancellation.Token);
+            var (model, prefetched) = await ReadConflictForShowingAsync(item.Change, live, token);
             if (_closed || _loading != cancellation) return;
-            if (model is not null) cancellation.Token.ThrowIfCancellationRequested();
+            if (model is not null) token.ThrowIfCancellationRequested();
             if (ShowConflictRead(item.Path, model, live, replaceSelectedDiff, start))
             {
                 // A conflict opened from the background read is confirmed against the working tree, then the next one
@@ -439,11 +439,11 @@ public sealed partial class MainWindow : Window
             }
             ConflictReview? reviewed = null;
             var result = _merge is { } mergeService && _snapshot.MergeInProgress && item.Change.IsConflicted && CurrentWriteTarget() is { } mergeTarget
-                ? (reviewed = await mergeService.ReadConflictAsync(mergeTarget, item.Path, requestedOptions, cancellation.Token)).Diff
+                ? (reviewed = await mergeService.ReadConflictAsync(mergeTarget, item.Path, requestedOptions, token)).Diff
                 : revisions is not null && _revisions is not null
-                ? await _revisions.DiffAsync(revisions.Endpoints, item.Path, requestedOptions, cancellation.Token)
-                : _recentVisible && _recentReader is not null ? await _recentReader.DiffAsync(_snapshot, item.Path, comparison, requestedOptions, cancellation.Token)
-                : await _inspector.DiffAsync(_snapshot.Root, item.Path, comparison, cancellation.Token, requestedOptions);
+                ? await _revisions.DiffAsync(revisions.Endpoints, item.Path, requestedOptions, token)
+                : _recentVisible && _recentReader is not null ? await _recentReader.DiffAsync(_snapshot, item.Path, comparison, requestedOptions, token)
+                : await _inspector.DiffAsync(_snapshot.Root, item.Path, comparison, token, requestedOptions);
             if (_closed || _loading != cancellation) return;
             if (cancellation.IsCancellationRequested)
             {
@@ -463,7 +463,6 @@ public sealed partial class MainWindow : Window
             PreparedDiff? prepared = null;
             if (!result.IsBinary && result.Patch.Length is >= 16000 and <= TextPreview.CharacterLimit)
             {
-                var token = cancellation.Token;
                 prepared = await Task.Run(() => PreparedDiff.Create(result), token);
                 if (_closed || _loading != cancellation) return;
                 token.ThrowIfCancellationRequested();

@@ -76,7 +76,7 @@ public sealed partial class MainWindow
     private async Task LoadComparisonCommitsAsync(int offset = 0)
     {
         _readingComparisonCommits?.Cancel(); _readingComparisonCommits?.Dispose();
-        var cancellation = _readingComparisonCommits = new CancellationTokenSource();
+        var cancellation = _readingComparisonCommits = new CancellationTokenSource(); var token = cancellation.Token;
         var endpoints = _revisionComparison?.Endpoints;
         if (endpoints is null) return;
         if (offset == 0) { _comparisonCommitPage = null; Required<ListBox>("ComparisonCommits").ItemsSource = null; }
@@ -85,7 +85,7 @@ public sealed partial class MainWindow
         if (_comparisonHistory is null) { Required<TextBlock>("ComparisonCommitNotice").Text = "Comparison commit history is unavailable in this host."; return; }
         try
         {
-            var page = await _comparisonHistory.ReadAsync(new(endpoints, offset), cancellation.Token);
+            var page = await _comparisonHistory.ReadAsync(new(endpoints, offset), token);
             if (_closed || cancellation.IsCancellationRequested || _readingComparisonCommits != cancellation || _revisionComparison?.Endpoints != endpoints) return;
             var items = offset == 0 ? page.Items : (_comparisonCommitPage?.Items ?? []).Concat(page.Items).ToArray();
             _comparisonCommitPage = page with { Items = items };
@@ -110,10 +110,10 @@ public sealed partial class MainWindow
     {
         if (_snapshot is null || _history is null || Required<ListBox>("ComparisonCommits").SelectedItem is not HistoryCommitItem selected) return;
         _choosingCommit?.Cancel(); _choosingCommit?.Dispose();
-        var cancellation = _choosingCommit = new CancellationTokenSource(); var root = _snapshot.Root;
+        var cancellation = _choosingCommit = new CancellationTokenSource(); var token = cancellation.Token; var root = _snapshot.Root;
         try
         {
-            var detail = await _history.CommitAsync(root, selected.Commit.CommitId, cancellation.Token);
+            var detail = await _history.CommitAsync(root, selected.Commit.CommitId, token);
             if (_closed || cancellation.IsCancellationRequested || _choosingCommit != cancellation || _snapshot?.Root != root) return;
             _detailCommit = detail; _historyParent = 1; OpenCommitDetails();
         }

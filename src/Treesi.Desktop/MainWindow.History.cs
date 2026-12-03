@@ -37,7 +37,7 @@ public sealed partial class MainWindow
     {
         if (_snapshot is null || _history is null) return;
         _listingHistory?.Cancel(); _listingHistory?.Dispose();
-        var cancellation = _listingHistory = new CancellationTokenSource();
+        var cancellation = _listingHistory = new CancellationTokenSource(); var token = cancellation.Token;
         var root = _snapshot.Root;
         var scope = Required<ComboBox>("HistoryScopeSelector").SelectedIndex;
         var path = offset > 0 || pinnedFirstPage ? _historyPage!.Path : scope == 1 ? _files.SelectedFile?.Path : null;
@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         SetHistoryPaging(false); Required<TextBlock>("HistoryNotice").Text = "Reading local history…";
         try
         {
-            var page = await _history.PageAsync(root, new(start, path, offset), cancellation.Token);
+            var page = await _history.PageAsync(root, new(start, path, offset), token);
             if (_closed || cancellation.IsCancellationRequested || _listingHistory != cancellation || _snapshot?.Root != root) return;
             _historyPage = page;
             _updatingHistory = true;
@@ -81,12 +81,12 @@ public sealed partial class MainWindow
     {
         if (_snapshot is null || _history is null || Required<ListBox>("HistoryCommits").SelectedItem is not HistoryCommitItem { Commit: var selected }) return;
         _choosingCommit?.Cancel(); _choosingCommit?.Dispose();
-        var cancellation = _choosingCommit = new CancellationTokenSource(); var root = _snapshot.Root;
+        var cancellation = _choosingCommit = new CancellationTokenSource(); var token = cancellation.Token; var root = _snapshot.Root;
         // Stop the preceding comparison before reading another commit's metadata.
         _comparingRevisions?.Cancel();
         try
         {
-            var detail = await _history.CommitAsync(root, selected.CommitId, cancellation.Token);
+            var detail = await _history.CommitAsync(root, selected.CommitId, token);
             if (_closed || cancellation.IsCancellationRequested || _choosingCommit != cancellation || _snapshot?.Root != root) return;
             var endpoints = detail.Comparison();
             await CompareRevisionsAsync(new(endpoints.BaseName, endpoints.TargetName), endpoints, detail, preferredPath: _historyPage?.Path);

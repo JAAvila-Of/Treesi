@@ -154,7 +154,7 @@ public sealed partial class MainWindow
         if (_snapshot is null || _graphs is null) return;
         _readingGraph?.Cancel(); _readingGraph?.Dispose(); _reviewingGraph?.Cancel();
         if (_graphVisible) _comparingRevisions?.Cancel();
-        var cancellation = _readingGraph = new CancellationTokenSource(); var root = _snapshot.Root; var version = _sessionVersion;
+        var cancellation = _readingGraph = new CancellationTokenSource(); var token = cancellation.Token; var root = _snapshot.Root; var version = _sessionVersion;
         var previous = _graphPage; var selected = (Required<ListBox>("GraphCommits").SelectedItem as GraphRow)?.Commit.CommitId;
         var changedScope = !more && (previous is null || previous.Scope.Reference != reference);
         if (changedScope) selected = null;
@@ -173,7 +173,6 @@ public sealed partial class MainWindow
         if (previous is null) BeginRepositoryLoader(cancellation, "Reading local topology…");
         try
         {
-            var token = cancellation.Token;
             var page = await ReadGraphPageAsync(root, query, retryInitialPage: currentBranch && !more, token);
             var loaded = page;
             var rows = await Task.Run(() => GraphLayout.Create(loaded), token);
@@ -550,10 +549,10 @@ public sealed partial class MainWindow
     {
         if (_snapshot is null || _history is null || _revisions is null || Required<ListBox>("GraphCommits").SelectedItem is not GraphRow row) return;
         _reviewingGraph?.Cancel(); _reviewingGraph?.Dispose();
-        var cancellation = _reviewingGraph = new CancellationTokenSource(); var root = _snapshot.Root;
+        var cancellation = _reviewingGraph = new CancellationTokenSource(); var token = cancellation.Token; var root = _snapshot.Root;
         try
         {
-            var detail = await _history.CommitAsync(root, row.Commit.CommitId, cancellation.Token);
+            var detail = await _history.CommitAsync(root, row.Commit.CommitId, token);
             if (_closed || cancellation.IsCancellationRequested || _reviewingGraph != cancellation || _snapshot?.Root != root) return;
             var endpoints = detail.Comparison();
             await CompareRevisionsAsync(new(endpoints.BaseName, endpoints.TargetName), endpoints, detail);
@@ -607,9 +606,9 @@ public sealed partial class MainWindow
                 if (_graphCatalogPending && _graphPage is { } page)
                 {
                     _readingGraph?.Cancel(); _readingGraph?.Dispose();
-                    var request = _readingGraph = new CancellationTokenSource();
+                    var request = _readingGraph = new CancellationTokenSource(); var token = request.Token;
                     UpdateGraphNotice(page, page.Scope, " · loading references…");
-                    PendingGraphReferences = LoadGraphReferencesAsync(page, _graphRows, request, request.Token);
+                    PendingGraphReferences = LoadGraphReferencesAsync(page, _graphRows, request, token);
                 }
             }
             if (saved is not null)

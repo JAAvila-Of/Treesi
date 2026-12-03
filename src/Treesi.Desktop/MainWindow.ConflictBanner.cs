@@ -124,9 +124,9 @@ public sealed partial class MainWindow
         if (_closed || _snapshot is not { } snapshot) return;
         var tab = _activeRepositoryTab; var session = _sessionVersion;
         _checkingOperation?.Cancel(); _checkingOperation?.Dispose();
-        var cancellation = _checkingOperation = new CancellationTokenSource();
+        var cancellation = _checkingOperation = new CancellationTokenSource(); var token = cancellation.Token;
         RepositoryOperationState state;
-        try { state = await _inspector.ReadOperationAsync(snapshot.Root, cancellation.Token); }
+        try { state = await _inspector.ReadOperationAsync(snapshot.Root, token); }
         catch (Exception) { return; } // A failed background check keeps the last known state.
         finally { if (_checkingOperation == cancellation) { _checkingOperation = null; cancellation.Dispose(); } }
         // Recent changes reads its own snapshots, so a check that finishes after entering it is stale as well.

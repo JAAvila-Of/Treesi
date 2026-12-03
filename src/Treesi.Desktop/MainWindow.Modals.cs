@@ -91,12 +91,12 @@ public sealed partial class MainWindow
     {
         _readingProfiles?.Cancel(); _readingProfiles?.Dispose();
         if (_profiles is null) return;
-        var cancellation = _readingProfiles = new CancellationTokenSource();
+        var cancellation = _readingProfiles = new CancellationTokenSource(); var token = cancellation.Token;
         try
         {
             await Task.WhenAll(choices.Select(async item =>
             {
-                var profile = await _profiles.ReadAsync(item.Root, cancellation.Token);
+                var profile = await _profiles.ReadAsync(item.Root, token);
                 if (!_closed && !cancellation.IsCancellationRequested) item.SetProfile(profile);
             }));
         }
