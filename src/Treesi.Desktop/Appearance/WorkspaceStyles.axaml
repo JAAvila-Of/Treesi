@@ -501,6 +501,12 @@
     <Setter Property="VerticalAlignment" Value="Center" />
   </Style>
   <Style Selector="Border.graph-current-pill TextBlock"><Setter Property="Foreground" Value="{DynamicResource Accent.Primary}" /></Style>
+  <!-- A branch checked out in another worktree: an outlined pill that opens that worktree, quieter than "current". -->
+  <Style Selector="Button.graph-worktree-pill">
+    <Setter Property="CornerRadius" Value="7" /><Setter Property="BorderThickness" Value="1" /><Setter Property="BorderBrush" Value="{DynamicResource Border.Default}" />
+    <Setter Property="VerticalAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.graph-worktree-pill TextBlock"><Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" /></Style>
   <!-- Graph column resizing. -->
   <Style Selector="Border.graph-column-grip > Border"><Setter Property="Background" Value="{DynamicResource Border.Default}" /></Style>
   <Style Selector="Border.graph-column-grip:pointerover > Border, Border.graph-column-grip.dragging > Border, Border.graph-column-grip:focus-visible > Border">

@@ -397,6 +397,13 @@
                   <Path Data="{Binding Icon}" Classes="graph-reference-glyph" Classes.current="{Binding IsCurrent}" />
                   <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontWeight="{Binding Weight}" />
                   <Border Grid.Column="2" IsVisible="{Binding IsCurrent}" Classes="graph-current-pill"><TextBlock Text="current" FontSize="9" /></Border>
+                  <Button Grid.Column="2" IsVisible="{Binding HasWorktree}" Command="{Binding OpenWorktree}" Classes="quiet graph-worktree-pill" Padding="5,0" MinHeight="16" Height="16"
+                          ToolTip.Tip="{Binding WorktreeHint}" AutomationProperties.Name="{Binding WorktreeHint}">
+                    <StackPanel Orientation="Horizontal" Spacing="3">
+                      <Path Data="{x:Static appearance:ReviewGlyphs.Worktree}" Classes="graph-badge-icon" MaxWidth="9" MaxHeight="9" Stretch="Uniform" VerticalAlignment="Center" />
+                      <TextBlock Text="worktree" FontSize="9" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
                 </Grid>
               </DataTemplate>
             </ListBox.DataTemplates>
@@ -430,10 +437,11 @@
                       <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                       <ItemsControl.ItemTemplate><DataTemplate x:DataType="graph:GraphBadge">
                         <Border Classes="graph-reference" Classes.head="{Binding IsHead}" Classes.branch="{Binding IsBranch}" Classes.remote="{Binding IsRemote}" Classes.tag="{Binding IsTag}" Classes.current="{Binding IsCurrent}" AutomationProperties.Name="{Binding Description}">
-                          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="3">
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="3">
                             <TextBlock IsVisible="{Binding IsHead}" Text="HEAD" FontSize="8" FontWeight="Bold" VerticalAlignment="Center" />
                             <Path IsVisible="{Binding !IsHead}" Classes="graph-badge-icon" Data="{Binding Icon}" MaxWidth="10" MaxHeight="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <TextBlock Grid.Column="1" Text="{Binding Caption}" FontSize="9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <Path Grid.Column="2" IsVisible="{Binding HasWorktree}" Classes="graph-badge-icon" Data="{x:Static appearance:ReviewGlyphs.Worktree}" MaxWidth="9" MaxHeight="9" Stretch="Uniform" VerticalAlignment="Center" />
                           </Grid>
                         </Border>
                       </DataTemplate></ItemsControl.ItemTemplate>
@@ -506,9 +514,10 @@
                   <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate><DataTemplate x:DataType="graph:GraphBadge">
                     <Border Classes="graph-reference" Classes.head="{Binding IsHead}" Classes.branch="{Binding IsBranch}" Classes.remote="{Binding IsRemote}" Classes.tag="{Binding IsTag}" Classes.current="{Binding IsCurrent}" Margin="0,0,4,4" Padding="6,2" AutomationProperties.Name="{Binding Description}" ToolTip.Tip="{Binding Description}">
-                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
                         <Path Classes="graph-badge-icon" Data="{Binding Icon}" MaxWidth="12" MaxHeight="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Path Grid.Column="2" IsVisible="{Binding HasWorktree}" Classes="graph-badge-icon" Data="{x:Static appearance:ReviewGlyphs.Worktree}" MaxWidth="11" MaxHeight="11" Stretch="Uniform" VerticalAlignment="Center" />
                       </Grid>
                     </Border>
                   </DataTemplate></ItemsControl.ItemTemplate>

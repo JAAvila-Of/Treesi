@@ -5,8 +5,11 @@ using Treesi.Domain;
 namespace Treesi.Desktop.Graph;
 
 /// <summary>A reference that scopes the graph when chosen in the sidebar.</summary>
-public sealed record GraphReferenceChoice(GraphReference Reference)
+public sealed record GraphReferenceChoice(GraphReference Reference, string? Worktree = null, ICommand? OpenWorktree = null)
 {
+    /// <summary>Set when another worktree has this local branch checked out; its pill opens that worktree.</summary>
+    public bool HasWorktree => Worktree is not null;
+    public string WorktreeHint => Worktree is { } folder ? "Checked out in worktree " + folder + " · open it in its tab" : "";
     /// <summary>Name shown inside its group; remote branches omit the remote already named by the group.</summary>
     public string Name => Reference.Kind switch
     {
@@ -62,8 +65,13 @@ public static class GraphReferenceGroups
         return slash > 0 && slash < rest.Length - 1 ? rest[..slash] : null;
     }
 
-    public static IReadOnlyList<object> Create(IReadOnlyList<GraphReference> references, string filter, ISet<string> collapsed, Action<string> toggle)
+    public static IReadOnlyList<object> Create(IReadOnlyList<GraphReference> references, string filter, ISet<string> collapsed, Action<string> toggle,
+        IReadOnlyDictionary<string, string>? worktrees = null, Action<string>? openWorktree = null)
     {
+        GraphReferenceChoice Choice(GraphReference item) =>
+            item.Kind == "branch" && worktrees?.GetValueOrDefault(item.Name) is { } folder
+                ? new(item, folder, openWorktree is null ? null : new GraphCommand(() => openWorktree(folder)))
+                : new(item);
         bool Matches(GraphReference item) => filter.Length == 0 || item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
         var items = new List<object>();
         var all = new GraphReference("All local references", "", "all");
@@ -76,7 +84,7 @@ public static class GraphReferenceGroups
             // A filter shows every match, even inside a group the person collapsed.
             var hidden = filter.Length == 0 && collapsed.Contains(key);
             items.Add(new GraphReferenceGroup(key, title, members.Length, hidden, toggle));
-            if (!hidden) items.AddRange(members.Select(item => new GraphReferenceChoice(item)));
+            if (!hidden) items.AddRange(members.Select(Choice));
         }
         Add(Branches, "Local branches", references.Where(item => item.Kind == "branch")
             .OrderByDescending(item => item.IsCurrent).ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase));

@@ -25,8 +25,10 @@ public sealed record GraphSegment(int From, int To, GraphEdge Kind)
     public bool Incoming => Kind is GraphEdge.Incoming or GraphEdge.Joining;
     public bool Through => Kind == GraphEdge.Through;
 }
-public sealed record GraphBadge(string Name, string Kind, bool IsCurrent = false)
+/// <summary>A reference at a commit; a local branch checked out in another worktree carries that worktree's folder.</summary>
+public sealed record GraphBadge(string Name, string Kind, bool IsCurrent = false, string? Worktree = null)
 {
+    public bool HasWorktree => Worktree is not null;
     public string Label => Kind == "tag" && Name.StartsWith("refs/tags/", StringComparison.Ordinal) ? Name[10..] : GraphLayout.ShortReference(Name);
     /// <summary>Kind icon shown before the name. HEAD keeps its word instead of an icon.</summary>
     public Geometry Icon => ReviewGlyphs.ForReference(Kind);
@@ -35,7 +37,8 @@ public sealed record GraphBadge(string Name, string Kind, bool IsCurrent = false
     public bool IsBranch => Kind == "branch";
     public bool IsRemote => Kind == "remote";
     public bool IsTag => Kind == "tag";
-    public string Description => $"{Kind switch { "head" => "Current HEAD", "branch" => IsCurrent ? "Current branch" : "Local branch", "remote" => "Remote branch", _ => "Tag" }}: {Name}";
+    public string Description => $"{Kind switch { "head" => "Current HEAD", "branch" => IsCurrent ? "Current branch" : "Local branch", "remote" => "Remote branch", _ => "Tag" }}: {Name}"
+        + (Worktree is { } folder ? " · checked out in worktree " + HistoryCommitItem.Preview(folder, 512) : "");
 }
 
 public sealed record GraphRow(GraphCommit Commit, int Lane, int LaneCount, IReadOnlyList<GraphSegment> Segments, string References, bool Last, bool Continues)
@@ -156,6 +159,18 @@ public static class GraphLayout
             .ThenByDescending(item => item.IsCurrent).ThenBy(item => item.Name, StringComparer.Ordinal)
             .GroupBy(item => item.CommitId, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Select(item => new GraphBadge(item.Name, item.Kind, item.IsCurrent)).ToArray(), StringComparer.Ordinal);
+
+    /// <summary>
+    /// Marks each local branch that another worktree has checked out with that worktree's folder, so the graph shows where
+    /// a branch is being worked on. Rows without such a branch are returned as they are.
+    /// </summary>
+    internal static IReadOnlyList<GraphRow> MarkWorktrees(IReadOnlyList<GraphRow> rows, IReadOnlyDictionary<string, string> worktrees) =>
+        rows.Select(row =>
+        {
+            if (!row.Badges.Any(badge => badge.IsBranch && (badge.HasWorktree || worktrees.ContainsKey(badge.Name)))) return row;
+            var badges = row.Badges.Select(badge => badge.IsBranch ? badge with { Worktree = worktrees.GetValueOrDefault(badge.Name) } : badge).ToArray();
+            return row with { Badges = badges, References = string.Join(" · ", badges.Select(badge => badge.Description)) };
+        }).ToArray();
 
     public static string ShortReference(string name) => name.StartsWith("refs/heads/", StringComparison.Ordinal) ? name[11..] :
         name.StartsWith("refs/remotes/", StringComparison.Ordinal) ? name[13..] : name.StartsWith("refs/tags/", StringComparison.Ordinal) ? "◇ " + name[10..] : name;

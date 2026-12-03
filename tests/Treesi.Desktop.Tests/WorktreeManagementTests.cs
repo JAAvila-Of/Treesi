@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia;
+using Avalonia.Threading;
 using Avalonia.Headless.NUnit;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
@@ -13,11 +14,33 @@ namespace Treesi.Desktop.Tests;
 [TestFixture]
 public sealed class WorktreeManagementTests
 {
+    // A tab opened on the folder may still be finishing a Git read in it, so removal is retried briefly.
     private static void Delete(string folder)
     {
-        if (!Directory.Exists(folder)) return;
-        foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
-        Directory.Delete(folder, recursive: true);
+        for (var attempt = 0; ; attempt++)
+        {
+            if (!Directory.Exists(folder)) return;
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(folder, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 20) { Thread.Sleep(100); }
+            catch (UnauthorizedAccessException) when (attempt < 20) { Thread.Sleep(100); }
+        }
+    }
+
+    private static async Task Settle(MainWindow window)
+    {
+        for (var pass = 0; pass < 3; pass++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            await window.PendingInspection;
+            await window.PendingGraphReferences;
+            await window.PendingGraphWorktrees;
+            await window.PendingGraphColumn;
+        }
     }
 
     private static WorktreeChoice[] Choices(MainWindow window) => Get<ListBox>(window, "RelatedWorktrees").Items.Cast<WorktreeChoice>().ToArray();
@@ -105,6 +128,50 @@ public sealed class WorktreeManagementTests
     }
 
     [AvaloniaTest]
+    [TestCase("dark")]
+    [TestCase("light")]
+    public async Task TheGraphMarksBranchesCheckedOutInAnotherWorktree(string theme)
+    {
+        using var repo = new GitFixture();
+        var folder = repo.Root + "-review";
+        repo.Write("notes.txt", "review\n");
+        repo.Git("add", "notes.txt");
+        repo.Git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "commit", "-m", "docs: add review notes");
+        repo.Git("branch", "spare");
+        repo.Git("-c", "core.hooksPath=", "worktree", "add", "-b", "review", folder, "HEAD~1");
+        var window = CreateWindow(theme, 1200, 760);
+        try
+        {
+            window.Show();
+            await window.OpenRepositoryAsync(repo.Root);
+            // The graph is read after opening, then its references and the worktree list; let each finish.
+            await Settle(window);
+            Frame(window);
+            var rows = Get<ListBox>(window, "GraphCommits").Items.Cast<Treesi.Desktop.Graph.GraphRow>().ToArray();
+            var review = rows.SelectMany(row => row.Badges).Single(badge => badge.Name == "refs/heads/review");
+            review.HasWorktree.Test().BeTrue();
+            review.Description.Test().Contain("checked out in worktree");
+            // The branch of this tab is the current one, not a worktree elsewhere; a branch nobody checked out has no mark.
+            rows.SelectMany(row => row.Badges).Single(badge => badge.Name == "refs/heads/main").HasWorktree.Test().BeFalse();
+            rows.SelectMany(row => row.Badges).Single(badge => badge.Name == "refs/heads/spare").HasWorktree.Test().BeFalse();
+
+            var choices = Get<ListBox>(window, "GraphReferences").Items.OfType<Treesi.Desktop.Graph.GraphReferenceChoice>().ToArray();
+            var choice = choices.Single(item => item.Reference.Name == "refs/heads/review");
+            choice.HasWorktree.Test().BeTrue();
+            choices.Single(item => item.Reference.Name == "refs/heads/main").HasWorktree.Test().BeFalse();
+            SaveFrame(window, $"worktree-graph-{theme}.png");
+
+            // Its pill opens that worktree in its own tab.
+            choice.OpenWorktree!.Execute(null);
+            await Settle(window);
+            Frame(window);
+            Get<TabStrip>(window, "RepositoryTabs").Items.Count.Test().Be(2);
+            Get<TextBlock>(window, "RepositoryName").Text.Test().Be(Path.GetFileName(folder));
+        }
+        finally { window.Close(); Delete(folder); }
+    }
+
+    [AvaloniaTest]
     public async Task AWorktreeForAnExistingBranchOpensInItsOwnTab()
     {
         using var repo = new GitFixture();
@@ -127,7 +194,7 @@ public sealed class WorktreeManagementTests
             Get<TextBox>(window, "NewWorktreeFolder").Text.Test().Be(folder);
             Click(window, Get<Button>(window, "CreateWorktreeButton"));
             await window.PendingWorktrees;
-            await window.PendingInspection;
+            await Settle(window);
             Frame(window);
             Get<Control>(window, "WorktreesPanel").IsVisible.Test().BeFalse();
             Get<TabStrip>(window, "RepositoryTabs").Items.Count.Test().Be(2);

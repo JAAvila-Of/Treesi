@@ -2,7 +2,7 @@
 
 A worktree is another folder of the same repository with its own branch checked out, so you can review or work on that branch without switching the folder you are in.
 
-Open **Worktrees** from the header, the first button before Recent changes, in any view. The workspace chooser in the upper left offers the same panel as **Related worktrees**. Treesi reads the locations registered with the active repository. This is an explicit metadata query: opening a repository, choosing a workspace group or starting Treesi does not discover other folders automatically.
+Open **Worktrees** from the header, the first button before Recent changes, in any view. The workspace chooser in the upper left offers the same panel as **Related worktrees**. Treesi reads the locations registered with the active repository. This is a metadata query: it reads Git's worktree registrations and never opens or inspects the other folders. Besides this panel, the graph reads the same list after it loads, to mark branches checked out in another worktree, and Recent changes lists worktrees in its location picker.
 
 The transient selector shows location, branch or detached state, current/open-tab status and lock/prune annotations. Select a location and choose Open selected or press Enter. An existing tab resumes its saved view without another inspection; a new location goes through normal repository opening and receives independent review state. No checkout, branch switch or repository modification occurs. Close or Escape returns focus to the workspace chooser; Tab stays within the selector.
 

@@ -12,6 +12,8 @@ Eight dedicated lane colors adapt to Light and Dark themes. A horizontal band in
 
 Reference badges distinguish HEAD, local branches, remote-tracking branches and tags. HEAD keeps its word; the other kinds show an icon in their lane colour: a branch fork, a cloud and a tag. The checked-out branch, identified from Git metadata and never from matching commit IDs alone, shows its icon in the accent colour and a bolder name. Up to two badges fit each row, prioritizing HEAD and the current branch, followed by a +N overflow count. Tooltips and the details panel expose full names, all available references, commit identity and timestamp without increasing every row's height. Reference labels are observations of the captured scope, not a live checkout status.
 
+A local branch that another worktree of the repository has checked out shows a small worktree mark on its badge, and its sidebar row shows a **worktree** pill. The tooltip names the folder, and the pill opens that worktree in its own tab, or returns to its tab. The branch of the active tab stays marked as current instead. After the graph appears, the desktop reads Git's list of registered worktrees to place these marks; it does not open or inspect the other folders, and the graph works without marks if the list cannot be read. See [Worktrees](RELATED_WORKTREES.md).
+
 The desktop opens the current branch graph first and then loads the reference catalog on a separate request. The catalog updates badges and the sidebar while preserving the selected commit and pinned history. If that request fails, the graph remains usable and shows a retry message.
 
 ## Navigation

@@ -30,6 +30,13 @@ public sealed partial class MainWindow
     private TaskCompletionSource? _graphColumnAnimated;
     private (string CommitId, string Root)? _describedGraphCommit;
     internal Task PendingGraphReferences { get; private set; } = Task.CompletedTask;
+
+    /// <summary>The worktree read that marks branches checked out elsewhere, for inspection.</summary>
+    internal Task PendingGraphWorktrees { get; private set; } = Task.CompletedTask;
+
+    // Local branches other worktrees have checked out, by full reference name, for the repository root they were read from.
+    private IReadOnlyDictionary<string, string> _graphWorktrees = new Dictionary<string, string>(StringComparer.Ordinal);
+    private string? _graphWorktreesRoot;
     internal Task PendingGraphDetails { get; private set; } = Task.CompletedTask;
     internal Task PendingGraphColumn { get; private set; } = Task.CompletedTask;
 
@@ -175,7 +182,8 @@ public sealed partial class MainWindow
         {
             var page = await ReadGraphPageAsync(root, query, retryInitialPage: currentBranch && !more, token);
             var loaded = page;
-            var rows = await Task.Run(() => GraphLayout.Create(loaded), token);
+            var marks = GraphWorktreesFor(root);
+            var rows = await Task.Run(() => GraphLayout.MarkWorktrees(GraphLayout.Create(loaded), marks), token);
             if (_closed || version != _sessionVersion || cancellation.IsCancellationRequested || _readingGraph != cancellation || _snapshot?.Root != root) return;
             if (currentBranch && page.Scope.References.FirstOrDefault(item => item.IsCurrent && page.Scope.Tips.Contains(item.CommitId)) is { } branch)
                 page = page with { Scope = page.Scope with { Reference = branch.Name } };
@@ -212,6 +220,7 @@ public sealed partial class MainWindow
                     scroll.Offset = offset;
             }, DispatcherPriority.Loaded);
             if (loadCatalog) PendingGraphReferences = LoadGraphReferencesAsync(page, rows, cancellation, token);
+            if (!more) PendingGraphWorktrees = LoadGraphWorktreesAsync(root, version, token);
         }
         catch (OperationCanceledException) { if (_readingGraph == cancellation && !_closed) Required<TextBlock>("GraphNotice").Text = "Graph loading cancelled. Refresh to continue."; }
         catch (Exception error)
@@ -239,7 +248,8 @@ public sealed partial class MainWindow
             if (!IsCurrent()) return;
             if (catalog is not null)
             {
-                var updated = await Task.Run(() => GraphLayout.ApplyReferences(rows, catalog.References), token);
+                var marks = GraphWorktreesFor(page.Scope.Root);
+                var updated = await Task.Run(() => GraphLayout.MarkWorktrees(GraphLayout.ApplyReferences(rows, catalog.References), marks), token);
                 if (!IsCurrent()) return;
                 var list = Required<ListBox>("GraphCommits");
                 var selected = (list.SelectedItem as GraphRow)?.Commit.CommitId;
@@ -270,6 +280,60 @@ public sealed partial class MainWindow
         {
             if (IsCurrent()) UpdateGraphNotice(page, page.Scope, " · references unavailable; refresh to retry");
         }
+    }
+
+    private IReadOnlyDictionary<string, string> GraphWorktreesFor(string root) =>
+        _graphWorktreesRoot is not null && SessionRootComparer.Equals(SessionRoot(_graphWorktreesRoot), SessionRoot(root))
+            ? _graphWorktrees : new Dictionary<string, string>(StringComparer.Ordinal);
+
+    // Reads which branches other worktrees have checked out, after the graph is shown, and marks them. This lists Git's
+    // worktree registrations only; the other folders are not opened or inspected. Without it the graph simply has no marks.
+    private async Task LoadGraphWorktreesAsync(string root, long version, CancellationToken token)
+    {
+        if (_worktrees is null) return;
+        try
+        {
+            var list = await _worktrees.ListAsync(root, token);
+            if (_closed || token.IsCancellationRequested || version != _sessionVersion || _snapshot?.Root != root) return;
+            var map = list.Items.Where(item => item is { Branch: not null, IsBare: false, IsPrunable: false }
+                    && !SessionRootComparer.Equals(SessionRoot(item.Root), SessionRoot(root)))
+                .GroupBy(item => item.Branch!, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First().Root, StringComparer.Ordinal);
+            _graphWorktrees = map; _graphWorktreesRoot = root;
+            // Rows shown may come from a read that started before this map existed, so they are marked whenever a mark
+            // differs, rather than when the map itself changed.
+            var marked = GraphLayout.MarkWorktrees(_graphRows, map);
+            var rowsChanged = marked.Where((row, index) => !ReferenceEquals(row, _graphRows[index])).Any();
+            var commits = Required<ListBox>("GraphCommits");
+            var selected = (commits.SelectedItem as GraphRow)?.Commit.CommitId;
+            var offset = commits.FindDescendantOfType<ScrollViewer>()?.Offset;
+            var updating = _updatingGraph; _updatingGraph = true;
+            try
+            {
+                if (rowsChanged)
+                {
+                    _graphRows = marked;
+                    commits.ItemsSource = _graphRows;
+                    commits.SelectedItem = _graphRows.FirstOrDefault(item => item.Commit.CommitId == selected);
+                }
+                UpdateGraphReferences();
+            }
+            finally { _updatingGraph = updating; }
+            if (!rowsChanged) return;
+            if (offset is { } previous)
+                Dispatcher.UIThread.Post(() => { if (!_closed && commits.FindDescendantOfType<ScrollViewer>() is { } scroll) scroll.Offset = previous; }, DispatcherPriority.Loaded);
+            UpdateGraphInspector();
+        }
+        catch (OperationCanceledException) { }
+#pragma warning disable CA1031 // The marks are an aid: a failed read leaves the graph as it is, without them.
+        catch (Exception) { }
+#pragma warning restore CA1031
+    }
+
+    private async Task OpenWorktreeFolderAsync(string folder)
+    {
+        if (FindRepositoryTab(folder) is { } tab) { SelectRepositoryTab(tab); ActivateRepositoryTab(tab); return; }
+        await OpenRepositoryAsync(folder);
     }
 
     private void UpdateGraphNotice(CommitGraphPage page, GraphScope scope, string suffix = "")
@@ -384,7 +448,8 @@ public sealed partial class MainWindow
         try
         {
             var text = Required<TextBox>("GraphReferenceFilter").Text ?? "";
-            var items = GraphReferenceGroups.Create(_graphReferenceScope?.References ?? [], text, _collapsedReferenceGroups, ToggleReferenceGroup);
+            var items = GraphReferenceGroups.Create(_graphReferenceScope?.References ?? [], text, _collapsedReferenceGroups, ToggleReferenceGroup,
+                _snapshot is { } snapshot ? GraphWorktreesFor(snapshot.Root) : null, folder => PendingInspection = OpenWorktreeFolderAsync(folder));
             var list = Required<ListBox>("GraphReferences"); list.ItemsSource = items;
             var reference = _graphPage is { } page ? page.Scope.Reference : Required<TextBox>("GraphStartInput").Text;
             list.SelectedItem = items.OfType<GraphReferenceChoice>().FirstOrDefault(item => string.IsNullOrWhiteSpace(reference) ? item.Reference.Kind == "all" : item.Reference.Name == reference);

@@ -194,9 +194,16 @@ public sealed partial class MainWindow
             _worktreeBusy = false;
         }
         if (_closed || _snapshot?.Root != root || !Required<Control>("WorktreesPanel").IsVisible) return;
-        if (message == success && _recentVisible) PendingInspection = EnterRecentChangesAsync(keepSelection: true);
+        if (message == success) RefreshAfterWorktreeChange(root);
         await LoadWorktreesAsync(select);
         if (message is not null) Required<TextBlock>("WorktreeNotice").Text = message;
+    }
+
+    // Views that show worktrees follow a change made here: the branch and worktree picker, and the graph's marks.
+    private void RefreshAfterWorktreeChange(string root)
+    {
+        if (_recentVisible) PendingInspection = EnterRecentChangesAsync(keepSelection: true);
+        if (_graphPage is not null) PendingGraphWorktrees = LoadGraphWorktreesAsync(root, _sessionVersion, CancellationToken.None);
     }
 
     private void ShowNewWorktreeForm()
@@ -314,12 +321,13 @@ public sealed partial class MainWindow
         if (_closed || _snapshot?.Root != root) return;
         if (openTab)
         {
+            RefreshAfterWorktreeChange(root);
             CloseWorktrees(false);
             await OpenRepositoryAsync(folder);
             return;
         }
         HideNewWorktreeForm(focusList: true);
-        if (_recentVisible) PendingInspection = EnterRecentChangesAsync(keepSelection: true);
+        RefreshAfterWorktreeChange(root);
         await LoadWorktreesAsync(folder);
         Required<TextBlock>("WorktreeNotice").Text = $"Created {Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))} with branch {branch}.";
     }
