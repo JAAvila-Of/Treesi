@@ -7,45 +7,26 @@ public sealed partial class GitInspector : IRepositoryChangeActions
 {
     private static readonly string[] StashHooks = ["post-index-change", "reference-transaction"];
 
-    public Task ChangeBlockAsync(RepositoryWriteTarget target, FileDiff diff, int block, CancellationToken token) =>
+    public Task ChangeBlockAsync(RepositoryWriteTarget target, FileDiff diff, int hunk, int change, CancellationToken token) =>
         WithWriteScopeAsync(target, IndexHooks, token, async root =>
         {
             var path = ValidateWritePath(root, diff.Path);
             var changes = await ReadWorkingStatusAsync(root, token, path);
-            var change = changes.SingleOrDefault(file => file.Path == path);
-            if (change is null || IsUnmerged(change) || !File.Exists(Path.Combine(root, path)) ||
-                change.IndexStatus is not ("." or "M") || change.WorkingTreeStatus is not ("." or "M"))
+            var status = changes.SingleOrDefault(file => file.Path == path);
+            if (status is null || IsUnmerged(status) || !File.Exists(Path.Combine(root, path)) ||
+                status.IndexStatus is not ("." or "M") || status.WorkingTreeStatus is not ("." or "M"))
                 throw new InspectionException("block_unavailable", "Stage or unstage this file as a whole.");
             var current = await DiffSnapshotCoreAsync(new(root, null, changes), path, diff.Comparison, diff.Options!, token);
             if (current.Patch != diff.Patch)
                 throw new InspectionException("diff_changed", "The diff changed. Refresh and review the file before trying again.");
 
-            var patch = ExtractTextBlock(current.Patch, block);
+            var reverse = diff.Comparison == Comparison.Staged;
+            var patch = PartialPatch.Select(current.Patch, hunk, change, reverse);
             string[] args = ["-c", "apply.ignoreWhitespace=no", "apply", "--cached", "--whitespace=nowarn"];
-            if (diff.Comparison == Comparison.Staged) args = [.. args, "--reverse"];
+            if (reverse) args = [.. args, "--reverse"];
             await WriteAsync(root, [.. args, "-"], "Git refused to update this block. Review the latest diff and try again.", token, patch);
             return true;
         });
-
-    private static string ExtractTextBlock(string patch, int block)
-    {
-        // Keep Git's original line endings, quoted paths and end-of-file markers.
-        var first = patch.IndexOf("\n@@ ", StringComparison.Ordinal);
-        if (first < 0) throw new InspectionException("block_unavailable", "This diff has no editable text blocks.");
-        var header = patch[..(first + 1)];
-        var lines = header.Split('\n');
-        if (lines.Length != 5 || !lines[0].StartsWith("diff --git ", StringComparison.Ordinal) ||
-            !lines[1].StartsWith("index ", StringComparison.Ordinal) ||
-            !(lines[1].EndsWith(" 100644", StringComparison.Ordinal) || lines[1].EndsWith(" 100755", StringComparison.Ordinal)) ||
-            !lines[2].StartsWith("--- ", StringComparison.Ordinal) || !lines[3].StartsWith("+++ ", StringComparison.Ordinal))
-            throw new InspectionException("block_unavailable", "Stage or unstage file mode changes and special files as a whole.");
-        var start = first;
-        for (var index = 0; index < block && start >= 0; index++)
-            start = patch.IndexOf("\n@@ ", start + 1, StringComparison.Ordinal);
-        if (start < 0) throw new InspectionException("block_unavailable", "This change block is no longer available.");
-        var end = patch.IndexOf("\n@@ ", start + 1, StringComparison.Ordinal);
-        return header + patch[(start + 1)..(end < 0 ? patch.Length : end + 1)];
-    }
 
     public Task<IReadOnlyList<StashedChanges>> ReadStashesAsync(RepositoryWriteTarget target, CancellationToken token) =>
         WithWriteScopeAsync(target, [], token, root => ReadStashListAsync(root, token));

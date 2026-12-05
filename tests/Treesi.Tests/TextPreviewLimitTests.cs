@@ -85,7 +85,7 @@ public sealed class TextPreviewLimitTests
         var diff = await new InspectionService(git).DiffAsync(fixture.Root, "sample.txt", Comparison.WorkingTree);
         (diff.Patch.Length > 200_000).Test().BeTrue();
 
-        await new RepositoryWriteService(git, git).ChangeBlockAsync(new(worktree.WorktreeRoot!, worktree.Branch, worktree.CommitId), diff, 0);
+        await new RepositoryWriteService(git, git).ChangeBlockAsync(new(worktree.WorktreeRoot!, worktree.Branch, worktree.CommitId), diff, 0, 0);
 
         fixture.Git("diff", "--cached", "--name-only").Trim().Test().Be("sample.txt");
     }

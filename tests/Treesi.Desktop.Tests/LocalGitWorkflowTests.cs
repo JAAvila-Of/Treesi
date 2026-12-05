@@ -233,7 +233,7 @@ public sealed class LocalGitWorkflowTests
     }
 
     [AvaloniaTest]
-    public async Task BlockStagingStagesTheHunkOfTheSelectedRun()
+    public async Task BlockStagingStagesOnlyTheSelectedRun()
     {
         using var repo = new GitFixture();
         var original = Enumerable.Range(1, 40).Select(line => $"Line {line}").ToArray();
@@ -270,22 +270,25 @@ public sealed class LocalGitWorkflowTests
             staged.Contains("+first change", StringComparison.Ordinal).Test().BeFalse();
             staged.Contains("+second change", StringComparison.Ordinal).Test().BeFalse();
 
-            // The second run shares its hunk with the first, so staging it takes both, and the button says so first.
+            // The second run shares its hunk with the first, and only the selected run moves. Each edit is a removal followed
+            // directly by an addition, which Treesi and the Git adapter both count as one run.
             position.Text.Test().Be("2 change blocks");
             Click(window, Get<Button>(window, "NextBlockButton"));
             Click(window, Get<Button>(window, "NextBlockButton"));
             position.Text.Test().Be("Block 2 of 2");
             Get<TextEditor>(window, "DiffEditor").SelectedText.Test().Be("-Line 7");
-            ToolTip.GetTip(block).Test().Be("Stage this change block together with 1 nearby block");
-            // The label and the accessible name carry the count too, for keyboard and screen reader use.
-            block.Content.Test().Be("Stage 2 blocks");
-            AutomationProperties.GetName(block).Test().Be("Stage 2 blocks");
+            ToolTip.GetTip(block).Test().Be("Stage only this change block");
+            block.Content.Test().Be("Stage block");
+            AutomationProperties.GetName(block).Test().Be("Stage block");
             await Write(window, "ChangeBlockIndexButton");
-            Get<TextBlock>(window, "OperationStatus").Text!.Contains("2 change blocks staged.", StringComparison.Ordinal).Test().BeTrue();
+            Get<TextBlock>(window, "OperationStatus").Text!.Contains("Change block staged.", StringComparison.Ordinal).Test().BeTrue();
             staged = repo.Git("diff", "--cached", "--", "sample.txt");
-            staged.Contains("+first change", StringComparison.Ordinal).Test().BeTrue();
+            staged.Contains("+first change", StringComparison.Ordinal).Test().BeFalse();
             staged.Contains("+second change", StringComparison.Ordinal).Test().BeTrue();
-            repo.Git("diff", "--", "sample.txt").Test().Be("");
+            var unstaged = repo.Git("diff", "--", "sample.txt");
+            unstaged.Contains("+first change", StringComparison.Ordinal).Test().BeTrue();
+            unstaged.Contains("+second change", StringComparison.Ordinal).Test().BeFalse();
+            position.Text.Test().Be("1 change block");
         }
         finally { window.Close(); }
     }

@@ -31,8 +31,20 @@ public sealed partial class MainWindow
             _ => false
         };
 
-    // The hunk a block action changes: the one that holds the current change block, or the only hunk there is.
-    private int SelectedWriteBlock => _currentDiff?.Hunks.Count == 1 ? 0 : HunkOfBlock(_blockIndex);
+    // The run a block action changes: the selected change block, or the only one there is, given as its hunk and the
+    // number of that hunk's blocks before it. A block is a run of consecutive added or removed lines, as the provider's
+    // runs are, so nearby blocks that Git keeps in one hunk still move one at a time.
+    private (int Hunk, int Change) SelectedWriteBlock
+    {
+        get
+        {
+            var block = _blockIndex < 0 && _unifiedBlocks.Count == 1 ? 0 : _blockIndex;
+            var hunk = HunkOfBlock(block);
+            if (hunk < 0) return (-1, -1);
+            var start = _unifiedHunks[hunk];
+            return (hunk, _unifiedBlocks.Take(block).Count(row => row >= start));
+        }
+    }
 
     private int HunkOfBlock(int block)
     {
@@ -40,13 +52,6 @@ public sealed partial class MainWindow
         var hunk = -1;
         for (var index = 0; index < _unifiedHunks.Count && _unifiedHunks[index] <= _unifiedBlocks[block]; index++) hunk = index;
         return hunk;
-    }
-
-    private int BlocksInHunk(int hunk)
-    {
-        if (hunk < 0 || hunk >= _unifiedHunks.Count) return 0;
-        int start = _unifiedHunks[hunk], end = hunk + 1 < _unifiedHunks.Count ? _unifiedHunks[hunk + 1] : int.MaxValue;
-        return _unifiedBlocks.Count(row => row >= start && row < end);
     }
 
     private void UpdateBlockWriteChrome()
@@ -58,32 +63,21 @@ public sealed partial class MainWindow
         button.IsVisible = visible;
         if (!visible) return;
         var staged = diff!.Comparison == Comparison.Staged;
-        var verb = staged ? "Unstage" : "Stage";
-        var hunk = SelectedWriteBlock;
-        // Git keeps nearby blocks in one hunk and the action applies the whole hunk, so the label itself says how many
-        // blocks move: a tooltip is not read when the button is used from the keyboard.
-        var blocks = SelectedWriteBlockCount;
-        button.Content = blocks > 1 ? $"{verb} {blocks} blocks" : $"{verb} block";
+        button.Content = staged ? "Unstage block" : "Stage block";
         AutomationProperties.SetName(button, (string)button.Content);
-        button.IsEnabled = !_writeBusy && !_cancel.IsVisible && hunk >= 0;
-        var nearby = blocks - 1;
-        ToolTip.SetTip(button, hunk < 0 ? "Use the arrows to select a change block."
-            : nearby > 0 ? $"{verb} this change block together with {nearby} nearby {(nearby == 1 ? "block" : "blocks")}"
+        var selected = SelectedWriteBlock.Hunk >= 0;
+        button.IsEnabled = !_writeBusy && !_cancel.IsVisible && selected;
+        ToolTip.SetTip(button, !selected ? "Use the arrows to select a change block."
             : staged ? "Unstage only this change block" : "Stage only this change block");
     }
 
-    // How many change blocks the block action moves: every block of the selected hunk, at least one.
-    private int SelectedWriteBlockCount => Math.Max(1, BlocksInHunk(SelectedWriteBlock));
-
     private void ChangeSelectedBlock()
     {
-        var block = SelectedWriteBlock;
-        var count = SelectedWriteBlockCount;
+        var (hunk, change) = SelectedWriteBlock;
         if (_writer is not { } writer || CurrentWriteTarget() is not { } target || _currentDiff is not { } diff ||
-            !IsCurrentWritableBlockDiff(diff) || block < 0) return;
-        PendingWrite = RunRepositoryWriteAsync(target, () => writer.ChangeBlockAsync(target, diff, block),
-            (count > 1 ? $"{count} change blocks " : "Change block ") + (diff.Comparison == Comparison.Staged ? "unstaged." : "staged."),
-            refreshCatalog: false);
+            !IsCurrentWritableBlockDiff(diff) || hunk < 0) return;
+        PendingWrite = RunRepositoryWriteAsync(target, () => writer.ChangeBlockAsync(target, diff, hunk, change),
+            diff.Comparison == Comparison.Staged ? "Change block unstaged." : "Change block staged.", refreshCatalog: false);
     }
 
     private void UpdateStashChrome(bool available, RepositoryWriteTarget? target, bool draftAvailable)

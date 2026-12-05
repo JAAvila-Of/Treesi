@@ -22,15 +22,33 @@ public sealed class RepositoryWriteService(IRepositoryWriter writer, IRepository
 {
     public bool SupportsChangeActions => changes is not null;
 
-    public Task ChangeBlockAsync(RepositoryWriteTarget target, FileDiff diff, int block, CancellationToken token = default)
+    public Task ChangeBlockAsync(RepositoryWriteTarget target, FileDiff diff, int hunk, int change, CancellationToken token = default)
     {
         Validate(target);
         if (diff.Revisions is not null || diff.Comparison is not (Comparison.WorkingTree or Comparison.Staged) ||
             diff.Options is not { FullContext: false, Whitespace: WhitespaceMode.Exact, ContextLines: > 0 } || diff.IsBinary ||
-            block < 0 || block >= diff.Hunks.Count || diff.Patch.Length > TextPreview.CharacterLimit)
+            hunk < 0 || hunk >= diff.Hunks.Count || diff.Patch.Length > TextPreview.CharacterLimit ||
+            change < 0 || change >= ChangeRuns(diff.Hunks[hunk]))
             throw new InspectionException("invalid_block", "Select a block in an exact Unstaged or Staged diff.");
         diff.Options.Validate();
-        return ChangeActions.ChangeBlockAsync(target, diff, block, token);
+        return ChangeActions.ChangeBlockAsync(target, diff, hunk, change, token);
+    }
+
+    // A change run is a maximal sequence of consecutive added or removed lines; a missing-newline marker stays with its line.
+    private static int ChangeRuns(DiffHunk hunk)
+    {
+        var runs = 0;
+        var changing = false;
+        foreach (var line in hunk.Lines)
+        {
+            if (line.Kind is DiffLineKind.Added or DiffLineKind.Removed)
+            {
+                if (!changing) runs++;
+                changing = true;
+            }
+            else if (line.Kind == DiffLineKind.Context) changing = false;
+        }
+        return runs;
     }
 
     public Task<IReadOnlyList<StashedChanges>> ReadStashesAsync(RepositoryWriteTarget target, CancellationToken token = default)

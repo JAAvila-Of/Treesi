@@ -150,10 +150,11 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
         }
         start.Environment["GIT_PAGER"] = "";
         start.Environment["LC_ALL"] = "C";
+        // Patches keep the context marker on blank lines, so every hunk line reads as context, change or marker.
         foreach (var arg in new[] { "--no-pager", "--no-optional-locks", "--literal-pathspecs",
                      "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
-                     "-c", "core.quotePath=false", "-c", "color.ui=false",
-                     "-c", "diff.external=", "-c", "maintenance.auto=false", "-c", "gc.auto=0" }.Concat(arguments))
+                     "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "diff.external=",
+                     "-c", "diff.suppressBlankEmpty=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0" }.Concat(arguments))
             start.ArgumentList.Add(arg);
         return start;
     }
