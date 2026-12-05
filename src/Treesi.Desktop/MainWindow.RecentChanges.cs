@@ -282,6 +282,7 @@ public sealed partial class MainWindow
         Required<Popup>("RecentLocationPopup").IsOpen = false;
         _files.UseAlphabeticalLayout(false);
         _recentCancellation?.Cancel(); _recentCancellation?.Dispose(); _recentCancellation = null;
+        CancelConflictTally();
         _recentMonitor?.Dispose(); _recentMonitor = null; _recentClock.Stop(); _recentDiffPending = false;
         _activityLog.PauseObserving(Clock());
     }
@@ -339,7 +340,7 @@ public sealed partial class MainWindow
                 if (changed || previous is null || !ReferenceEquals(_snapshot, previous))
                     ApplyRecentSnapshot(next, loadDiff: false);
                 else
-                { _snapshot = next; UpdateConflictBanner(); }
+                { _snapshot = next; UpdateConflictBanner(); StartConflictTally(next); }
                 var moved = _files.SelectedFile is { } now && now.Path != shown;
                 if (refreshDiff || moved) await LoadDiffAsync(live: !moved);
                 UpdateRecentChrome();
@@ -472,6 +473,8 @@ public sealed partial class MainWindow
         UpdateConflictBanner();
         if (_revisionComparison is not null) ClearRevisionComparison();
         FilterFiles(preferred, loadDiff, incremental: true); _fileCount.Text = next.Files.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // The badges count conflicts the way the merge editor does, which takes Git a while: they follow in the background.
+        StartConflictTally(next);
         // A resolution never ends on an empty selection while files are still listed.
         if (resolved && _files.SelectedFile is null && _files.FileItems.Count > 0)
             FilterFiles(_files.FileItems[0].Path, loadDiff, incremental: true);

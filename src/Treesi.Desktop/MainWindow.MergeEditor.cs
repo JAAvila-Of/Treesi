@@ -45,6 +45,8 @@ public sealed partial class MainWindow
         _mergeEditor.AcceptRequested += (_, side) => RequestMergeWrite(side);
         _mergeEditor.ApplyRequested += (_, _) => RequestMergeWrite(null);
         _mergeEditor.ReloadRequested += (_, _) => ReloadMergeDraft();
+        _mergeEditor.SessionChanged += (_, session) => FollowShownConflict(session);
+        Closed += (_, _) => CancelConflictTally();
     }
 
     /// <summary>True while the merge editor shows a conflicted file.</summary>
@@ -163,9 +165,104 @@ public sealed partial class MainWindow
 
     // The service and working tree a conflicted file is read from, while an operation waits on it outside a revision comparison.
     private (RepositoryMergeService Merge, RepositoryWriteTarget Target)? ConflictSource(FileChange change) =>
-        _merge is { } merge && change.IsConflicted && _revisionComparison is null && _snapshot?.Operation.Kind is
+        change.IsConflicted ? OperationConflictSource() : null;
+
+    // The service and working tree conflicts are read from while a merge, rebase, cherry-pick or revert waits on them. Other
+    // conflicts, such as a stash pop's, have no merge editor.
+    private (RepositoryMergeService Merge, RepositoryWriteTarget Target)? OperationConflictSource() =>
+        _merge is { } merge && _revisionComparison is null && _snapshot?.Operation.Kind is
             RepositoryOperationKind.Merge or RepositoryOperationKind.Rebase or RepositoryOperationKind.CherryPick or RepositoryOperationKind.Revert &&
             CurrentWriteTarget() is { } target ? (merge, target) : null;
+
+    // One count request stays within what the merge service takes; files past it keep the plain conflict mark.
+    private const int ConflictTallyLimit = 2000;
+    // Each conflicted file's count as the merge editor shows it, for the working tree at _conflictCountRoot; null while unknown.
+    private readonly Dictionary<string, int?> _conflictCounts = new(StringComparer.Ordinal);
+    private string? _conflictCountRoot;
+    private CancellationTokenSource? _conflictTally;
+
+    /// <summary>The background count of the listed conflicts, for inspection; null or completed when none is running.</summary>
+    internal Task? PendingConflictTally { get; private set; }
+
+    // The counts belong to Recent changes' working tree, outside a revision comparison.
+    private bool ListShowsConflictCounts => _recentVisible && _revisionComparison is null && SessionRootComparer.Equals(_conflictCountRoot, _snapshot?.Root);
+
+    /// <summary>The count a new list item for <paramref name="change"/> starts from: the last one known for its path.</summary>
+    private int? ConflictCountFor(FileChange change) =>
+        change.IsConflicted && ListShowsConflictCounts && _conflictCounts.TryGetValue(change.Path, out var count) ? count : null;
+
+    private void ShowConflictCounts()
+    {
+        foreach (var item in _files.FileItems) item.ConflictCount = ConflictCountFor(item.Change);
+    }
+
+    /// <summary>
+    /// After a Recent changes snapshot, counts each conflicted file's conflicts in the background as the merge editor would
+    /// show them, replacing a count still running. The list keeps the last counts meanwhile; a file never counted shows the
+    /// plain conflict mark until its count arrives.
+    /// </summary>
+    private void StartConflictTally(RepositorySnapshot snapshot)
+    {
+        CancelConflictTally();
+        var conflicted = snapshot.Files.Where(file => file.IsConflicted).Select(file => file.Path).Distinct(StringComparer.Ordinal).ToArray();
+        var source = OperationConflictSource();
+        if (!SessionRootComparer.Equals(_conflictCountRoot, snapshot.Root) || source is null) _conflictCounts.Clear();
+        _conflictCountRoot = snapshot.Root;
+        var listed = conflicted.ToHashSet(StringComparer.Ordinal);
+        foreach (var path in _conflictCounts.Keys.Where(path => !listed.Contains(path)).ToArray()) _conflictCounts.Remove(path);
+        ShowConflictCounts();
+        if (conflicted.Length == 0 || source is not var (merge, target) || !SessionRootComparer.Equals(target.Root, snapshot.Root)) return;
+        var paths = conflicted.Take(ConflictTallyLimit).ToArray();
+        var cancellation = _conflictTally = new CancellationTokenSource(); var token = cancellation.Token;
+        // The service checks the request and starts Git before its first await, which must not happen on the interface thread.
+        var counting = Task.Run(() => merge.CountConflictsAsync(target, paths, token), token);
+        PendingConflictTally = ApplyConflictTallyAsync(counting, cancellation, target.Root, paths);
+    }
+
+    private void CancelConflictTally()
+    {
+        _conflictTally?.Cancel();
+        _conflictTally = null;
+        PendingConflictTally = null;
+    }
+
+    /// <summary>
+    /// Shows the counts once they arrive, unless another count replaced this one meanwhile. A file with a draft taken on the
+    /// same conflict counts the draft's pending conflicts; any other file its merge model's. A file left uncounted (not
+    /// supported by the editor, or unreadable this time) shows the plain conflict mark.
+    /// </summary>
+    private async Task ApplyConflictTallyAsync(Task<IReadOnlyList<ConflictTally>> counting, CancellationTokenSource cancellation, string root,
+        IReadOnlyList<string> paths)
+    {
+        var tab = _activeRepositoryTab; var session = _sessionVersion;
+        IReadOnlyList<ConflictTally>? tallies = null;
+        try { tallies = await counting; }
+        catch (Exception) { } // A count that fails or is replaced leaves the badges as they were.
+        var current = _conflictTally == cancellation;
+        if (current) _conflictTally = null;
+        cancellation.Dispose();
+        if (!current || tallies is null || _closed || session != _sessionVersion || !ReferenceEquals(tab, _activeRepositoryTab) ||
+            !SessionRootComparer.Equals(_conflictCountRoot, root)) return;
+        var counted = new Dictionary<string, ConflictTally>(StringComparer.Ordinal);
+        foreach (var tally in tallies) counted[tally.Path] = tally;
+        var drafts = MergeDrafts;
+        foreach (var path in paths)
+            _conflictCounts[path] = !counted.TryGetValue(path, out var tally) ? null
+                : drafts.TryGetDraft(root, path, out var draft) && draft.Model.Fingerprint == tally.Fingerprint && draft.History.Current is { } pending
+                    ? pending.UnresolvedConflicts
+                    : tally.Conflicts;
+        ShowConflictCounts();
+    }
+
+    /// <summary>The list follows the conflict shown in the merge editor as it is decided, edited, undone or redone.</summary>
+    private void FollowShownConflict(MergeSession session)
+    {
+        if (_mergeEditor.Model is not { } model || _conflictRoot is not { } root || !SessionRootComparer.Equals(root, _conflictCountRoot) ||
+            !ListShowsConflictCounts) return;
+        _conflictCounts[model.Path] = session.UnresolvedConflicts;
+        foreach (var item in _files.FileItems)
+            if (item.Path == model.Path) item.ConflictCount = ConflictCountFor(item.Change);
+    }
 
     /// <summary>
     /// Shows the merge editor for the file just read, or keeps it, and returns false when the file is not one for the

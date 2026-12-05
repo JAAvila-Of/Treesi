@@ -350,7 +350,7 @@ public sealed partial class MainWindow : Window
         preferred ??= _files.SelectedFile?.Path;
         var alphabetical = _recentVisible && Required<Avalonia.Controls.Primitives.TabStrip>("RecentNavigationTabs").SelectedIndex == 0;
         var filtered = _allFiles.Where(file => file.Path.Contains(_filter.Text ?? "", StringComparison.OrdinalIgnoreCase))
-            .Select(file => new ChangedFileItem(file, _revisionComparison is not null, _recentVisible) { ShowDirectory = alphabetical }).ToArray();
+            .Select(file => new ChangedFileItem(file, _revisionComparison is not null, _recentVisible) { ShowDirectory = alphabetical, ConflictCount = ConflictCountFor(file) }).ToArray();
         (filtered, preferred) = ApplyConflictView(filtered, preferred, alphabetical);
         _updatingFiles = true;
         try

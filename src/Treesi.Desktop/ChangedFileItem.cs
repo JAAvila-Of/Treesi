@@ -6,6 +6,7 @@ namespace Treesi.Desktop;
 public sealed record ChangedFileItem(FileChange Change, bool IsRevision = false, bool IsRecent = false) : System.ComponentModel.INotifyPropertyChanged
 {
     private bool _expanded;
+    private int? _conflictCount;
     public bool IsDirectory { get; init; }
     /// <summary>The text of a group heading in the file list, such as "Conflicts (3)"; null for a file or folder.</summary>
     public string? GroupCaption { get; init; }
@@ -23,20 +24,35 @@ public sealed record ChangedFileItem(FileChange Change, bool IsRevision = false,
     public string DeletionsText => $"\u2212{Deletions:N0}";
     private string? LineSummary => IsBinary ? "binary content"
         : Additions is { } added && Deletions is { } removed ? $"{added:N0} {(added == 1 ? "line" : "lines")} added, {removed:N0} removed" : null;
-    public string AccessibleName => LineSummary is { } summary ? $"{Path}, {summary}" : Path;
+    public string AccessibleName => string.Join(", ", new[] { Path, ShowsConflict ? ConflictSummary : null, LineSummary }.OfType<string>());
     public Avalonia.Media.FontFamily FileIconFont => FileTypeIcons.Font;
     public string FileIcon => IsDirectory || IsGroupCaption ? "" : FileTypeIcons.ForName(Name);
     public RecentFileBadge? FirstBadge => IsDirectory || IsGroupCaption ? null : IsRevision ? Badge(Change.WorkingTreeStatus, "")
         : Change.IsUntracked ? new("+", "New", "Untracked file", "add")
-        : IsConflict ? Change.ConflictBlocks > 0
-            ? new(Change.ConflictBlocks.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), "", ConflictSummary, "warning")
-            : new("!", "", ConflictSummary, "warning")
+        : IsConflict ? new(ConflictCount > 0 ? ConflictCount.Value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) : "!", "", ConflictSummary, "warning")
         : Badge(Change.IndexStatus, "S") ?? Badge(Change.WorkingTreeStatus, "U");
     public RecentFileBadge? SecondBadge => !IsDirectory && !IsRevision && !Change.IsUntracked && !IsConflict && Change.IndexStatus != "."
         ? Badge(Change.WorkingTreeStatus, "U") : null;
     private static RecentFileBadge? Badge(string status, string scope) => status == "." ? null
         : new(Mark(status), scope, (scope == "S" ? "Staged: " : scope == "U" ? "Unstaged: " : "") + Describe(status),
             status switch { "A" => "add", "D" => "remove", "T" or "U" => "warning", _ => "edit" });
+    /// <summary>
+    /// The conflicts the merge editor shows for this conflicted file: its draft's pending ones, or its merge model's. Null
+    /// until counted, and for a file the editor does not open; the badge then shows the plain conflict mark.
+    /// </summary>
+    public int? ConflictCount
+    {
+        get => _conflictCount;
+        set
+        {
+            if (_conflictCount == value) return;
+            _conflictCount = value;
+            PropertyChanged?.Invoke(this, new(nameof(ConflictCount)));
+            PropertyChanged?.Invoke(this, new(nameof(FirstBadge)));
+            PropertyChanged?.Invoke(this, new(nameof(Hint)));
+            PropertyChanged?.Invoke(this, new(nameof(AccessibleName)));
+        }
+    }
     public bool IsExpanded
     {
         get => _expanded;
@@ -83,12 +99,14 @@ public sealed record ChangedFileItem(FileChange Change, bool IsRevision = false,
     };
     private bool IsConflict => Change.IndexStatus == "U" || Change.WorkingTreeStatus == "U" ||
         Change.IndexStatus == Change.WorkingTreeStatus && Change.IndexStatus is "A" or "D";
-    // The number of conflicts left when the provider counted them, else the plain state.
-    private string ConflictSummary => Change.ConflictBlocks switch
+    private bool ShowsConflict => IsConflict && !IsDirectory && !IsGroupCaption && !IsRevision && !Change.IsUntracked;
+    // The number of conflicts left once counted, else the plain state.
+    private string ConflictSummary => ConflictCount switch
     {
-        <= 0 => "Unmerged conflict",
+        null or < 0 => "Unmerged conflict",
+        0 => "No conflicts left in the draft · apply it to mark the file resolved",
         1 => "1 unresolved conflict",
-        var count => count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " unresolved conflicts"
+        var count => count.Value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " unresolved conflicts"
     };
     public string Hint => IsGroupCaption ? GroupCaption! : IsDirectory ? Path : Path + "\n" + (IsRevision ? Describe(Change.WorkingTreeStatus)
         : Change.IsUntracked ? "New (untracked)" : (IsConflict ? ConflictSummary + "\n" : "") + $"Staged: {Describe(Change.IndexStatus)}\nUnstaged: {Describe(Change.WorkingTreeStatus)}")

@@ -83,7 +83,8 @@ public sealed partial class MainWindow
         }
         if (visible)
         {
-            var copy = ConflictBannerCopy(state, _operationsWithConflicts.Contains((_snapshot!.Root, state.Kind)));
+            // The provider's own record of a stop on conflicts outlives Treesi; what this session saw is only the fallback.
+            var copy = ConflictBannerCopy(state, state.HadConflicts ?? _operationsWithConflicts.Contains((_snapshot!.Root, state.Kind)));
             Required<TextBlock>("ConflictBannerText").Text = copy;
             ToolTip.SetTip(Required<TextBlock>("ConflictBannerText"), copy);
             AutomationProperties.SetName(banner, copy);

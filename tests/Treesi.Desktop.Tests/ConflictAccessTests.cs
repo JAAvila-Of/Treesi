@@ -339,6 +339,56 @@ public sealed class ConflictAccessTests
     }
 
     [AvaloniaTest]
+    public async Task ConflictBadgeShowsTheEditorCount()
+    {
+        using var repo = MergeEditorViewTests.Playground();
+        var merge = new HeldMerge(new GitInspector());
+        var window = MergeEditorViewTests.CreateWindow("dark", 1400, 800, merge: merge);
+        try
+        {
+            window.Show();
+            Get<CheckBox>(window, "ReduceMotionToggle").IsChecked = true;
+            await window.OpenRepositoryAsync(repo.Root);
+            Click(window, Get<Button>(window, "RecentChangesButton"));
+            // The list is up and the file is being read for the editor, while its count is still on the way.
+            await merge.ModelRequested.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var orders = Get<FileTreeView>(window, "ChangedFiles").FileItems.Single(item => item.Path == MergeEditorViewTests.OrdersPath);
+            orders.FirstBadge!.Mark.Test().Be("!");
+            orders.FirstBadge.Hint.Test().Be("Unmerged conflict");
+            var changed = new List<string?>();
+            orders.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+            merge.Tally.SetResult();
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            orders.FirstBadge!.Mark.Test().Be("3");
+            orders.FirstBadge.Hint.Test().Be("3 unresolved conflicts");
+            orders.FirstBadge.IsWarning.Test().BeTrue();
+            orders.Hint.Contains("\n3 unresolved conflicts\n", StringComparison.Ordinal).Test().BeTrue();
+            orders.AccessibleName.Test().Be("src/Orders.cs, 3 unresolved conflicts");
+            // The row's badge, tooltip and accessible name follow the count.
+            new[] { nameof(ChangedFileItem.FirstBadge), nameof(ChangedFileItem.Hint), nameof(ChangedFileItem.AccessibleName) }
+                .All(changed.Contains).Test().BeTrue();
+
+            // The editor shows the same number.
+            merge.Model.SetResult();
+            await window.PendingRecentChanges;
+            await window.PendingInspection;
+            MergeEditorViewTests.Frame(window);
+            var counter = MergeEditorViewTests.Part<TextBlock>(Get<MergeEditorView>(window, "MergeEditor"), "MergeCounter").Text!;
+            counter.EndsWith("3 conflicts", StringComparison.Ordinal).Test().BeTrue();
+            orders.FirstBadge!.Mark.Test().Be("3");
+        }
+        finally
+        {
+            merge.Tally.TrySetResult(); merge.Model.TrySetResult();
+            await GraphSettled(window);
+            await window.PendingRecentChanges;
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            window.Close();
+        }
+    }
+
+    [AvaloniaTest]
     public async Task ConflictListGroupsConflictsFirst()
     {
         foreach (var theme in new[] { "dark", "light" })
@@ -358,6 +408,8 @@ public sealed class ConflictAccessTests
                 await window.PendingInspection;
                 Paths(window).Test().Be("src/Orders.cs|README.md|config/settings.json|docs/pricing.md|src/Util.cs");
                 Captions(files).Test().Be("Conflicts (3)|src/Orders.cs|README.md|config/settings.json|Resolved or merged (2)|docs/pricing.md|src/Util.cs");
+                // The badges count conflicts as the merge editor does, once the background count is in.
+                await (window.PendingConflictTally ?? Task.CompletedTask);
                 var orders = files.FileItems.Single(item => item.Path == "src/Orders.cs");
                 orders.FirstBadge!.Mark.Test().Be("3");
                 orders.FirstBadge.Hint.Test().Be("3 unresolved conflicts");
@@ -939,6 +991,40 @@ public sealed class ConflictAccessTests
         public Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison, CancellationToken cancellationToken = default, DiffOptions? options = null) =>
             _inner.DiffAsync(repository, path, comparison, cancellationToken, options);
         public Task<RepositoryOperationState> ReadOperationAsync(string root, CancellationToken cancellationToken = default) { OperationReads++; return _inner.ReadOperationAsync(root, cancellationToken); }
+    }
+
+    // Reads through Git, but holds the conflict count and the conflict models until the test releases each.
+    private sealed class HeldMerge(GitInspector git) : IRepositoryMerge
+    {
+        public TaskCompletionSource Tally { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Model { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ModelRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<IReadOnlyList<ConflictTally>> CountConflictsAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token)
+        {
+            await Tally.Task.WaitAsync(token);
+            return await git.CountConflictsAsync(target, paths, token);
+        }
+
+        public async Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token)
+        {
+            ModelRequested.TrySetResult();
+            await Model.Task.WaitAsync(token);
+            return await git.ReadConflictModelAsync(target, path, token);
+        }
+
+        public Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
+            git.ReadConflictFingerprintAsync(target, path, token);
+        public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) => git.ReadMergeAsync(target, token);
+        public Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token) => git.StartMergeAsync(target, source, token);
+        public Task<ConflictReview> ReadConflictAsync(RepositoryWriteTarget target, string path, DiffOptions options, CancellationToken token) =>
+            git.ReadConflictAsync(target, path, options, token);
+        public Task ResolveConflictAsync(RepositoryWriteTarget target, string path, ConflictFingerprint fingerprint, ConflictSide side, CancellationToken token) =>
+            git.ResolveConflictAsync(target, path, fingerprint, side, token);
+        public Task ApplyResolutionAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token) =>
+            git.ApplyResolutionAsync(target, model, result, token);
+        public Task CommitMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) => git.CommitMergeAsync(target, draft, token);
+        public Task AbortMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token) => git.AbortMergeAsync(target, draft, token);
     }
 
     // Fails every open at once while the operation read waits until the test releases it.

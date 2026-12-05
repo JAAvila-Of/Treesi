@@ -433,12 +433,31 @@ public sealed class MergeEditorFlowTests
     }
 
     [AvaloniaTest]
+    public async Task BannerRemembersConflictsAcrossSessions()
+    {
+        using var repo = RebasePlayground();
+        // Resolved in a terminal, then opened in a window that never saw the conflict: the operation's own state tells.
+        repo.Git("add", "--", OrdersPath);
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenRecent(window, repo);
+            Get<TextBlock>(window, "ConflictBannerText").Text.Test().Be("All conflicts resolved · run git rebase --continue");
+            Get<Button>(window, "CopyContinueButton").IsEffectivelyVisible.Test().BeTrue();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task RebaseResolvedBeforeOpeningDoesNotClaimResolvedConflicts()
     {
         using var repo = RebasePlayground();
-        // Resolved in a terminal before Treesi saw the conflict: Treesi only knows none is left.
+        // Resolved in a terminal before Treesi saw the conflict, with no record of it left in the operation's state:
+        // Treesi only knows none is left.
         repo.Write(OrdersPath, OrdersCurrent);
         repo.Git("add", "--", OrdersPath);
+        var message = Path.Combine(repo.Root, repo.Git("rev-parse", "--git-path", "MERGE_MSG").Trim());
+        File.WriteAllLines(message, File.ReadAllLines(message).Where(line => !line.StartsWith('#')));
         var window = CreateWindow("dark", 1400, 800);
         try
         {
@@ -529,6 +548,7 @@ public sealed class MergeEditorFlowTests
         await window.PendingGraphReferences;
         await window.PendingGraphColumn;
         await window.PendingConflictConfirmation;
+        await (window.PendingConflictTally ?? Task.CompletedTask);
         await window.PendingInspection;
         Frame(window);
     }
@@ -670,6 +690,143 @@ public sealed class MergeEditorFlowTests
         finally { await Settled(window); window.Close(); }
     }
 
+    [AvaloniaTest]
+    public async Task ConflictBadgeFollowsTheDraft()
+    {
+        using var repo = TwoFilePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Badge(window, OrdersPath).Test().Be("3");
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var first = Conflicts(view)[0];
+            for (var step = 0; step < view.Session.Regions.Count && view.Target != first; step++) view.Navigate(1);
+            view.Target.Test().Be(first);
+
+            // Taking both sides settles the conflict in the draft, and the list follows at once, without Git.
+            view.TakeCurrentRegion(MergeSide.Current).Test().BeTrue();
+            view.TakeCurrentRegion(MergeSide.Incoming).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(2);
+            Badge(window, OrdersPath).Test().Be("2");
+            Hint(window, OrdersPath).Test().Be("2 unresolved conflicts");
+
+            // The draft stays when another file is shown, and so does its count.
+            await SelectFile(window, ReadmePath);
+            await Settled(window);
+            Badge(window, OrdersPath).Test().Be("2");
+
+            // A refresh counts the file again, and the draft taken on the same conflict still decides.
+            await Refresh(window);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Badge(window, OrdersPath).Test().Be("2");
+            Badge(window, ReadmePath).Test().Be("1");
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task CountingDoesNotHoldBackApply()
+    {
+        using var repo = TwoFilePlayground();
+        using var hold = new MergeFileHold(repo.Git("rev-parse", ":2:" + ReadmePath).Trim(), firstOnly: true);
+        var window = CreateWindow("dark", 1400, 800, merge: new Treesi.Git.GitInspector(hold.Substitute));
+        try
+        {
+            await OpenConflict(window, repo);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            (await window.PendingConflictPrefetch!.Value.Read).Test().NotBeNull();
+            // README.md changes outside Treesi, so the next count reads its model again, and Git takes long to merge it.
+            File.AppendAllText(Path.Combine(repo.Root, ReadmePath), "Edited outside.\n");
+            hold.Arm();
+            await Refresh(window);
+            await hold.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            var counting = window.PendingConflictTally;
+            counting.Test().NotBeNull();
+
+            // Apply on the file shown, fully resolved, does not wait for the count.
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            TakeAll(view, MergeSide.Incoming);
+            await ConfirmApply(window, view);
+            repo.Git("ls-files", "-u").Contains(OrdersPath, StringComparison.Ordinal).Test().BeFalse();
+            counting!.IsCompleted.Test().BeFalse();
+
+            hold.Release();
+            await counting.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        finally { hold.Release(); await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task CancellingWhileWaitingForAPrefetchedReadShowsNothingStale()
+    {
+        using var repo = TwoFilePlayground();
+        using var hold = new MergeFileHold(repo.Git("rev-parse", ":2:" + ReadmePath).Trim(), firstOnly: false);
+        hold.Arm();
+        var window = CreateWindow("dark", 1400, 800, merge: new Treesi.Git.GitInspector(hold.Substitute));
+        try
+        {
+            await OpenConflict(window, repo);
+            var prefetch = window.PendingConflictPrefetch;
+            prefetch.Test().NotBeNull();
+            prefetch!.Value.Path.Test().Be(ReadmePath);
+
+            // The person goes to the file being read ahead, and cancels while Git still merges it.
+            var files = Get<FileTreeView>(window, "ChangedFiles");
+            files.SelectedIndex = files.FileItems.Select((item, index) => (item, index)).Single(pair => pair.item.Path == ReadmePath).index;
+            Dispatcher.UIThread.RunJobs();
+            var loading = window.PendingInspection;
+            loading.IsCompleted.Test().BeFalse();
+            Click(window, Get<Button>(window, "CancelButton"));
+            await loading.WaitAsync(TimeSpan.FromSeconds(20));
+            Frame(window);
+            window.ShownConflictModel.Test().BeNull();
+            Get<MergeEditorView>(window, "MergeEditor").IsVisible.Test().BeFalse();
+            Get<TextBlock>(window, "OperationStatus").Text.Test().Be("Diff cancelled");
+
+            hold.Release();
+            try { await prefetch.Value.Read.WaitAsync(TimeSpan.FromSeconds(20)); }
+            catch (Exception error) when (error is OperationCanceledException or InspectionException) { }
+            await Settled(window);
+            window.PendingConflictPrefetch.Test().BeNull();
+            window.ShownConflictModel.Test().BeNull();
+        }
+        finally { hold.Release(); await Settled(window); window.Close(); }
+    }
+
+    private static ChangedFileItem Item(MainWindow window, string path) =>
+        Get<FileTreeView>(window, "ChangedFiles").FileItems.Single(item => item.Path == path);
+
+    private static string Badge(MainWindow window, string path) => Item(window, path).FirstBadge!.Mark;
+
+    private static string Hint(MainWindow window, string path) => Item(window, path).FirstBadge!.Hint;
+
+    // Holds Git's merge-file for the versions of one file (named by its current blob) once armed, as a large file would
+    // keep Git busy, until released. With firstOnly, only the first such call after arming waits.
+    private sealed class MergeFileHold(string blob, bool firstOnly) : IDisposable
+    {
+        private readonly ManualResetEventSlim _released = new();
+        private int _armed, _calls;
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Arm() => Volatile.Write(ref _armed, 1);
+
+        public void Release() => _released.Set();
+
+        public Treesi.Git.GitResult? Substitute(IReadOnlyList<string> arguments)
+        {
+            if (Volatile.Read(ref _armed) == 0 || !arguments.Contains("merge-file") || !arguments.Contains(blob)) return null;
+            if (firstOnly && Interlocked.Increment(ref _calls) > 1) return null;
+            Entered.TrySetResult();
+            _released.Wait(TimeSpan.FromSeconds(60));
+            return null;
+        }
+
+        // The event is left to the collector: a call that was waiting may still be returning from it.
+        public void Dispose() => _released.Set();
+    }
+
     // Reads through Git and counts the reads of whole conflict models and of fingerprints alone.
     private sealed class CountingMerge(Treesi.Git.GitInspector git) : IRepositoryMerge
     {
@@ -689,6 +846,10 @@ public sealed class MergeEditorFlowTests
             FingerprintPaths.Add(path);
             return git.ReadConflictFingerprintAsync(target, path, token);
         }
+
+        // The list's count goes through Git's own pass, which is not a read of the model shown.
+        public Task<IReadOnlyList<ConflictTally>> CountConflictsAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token) =>
+            git.CountConflictsAsync(target, paths, token);
 
         public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) => git.ReadMergeAsync(target, token);
         public Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token) => git.StartMergeAsync(target, source, token);
