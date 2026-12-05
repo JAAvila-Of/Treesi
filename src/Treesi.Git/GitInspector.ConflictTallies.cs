@@ -55,7 +55,7 @@ public sealed partial class GitInspector
 
     // Each listed file's conflict state exactly as ReadConflictEntriesAsync reads it alone, from one read of the operation's
     // head, one `ls-files` and one `hash-object` for the whole list. A file without regular current and incoming versions,
-    // or whose working file is missing or a link, has no model and is left out.
+    // or whose working file is missing, a link or a directory, has no model and is left out.
     private async Task<List<(string Path, ConflictState State)>> ReadConflictStatesAsync(string root, string gitDirectory,
         IReadOnlyList<string> paths, CancellationToken token)
     {
@@ -64,8 +64,10 @@ public sealed partial class GitInspector
         foreach (var path in paths)
         {
             string valid;
-            try { valid = ValidateWritePath(root, path); }
+            try { valid = ValidateWritePath(root, path, allowDirectory: true); }
             catch (InspectionException error) when (error.Code == "unsupported_link") { continue; }
+            // A submodule's pointer conflicts like a file, but its path is a directory: like a link, only it has no count.
+            if (Directory.Exists(Path.Combine(root, valid))) continue;
             if (seen.Add(valid)) wanted.Add(valid);
         }
         if (wanted.Count == 0) return [];

@@ -198,7 +198,8 @@ public sealed partial class GitInspector : IRepositoryWriter
         if (result.ExitCode != 0) throw new InspectionException("git_write_failed", failure);
     }
 
-    private static string ValidateWritePath(string root, string path)
+    // A directory is refused unless the caller asks to tell one apart itself, as the conflict count does for a submodule.
+    private static string ValidateWritePath(string root, string path, bool allowDirectory = false)
     {
         path = RevisionPath.Normalize(root, path);
         if (path.Split('/').Any(part => part.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
@@ -206,7 +207,7 @@ public sealed partial class GitInspector : IRepositoryWriter
             throw new InspectionException("invalid_path", "Choose a changed repository file.");
         var full = Path.GetFullPath(Path.Combine(root, path));
         RejectLinks(root, full);
-        if (Directory.Exists(full)) throw new InspectionException("invalid_path", "Choose a file instead of a directory.");
+        if (!allowDirectory && Directory.Exists(full)) throw new InspectionException("invalid_path", "Choose a file instead of a directory.");
         return path;
     }
 

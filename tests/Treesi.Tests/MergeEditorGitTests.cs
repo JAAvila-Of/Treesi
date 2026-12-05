@@ -556,6 +556,30 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task TalliesLeaveOutOnlyASubmoduleConflict()
+    {
+        // Both branches move a submodule's pointer, which conflicts like a file but whose path is a directory.
+        static void Pointer(GitFixture f, char digit)
+        {
+            Directory.CreateDirectory(Path.Combine(f.Root, "sub"));
+            f.Git("update-index", "--add", "--cacheinfo", "160000," + new string(digit, 40) + ",sub");
+        }
+        using var fixture = Merge(
+            f => { Pointer(f, '1'); f.Write("text.txt", "one\ntwo\n"); },
+            f => { Pointer(f, '2'); f.Write("text.txt", "one\nincoming\n"); },
+            f => { Pointer(f, '3'); f.Write("text.txt", "one\ncurrent\n"); });
+        Directory.CreateDirectory(Path.Combine(fixture.Root, "sub"));
+        fixture.Git("ls-files", "-u", "--", "sub").Contains("160000", StringComparison.Ordinal).Test().BeTrue();
+        var git = new GitInspector();
+        var target = await Target(git, fixture);
+
+        var tallies = await new RepositoryMergeService(git).CountConflictsAsync(target, ["sub", "text.txt"]);
+
+        tallies.Select(tally => tally.Path).Test().BeEquivalentTo(new[] { "text.txt" });
+        tallies.Single().Conflicts.Test().Be(1);
+    }
+
+    [Test]
     public async Task TalliesFollowOutsideEdits()
     {
         using var fixture = Playground();
