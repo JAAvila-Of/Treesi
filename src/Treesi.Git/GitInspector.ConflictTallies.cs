@@ -40,8 +40,9 @@ public sealed partial class GitInspector
                 // One file Git cannot read leaves only that file uncounted. Its failure is not kept, so the next call tries again.
                 try { outcome = await ReadConflictModelOutcomeAsync(root, path, work, gitDirectory, target, state); }
                 catch (InspectionException) { return; }
-                // Only what follows from the conflict itself is kept; a file held open is read again next time.
-                if (outcome.Lasting) Remember(root, path, state.Fingerprint, outcome.Model?.Model.ConflictCount);
+                // Only what follows from the conflict itself is kept; a file held open, or one that changed between being hashed
+                // and being read, is read again next time.
+                if (outcome.LastsFor(state.Fingerprint)) Remember(root, path, state.Fingerprint, outcome.Model?.Model.ConflictCount);
                 if (outcome.Model is { } conflict) tallies[index] = new(path, conflict.Fingerprint, conflict.Model.ConflictCount);
             });
         return [.. tallies.OfType<ConflictTally>()];

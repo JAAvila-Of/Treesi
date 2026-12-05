@@ -86,8 +86,15 @@ public sealed partial class GitInspector
 
     // A model read's result, and whether it follows from the conflict's state alone. A result that does (a binary or
     // non-UTF-8 version, a special side, a file too large) holds while the fingerprint does; one that came from a file
-    // held open or a Git failure may change on the next read.
-    private sealed record ConflictModelOutcome(ConflictModel? Model, bool Lasting);
+    // held open or a Git failure may change on the next read. Working holds the working file's bytes the result was
+    // read from, when it was: the file is hashed for the fingerprint before it is read, so it may have changed between.
+    private sealed record ConflictModelOutcome(ConflictModel? Model, bool Lasting, byte[]? Working = null)
+    {
+        // Whether the result follows from the bytes the fingerprint names; only then does it hold while the fingerprint
+        // does. Checked only where a result is kept, so the editor's own reads do not hash the file again.
+        public bool LastsFor(ConflictFingerprint fingerprint) => Lasting &&
+            (Working is null || string.Equals(BlobId(Working, fingerprint.Working.Length), fingerprint.Working, StringComparison.OrdinalIgnoreCase));
+    }
 
     private async Task<ConflictModelOutcome> ReadConflictModelOutcomeAsync(string root, string path, CancellationToken token, string? gitDirectory,
         RepositoryWriteTarget? target, ConflictState? known)
@@ -125,18 +132,20 @@ public sealed partial class GitInspector
         var stopped = stop.IsCancellationRequested && !token.IsCancellationRequested;
 
         string? working, current, incoming, baseText;
+        byte[] workingBytes;
         // A file too large for the editor, or a version Git cannot read, leaves the file to the previous comparison instead
         // of an error; cancellation still propagates.
         try
         {
-            working = DecodeText(await workingRead);
+            workingBytes = await workingRead;
+            working = DecodeText(workingBytes);
             current = await currentRead;
             incoming = await incomingRead;
             baseText = await baseRead;
         }
         catch (InspectionException error) when (error.Code is "output_limit" or "git_failed" or "path_not_found") { return new(null, error.Code == "output_limit"); }
         catch (OperationCanceledException) when (stopped) { return new(null, !FailedTransiently(workingRead, versionsRead)); }
-        if (working is null || current is null || incoming is null || baseText is null) return new(null, true);
+        if (working is null || current is null || incoming is null || baseText is null) return new(null, true, workingBytes);
 
         var workingMarkerSize = await markerSizeRead;
         MergeModel? exact;
@@ -147,7 +156,7 @@ public sealed partial class GitInspector
         catch (InspectionException) { exact = null; lasting = false; }
         var model = exact ?? MergeModelBuilder.FromMarkers(working, workingMarkerSize);
         var (currentSide, incomingSide) = await sidesRead;
-        return new(new ConflictModel(path, state.Operation, model, currentSide, incomingSide, state.Fingerprint), lasting);
+        return new(new ConflictModel(path, state.Operation, model, currentSide, incomingSide, state.Fingerprint), lasting, workingBytes);
     }
 
     // Whether the reads stopped on a failure that may pass (a file held open, a Git failure) rather than on a version the

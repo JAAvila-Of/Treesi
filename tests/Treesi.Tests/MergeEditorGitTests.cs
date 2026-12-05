@@ -556,6 +556,32 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task TalliesKeepOnlyCountsOfTheBytesTheFingerprintNames()
+    {
+        using var fixture = Playground();
+        var path = Path.Combine(fixture.Root, "Orders.cs");
+        var original = File.ReadAllBytes(path);
+        var originalId = fixture.Git("hash-object", "--no-filters", "--", "Orders.cs").Trim();
+        // The file is hashed as it was, then changes before its text is read for the model.
+        var hashedBeforeTheChange = false;
+        var git = new GitInspector(arguments => hashedBeforeTheChange && arguments.Contains("--stdin-paths") ? new GitResult(0, originalId + "\n") : null);
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var working = File.ReadAllText(path);
+        var open = working.IndexOf("<<<<<<< ", StringComparison.Ordinal);
+        var close = working.IndexOf('\n', working.IndexOf(">>>>>>> ", open, StringComparison.Ordinal)) + 1;
+        fixture.Write("Orders.cs", working[..open] + "        private readonly decimal _taxRate = 0.19m;\n" + working[close..]);
+        hashedBeforeTheChange = true;
+        (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single().Conflicts.Test().NotBe(3);
+
+        // The file goes back to what was hashed: its count is the one of those bytes, not the one read in between.
+        hashedBeforeTheChange = false;
+        File.WriteAllBytes(path, original);
+
+        (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single().Conflicts.Test().Be(3);
+    }
+
+    [Test]
     public async Task TalliesLeaveOutOnlyASubmoduleConflict()
     {
         // Both branches move a submodule's pointer, which conflicts like a file but whose path is a directory.
