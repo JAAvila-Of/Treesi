@@ -277,8 +277,8 @@ public sealed class MergeEditorActionsTests
         };
 
         // A run cancelled before it starts never asks for a gate, so tests wait for the one they mean to hold.
-        public Task Started(int count) =>
-            Task.Run(() => SpinWait.SpinUntil(() => { lock (_gates) return _gates.Count >= count; }, 5000));
+        public async Task Started(int count) =>
+            (await Task.Run(() => SpinWait.SpinUntil(() => { lock (_gates) return _gates.Count >= count; }, 5000))).Test().BeTrue();
 
         public async Task Release(int index)
         {
@@ -291,6 +291,29 @@ public sealed class MergeEditorActionsTests
             MergeEditorView.SimpleWorkGate = null;
             lock (_gates) foreach (var gate in _gates) gate.TrySetResult();
         }
+    }
+
+    [AvaloniaTest]
+    public async Task WandFailureReachesTheUiThread()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        Exception? seen = null;
+        void Catch(object? sender, DispatcherUnhandledExceptionEventArgs e) { seen = e.Exception; e.Handled = true; }
+        Dispatcher.UIThread.UnhandledException += Catch;
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            await view.PendingSimpleCheck;
+            // Applying the result raises SessionChanged on the interface thread, after the background part is over.
+            view.SessionChanged += (_, _) => throw new InvalidOperationException("boom");
+            Click(window, Part<Button>(view, "ResolveSimpleButton"));
+            try { await view.PendingResolveSimple; } catch (InvalidOperationException) { }
+            Dispatcher.UIThread.RunJobs();
+            (seen is InvalidOperationException { Message: "boom" }).Test().BeTrue();
+        }
+        finally { Dispatcher.UIThread.UnhandledException -= Catch; window.Close(); }
     }
 
     [AvaloniaTest]
@@ -311,14 +334,15 @@ public sealed class MergeEditorActionsTests
             await gates.Started(1);
             Type(window, view, view.Session.Spans[Conflicts(view)[0]].Start + 4, "x");
             var current = view.PendingSimpleCheck;
-            await gates.Release(0);
-            await stale;
-            current.IsCompleted.Test().BeFalse();
-            wand.IsEnabled.Test().BeFalse();
-            ToolTip.GetTip(wand).Test().Be("Checking for simple conflicts…");
+            // The shown session's result lands first; the late result of the earlier one must not take its place.
             await gates.Release(1);
             await current;
-            ToolTip.GetTip(wand).Test().NotBe("Checking for simple conflicts…");
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+            await gates.Release(0);
+            await stale;
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
         }
         finally { gates?.ReleaseAll(); window.Close(); }
     }
@@ -343,12 +367,12 @@ public sealed class MergeEditorActionsTests
             view.Clear();
             view.Show(model, MergeSession.Start(model.Model));
             var current = view.PendingSimpleCheck;
-            await gates.Release(0);
-            await stale;
-            wand.IsEnabled.Test().BeFalse();
-            ToolTip.GetTip(wand).Test().Be("Checking for simple conflicts…");
             await gates.Release(1);
             await current;
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+            await gates.Release(0);
+            await stale;
             wand.IsEnabled.Test().BeTrue();
             ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
         }
