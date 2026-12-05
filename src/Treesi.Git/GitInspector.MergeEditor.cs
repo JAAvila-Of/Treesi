@@ -235,9 +235,15 @@ public sealed partial class GitInspector
     // The checked-out commit, labelled with its local branch or, when detached, its short id.
     private async Task<MergeSideInfo> ReadHeadSideAsync(string root, CancellationToken token)
     {
-        var head = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
-        var branch = head.ExitCode == 0 ? head.Output.TrimEnd('\r', '\n') : null;
-        // A branch name that does not read safely as text is shown by its commit's short id instead, like the other labels.
+        // A branch name that does not read safely as text, or not as UTF-8 at all, is shown by its commit's short id instead,
+        // like the other labels.
+        string? branch;
+        try
+        {
+            var head = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
+            branch = head.ExitCode == 0 ? head.Output.TrimEnd('\r', '\n') : null;
+        }
+        catch (InspectionException error) when (error.Code == "unsupported_encoding") { branch = null; }
         if (branch is not null && !OperationMessages.IsDisplaySafe(branch)) branch = null;
         return await ReadSideAsync(root, "HEAD", branch, branch?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? branch["refs/heads/".Length..] : null, token);
     }

@@ -1099,6 +1099,26 @@ public sealed class MergeEditorGitTests
         conflict.Current.Reference.Test().BeNull();
     }
 
+    [Test]
+    public async Task CurrentBranchThatIsNotUtf8FallsBackToTheShortId()
+    {
+        using var fixture = Playground();
+        // The branch name the label is read from comes back as bytes that are not UTF-8, which the process output refuses
+        // as text. The write scope's own check of the branch runs first and is left alone.
+        var reads = -1;
+        var git = new GitInspector(arguments => arguments.Contains("symbolic-ref") && reads >= 0 && Interlocked.Increment(ref reads) > 1
+            ? throw new InspectionException("unsupported_encoding", "Git returned data that is not valid UTF-8.") : null);
+        var target = await Target(git, fixture);
+        reads = 0;
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(target, "Orders.cs");
+
+        reads.Test().Be(2);
+        conflict!.Current.Label.Test().Be(fixture.Git("rev-parse", "--short", "HEAD").Trim());
+        conflict.Current.Reference.Test().BeNull();
+        conflict.Model.ConflictCount.Test().Be(3);
+    }
+
     [TestCase(null)]
     [TestCase("reftable")]
     public async Task MergeWritesStillWaitForAnotherOperationsHead(string? refFormat)
