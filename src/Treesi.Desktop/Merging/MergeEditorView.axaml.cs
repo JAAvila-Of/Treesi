@@ -173,6 +173,7 @@ public sealed partial class MergeEditorView : UserControl
         MergeOutsideNotice.IsVisible = false;
         ShowWarnings([]);
         ShowSession();
+        StartSimpleCheck();
         CheckResult(afterTyping: false);
         foreach (var editor in new TextEditor[] { CurrentEditor, ResultEditor, IncomingEditor }) editor.ScrollToHome();
         _scroll.Hold(0, 0, 0);
@@ -192,6 +193,7 @@ public sealed partial class MergeEditorView : UserControl
         try { _resultColors.SetText(""); }
         finally { _settingResult = false; }
         UseHistory(null);
+        StartSimpleCheck();
         MergeModeNotice.IsVisible = MergeOutsideNotice.IsVisible = _outsideChange = false;
         foreach (var decoration in new[] { _currentDecoration, _resultDecoration, _incomingDecoration }) decoration.Clear();
         CheckResult(afterTyping: false);

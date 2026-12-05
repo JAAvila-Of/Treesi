@@ -113,10 +113,13 @@ public sealed class MergeEditorActionsTests
             var view = Get<MergeEditorView>(window, "MergeEditor");
             var wand = Part<Button>(view, "ResolveSimpleButton");
             (wand.Content is Avalonia.Controls.Shapes.Path { Data: var data } && ReferenceEquals(data, Treesi.Desktop.Appearance.ReviewGlyphs.Wand)).Test().BeTrue();
+            await view.PendingSimpleCheck;
             ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
             view.Session.SimpleConflictCount.Test().Be(2);
             Click(window, wand);
+            await view.PendingResolveSimple;
             Frame(window);
+            await view.PendingSimpleCheck;
             // The tax-rate line and the description merge word by word; both sides rewrote the same return statement,
             // so that conflict stays for the person to decide.
             view.Session.Regions.Count(state => state.Status == MergeRegionStatus.AutoResolved).Test().Be(2);
@@ -134,6 +137,7 @@ public sealed class MergeEditorActionsTests
             MergeGutter.GlyphOf(mark).Test().Be("✦");
             Click(window, mark);
             Frame(window);
+            await view.PendingSimpleCheck;
             view.Session.UnresolvedConflicts.Test().Be(2);
             wand.IsEnabled.Test().BeTrue();
             ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
@@ -171,13 +175,87 @@ public sealed class MergeEditorActionsTests
             Chord(window, Key.Y, RawInputModifiers.Control);
             (view.Result.Text == taken).Test().BeTrue();
             Chord(window, Key.Z, RawInputModifiers.Control);
+            await view.PendingSimpleCheck;
             Click(window, Part<Button>(view, "ResolveSimpleButton"));
+            await view.PendingResolveSimple;
             Frame(window);
             Chord(window, Key.Y, RawInputModifiers.Control);
             view.Session.Regions.Count(state => state.Status == MergeRegionStatus.AutoResolved).Test().Be(2);
             view.Session.Regions[first].Status.Test().NotBe(MergeRegionStatus.Resolved);
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task SimpleCheckRunsInTheBackground()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            var gate = new TaskCompletionSource();
+            MergeEditorView.SimpleWorkGate = () => gate.Task;
+            try
+            {
+                view.Show(view.Model!, MergeSession.Start(view.Model!.Model));
+                wand.IsEnabled.Test().BeFalse();
+                ToolTip.GetTip(wand).Test().Be("Checking for simple conflicts…");
+            }
+            finally { MergeEditorView.SimpleWorkGate = null; gate.SetResult(); }
+            await view.PendingSimpleCheck;
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task LateWandResultIsDropped()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            await view.PendingSimpleCheck;
+            var gate = new TaskCompletionSource();
+            MergeEditorView.SimpleWorkGate = () => gate.Task;
+            try
+            {
+                Click(window, Part<Button>(view, "ResolveSimpleButton"));
+                Type(window, view, view.Session.Spans[Conflicts(view)[0]].Start + 4, "x");
+            }
+            finally { MergeEditorView.SimpleWorkGate = null; gate.SetResult(); }
+            await view.PendingResolveSimple;
+            Frame(window);
+            (view.Result.Text == view.Session.Result).Test().BeTrue();
+            view.Session.Regions.Count(state => state.Status == MergeRegionStatus.AutoResolved).Test().Be(0);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task UpdateToolbarNeverComputesWordMerges()
+    {
+        var big = string.Join(' ', Enumerable.Range(0, 4000).Select(i => "w" + i));
+        var model = new MergeModel([new MergeRegion(MergeRegionKind.Conflict, big + "\n", big + " a\n", "b " + big + "\n")], MergeSourceMode.Exact);
+        var gate = new TaskCompletionSource();
+        MergeEditorView.SimpleWorkGate = () => gate.Task;
+        Window? window = null;
+        try
+        {
+            MergeEditorView view;
+            (window, view) = Standalone(model);
+            view.PendingSimpleCheck.IsCompleted.Test().BeFalse();
+            Part<TextBlock>(view, "MergeCounter").Text.Test().Be("0 changes · 1 conflict");
+            MergeEditorView.SimpleWorkGate = null; gate.SetResult();
+            await view.PendingSimpleCheck;
+        }
+        finally { MergeEditorView.SimpleWorkGate = null; gate.TrySetResult(); window?.Close(); }
     }
 
     [AvaloniaTest]

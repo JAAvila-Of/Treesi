@@ -138,7 +138,7 @@ public sealed partial class MergeEditorView
         ReapplyCurrentButton.Click += (_, _) => Apply(_session.Reapply(MergeSide.Current));
         ReapplyBothButton.Click += (_, _) => Apply(_session.Reapply(null));
         ReapplyIncomingButton.Click += (_, _) => Apply(_session.Reapply(MergeSide.Incoming));
-        ResolveSimpleButton.Click += (_, _) => Apply(_session.ResolveSimple());
+        ResolveSimpleButton.Click += (_, _) => PendingResolveSimple = ResolveSimpleAsync();
         AcceptCurrentButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Current); };
         AcceptIncomingButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Incoming); };
         AcceptCurrentItem.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Current); };
@@ -282,6 +282,7 @@ public sealed partial class MergeEditorView
         _layout = MergeLayout.Create(next);
         var changedAt = typed ? ResultEditor.CaretOffset : ReplaceResult(next.Result);
         ShowSession();
+        StartSimpleCheck();
         if (regionsChanged) _anchorRegion = TargetRegion = null;
         if (regionsChanged || typed) FollowCaret();
         // What was found belongs to the previous result: its regions may have moved, so it goes until the new check.
@@ -617,6 +618,71 @@ public sealed partial class MergeEditorView
         ResultRuler.Show(marks);
     }
 
+    /// <summary>Test seam: awaited first by the background word-merge work, so a test can hold it back.</summary>
+    internal static Func<Task>? SimpleWorkGate { get; set; }
+
+    /// <summary>The simple-conflict check running in the background, for inspection; completed when idle.</summary>
+    internal Task PendingSimpleCheck { get; private set; } = Task.CompletedTask;
+
+    /// <summary>The wand's word merge running in the background, for inspection; completed when idle.</summary>
+    internal Task PendingResolveSimple { get; private set; } = Task.CompletedTask;
+
+    private MergeSession? _simpleSession;
+    private int _simpleCount;
+    private CancellationTokenSource? _simpleChecking;
+
+    // The word merges are cached per region, so counting in the background also warms the cache for the wand's click.
+    private void StartSimpleCheck()
+    {
+        _simpleChecking?.Cancel();
+        _simpleChecking = null;
+        if (Model is null) { PendingSimpleCheck = Task.CompletedTask; return; }
+        var session = _session;
+        var cancellation = _simpleChecking = new CancellationTokenSource();
+        var token = cancellation.Token;
+        PendingSimpleCheck = Check();
+
+        async Task Check()
+        {
+            int count;
+            try
+            {
+                count = await Task.Run(async () =>
+                {
+                    if (SimpleWorkGate is { } gate) await gate();
+                    return session.SimpleConflictCount;
+                }, token);
+            }
+            catch (OperationCanceledException) { return; }
+#pragma warning disable CA1031 // A word merge that fails on unusual text means no simple conflicts, not a wand stuck waiting.
+            catch (Exception) { count = 0; }
+#pragma warning restore CA1031
+            if (token.IsCancellationRequested || !ReferenceEquals(session, _session)) return;
+            _simpleSession = session;
+            _simpleCount = count;
+            UpdateToolbar();
+        }
+    }
+
+    // The click computes off the interface thread; a result for a session that was edited meanwhile is dropped.
+    private async Task ResolveSimpleAsync()
+    {
+        var session = _session;
+        MergeSession next;
+        try
+        {
+            next = await Task.Run(async () =>
+            {
+                if (SimpleWorkGate is { } gate) await gate();
+                return session.ResolveSimple();
+            });
+        }
+#pragma warning disable CA1031 // A failing word merge leaves the result as it was.
+        catch (Exception) { return; }
+#pragma warning restore CA1031
+        if (ReferenceEquals(session, _session)) Apply(next);
+    }
+
     private void UpdateToolbar()
     {
         var shown = Model is not null;
@@ -630,9 +696,12 @@ public sealed partial class MergeEditorView
         ReapplyCurrentButton.IsEnabled = shown && session.CanReapply(MergeSide.Current);
         ReapplyBothButton.IsEnabled = shown && session.CanReapply(null);
         ReapplyIncomingButton.IsEnabled = shown && session.CanReapply(MergeSide.Incoming);
-        var simple = shown && session.SimpleConflictCount > 0;
+        // The count runs a word merge per conflict, so it is never computed here: until the background check for this
+        // session lands, the wand waits.
+        var checking = shown && !ReferenceEquals(_simpleSession, session);
+        var simple = shown && !checking && _simpleCount > 0;
         ResolveSimpleButton.IsEnabled = simple;
-        ToolTip.SetTip(ResolveSimpleButton, simple ? "Resolve simple conflicts" : "No simple conflicts left");
+        ToolTip.SetTip(ResolveSimpleButton, checking ? "Checking for simple conflicts…" : simple ? "Resolve simple conflicts" : "No simple conflicts left");
         AcceptCurrentButton.IsEnabled = AcceptIncomingButton.IsEnabled = AcceptCurrentItem.IsEnabled = AcceptIncomingItem.IsEnabled = shown && _canAccept;
         ApplyMergeButton.IsEnabled = CanApplyNow;
         ToolTip.SetTip(ApplyMergeButton, !shown ? null
