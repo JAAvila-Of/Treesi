@@ -422,6 +422,53 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task ReadsTheThreeVersionsInOneGitProcess()
+    {
+        using var fixture = Playground();
+        var calls = new List<string[]>();
+        var git = new GitInspector(arguments => { lock (calls) calls.Add([.. arguments]); return null; });
+        var target = await Target(git, fixture);
+        lock (calls) calls.Clear();
+
+        var conflict = await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None);
+
+        conflict!.Model.ConflictCount.Test().Be(3);
+        lock (calls)
+        {
+            calls.Count(call => call.Contains("cat-file")).Test().Be(1);
+            calls.Single(call => call.Contains("cat-file")).Contains("--batch").Test().BeTrue();
+            calls.Any(call => call.Contains("hash-object") && call.Contains("-t")).Test().BeFalse();
+        }
+    }
+
+    [Test]
+    public async Task BothAddedFilesStillReadExact()
+    {
+        using var fixture = Merge(f => f.Write("Keep.txt", "keep\n"), f => f.Write("New.cs", "incoming\nshared\n"),
+            f => f.Write("New.cs", "current\nshared\n"));
+        var git = new GitInspector();
+
+        var conflict = await git.ReadConflictModelAsync(await Target(git, fixture), "New.cs", CancellationToken.None);
+
+        conflict!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+        (conflict.Model.ConflictCount >= 1).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task LockedWorkingFileFallsBackToTheComparison()
+    {
+        Assume.That(OperatingSystem.IsWindows());
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var target = await Target(git, fixture);
+
+        using (new FileStream(Path.Combine(fixture.Root, "Orders.cs"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            (await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None)).Test().BeNull();
+
+        (await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None))!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+    }
+
+    [Test]
     public async Task EditedWorkingFileReadsAsMarkersOnly()
     {
         using var fixture = Playground();

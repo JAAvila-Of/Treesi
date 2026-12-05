@@ -71,8 +71,19 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
     /// result reports <c>Stopped</c>.
     /// </summary>
     public async Task<(int ExitCode, bool Stopped)> RunStreamingAsync(string directory, IEnumerable<string> arguments,
-        Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken)
+        Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken, string? input = null)
     {
+        if (Substitute is { } substitute)
+        {
+            var list = arguments.ToArray();
+            if (substitute(list) is { } substituted)
+            {
+                using var stream = new MemoryStream(Encoding.UTF8.GetBytes(substituted.Output));
+                await consume(stream, cancellationToken).ConfigureAwait(false);
+                return (substituted.ExitCode, false);
+            }
+            arguments = list;
+        }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
         using var process = new Process { StartInfo = CreateStart(directory, arguments, null) };
@@ -80,8 +91,9 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!process.Start()) throw new InspectionException("git_unavailable", "Git could not be started.");
-            process.StandardInput.Close();
             var error = ReadAsync(process.StandardError.BaseStream, 64 * 1024, process, deadline.Token);
+            // The input is small and Git reads it before answering, so writing it first cannot block on a full output pipe.
+            await WriteInputAsync(process, input, deadline.Token).ConfigureAwait(false);
             await consume(process.StandardOutput.BaseStream, deadline.Token).ConfigureAwait(false);
             if (!process.HasExited)
             {

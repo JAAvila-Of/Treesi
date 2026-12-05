@@ -45,18 +45,18 @@ public sealed partial class GitInspector
             // Marker lines are checked against the verified versions, not the caller's model: a markers-only model can carry
             // a broken block's markers as ordinary text.
             var versions = new List<string>();
-            foreach (var version in new[] { state.Base, state.Current, state.Incoming })
-                if (version is not null && IsRegularFile(version.Mode) && await ReadBlobTextAsync(root, version.Blob, token) is { } text)
-                    versions.Add(text);
+            var readable = new[] { state.Base, state.Current, state.Incoming }.OfType<ConflictVersion>().Where(version => IsRegularFile(version.Mode)).ToList();
+            foreach (var bytes in await ReadBlobsAsync(root, [.. readable.Select(version => version.Blob)], token))
+                if (DecodeText(bytes) is { } text) versions.Add(text);
             if (result.Contains('\0') || ConflictMarkers.HasUnknownMarker(result, versions))
                 throw new InspectionException("invalid_resolution", "The result still contains conflict markers. Resolve every block before applying it.");
 
-            var bytes = EncodeResult(result, working);
-            await ReplaceFileAsync(full, bytes, token);
+            var resultBytes = EncodeResult(result, working);
+            await ReplaceFileAsync(full, resultBytes, token);
             // Hash the written bytes through the path's filters, then stage that blob with the merge's mode: update-index on
             // the path would take the mode from the file system, which loses the executable bit where core.filemode is off.
             var hashed = await _git.RunAsync(root, ["--no-replace-objects", "hash-object", "-w", "--path=" + path, "--stdin"], token,
-                StrictUtf8.GetString(bytes));
+                StrictUtf8.GetString(resultBytes));
             var blob = hashed.Output.Trim();
             if (hashed.ExitCode != 0 || !RevisionEndpoints.IsCommitId(blob))
                 throw new InspectionException("git_write_failed", "The result was written, but Git could not store it. Review the file before trying again.");
@@ -83,7 +83,10 @@ public sealed partial class GitInspector
         RepositoryWriteTarget? target = null)
     {
         path = ValidateWritePath(root, path);
-        var state = await ReadConflictEntriesAsync(root, path, token, gitDirectory);
+        ConflictState? state;
+        // Fingerprinting hashes the working file through Git, which fails while another program holds the file open.
+        try { state = await ReadConflictEntriesAsync(root, path, token, gitDirectory); }
+        catch (InspectionException error) when (error.Code == "git_failed" && !CanOpenForReading(Path.Combine(root, path))) { return null; }
         if (state is null || state.Base is { Mode: var mode } && !IsRegularFile(mode)) return null;
         // A working file too large for the editor goes back to the previous comparison before any merge work starts.
         var full = Path.Combine(root, path);
@@ -96,9 +99,10 @@ public sealed partial class GitInspector
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var work = stop.Token;
         var workingRead = ReadWorkingBytesAsync(full, work);
-        var currentRead = ReadBlobTextAsync(root, state.Current.Blob, work);
-        var incomingRead = ReadBlobTextAsync(root, state.Incoming.Blob, work);
-        var baseRead = state.Base is null ? Task.FromResult<string?>("") : ReadBlobTextAsync(root, state.Base.Blob, work);
+        var versionsRead = ReadVersionTextsAsync(root, state, work);
+        var baseRead = Pick(versionsRead, 0);
+        var currentRead = Pick(versionsRead, 1);
+        var incomingRead = Pick(versionsRead, 2);
         StopOnUnusable(workingRead, stop);
         foreach (var read in new[] { currentRead, incomingRead, baseRead }) StopOnUnusable(read, stop);
         var markerSizeRead = ReadMarkerSizeAsync(root, path, work);
@@ -117,7 +121,7 @@ public sealed partial class GitInspector
             incoming = await incomingRead;
             baseText = await baseRead;
         }
-        catch (InspectionException error) when (error.Code is "output_limit" or "git_failed") { return null; }
+        catch (InspectionException error) when (error.Code is "output_limit" or "git_failed" or "path_not_found") { return null; }
         catch (OperationCanceledException) when (stopped) { return null; }
         if (working is null || current is null || incoming is null || baseText is null) return null;
 
@@ -130,6 +134,21 @@ public sealed partial class GitInspector
         var (currentSide, incomingSide) = await sidesRead;
         return new ConflictModel(path, state.Operation, model, currentSide, incomingSide, state.Fingerprint);
     }
+
+    // The base (empty when the file was added on both sides), current and incoming texts from one Git process; a version that
+    // is binary or not UTF-8 reads as null.
+    private async Task<string?[]> ReadVersionTextsAsync(string root, ConflictState state, CancellationToken token)
+    {
+        var ids = new List<string>(3);
+        if (state.Base is not null) ids.Add(state.Base.Blob);
+        ids.Add(state.Current.Blob);
+        ids.Add(state.Incoming.Blob);
+        var blobs = await ReadBlobsAsync(root, ids, token);
+        var offset = state.Base is null ? 0 : 1;
+        return [state.Base is null ? "" : DecodeText(blobs[0]), DecodeText(blobs[offset]), DecodeText(blobs[offset + 1])];
+    }
+
+    private static async Task<string?> Pick(Task<string?[]> versions, int index) => (await versions)[index];
 
     // Stops the other reads once this one fails or reads a version the editor cannot open (binary or not UTF-8).
     private static void StopOnUnusable<T>(Task<T> read, CancellationTokenSource stop) =>
@@ -226,7 +245,7 @@ public sealed partial class GitInspector
         Task<string?> incomingRead, Task<byte[]> workingRead, Task<int> markerSizeRead, CancellationToken token)
     {
         var markers = NewMarkers();
-        var baseObject = state.Base?.Blob ?? await EmptyBlobAsync(root, token);
+        var baseObject = state.Base?.Blob ?? EmptyBlobId(state.Current.Blob.Length);
         if (baseObject is null) return null;
         var diff3Read = MergeFileAsync(root, "diff3", markers, state.Current.Blob, baseObject, state.Incoming.Blob, token);
         // Git's default style is the likeliest match for the working file, so its output is asked for alongside.
@@ -318,21 +337,13 @@ public sealed partial class GitInspector
         return PatchParser.Parse(patch.ToString());
     }
 
-    private async Task<string?> EmptyBlobAsync(string root, CancellationToken token)
-    {
-        var result = await _git.RunAsync(root, ["hash-object", "-t", "blob", "--stdin"], token, input: "");
-        var id = result.Output.Trim();
-        return result.ExitCode == 0 && RevisionEndpoints.IsCommitId(id) ? id : null;
-    }
+    // The empty blob's id is a hash of its header alone, in the object format of the ids the conflict already uses.
+    private static string? EmptyBlobId(int idLength) => BlobId([], idLength);
 
-    // Blob text when it is strict UTF-8 without NUL characters; otherwise null.
-    private async Task<string?> ReadBlobTextAsync(string root, string blob, CancellationToken token)
+    private static bool CanOpenForReading(string path)
     {
-        GitResult result;
-        try { result = await _git.RunAsync(root, ["--no-replace-objects", "cat-file", "blob", blob], token); }
-        catch (InspectionException error) when (error.Code == "unsupported_encoding") { return null; }
-        if (result.ExitCode != 0) throw new InspectionException("git_failed", "Git could not read a version of this conflict.");
-        return result.Output.Contains('\0') ? null : result.Output;
+        try { using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); return true; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static async Task<byte[]> ReadWorkingBytesAsync(string path, CancellationToken token)
