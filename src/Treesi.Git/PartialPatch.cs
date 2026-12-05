@@ -37,6 +37,10 @@ internal static partial class PartialPatch
         var rows = patch[(start + 1)..(end < 0 ? patch.Length : end + 1)].Split('\n');
         var range = HunkHeader().Match(rows[0]);
         if (!range.Success) throw Unavailable();
+        // The diff parser also ends a line at a carriage return that no newline follows, so its blocks would no longer
+        // match these rows. A CRLF row keeps its carriage return as the last character.
+        if (rows.Any(row => row.AsSpan(0, Math.Max(0, row.Length - 1)).Contains('\r')))
+            throw new InspectionException("block_unavailable", "Stage or unstage this file as a whole.");
 
         var body = new StringBuilder();
         int run = -1, oldCount = 0, newCount = 0;

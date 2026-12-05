@@ -273,6 +273,8 @@ public sealed class LocalGitWorkflowTests
             // The second run shares its hunk with the first, and only the selected run moves. Each edit is a removal followed
             // directly by an addition, which Treesi and the Git adapter both count as one run.
             position.Text.Test().Be("2 change blocks");
+            // With two blocks in the only hunk and none selected, there is no single block to move yet.
+            block.IsEnabled.Test().BeFalse();
             Click(window, Get<Button>(window, "NextBlockButton"));
             Click(window, Get<Button>(window, "NextBlockButton"));
             position.Text.Test().Be("Block 2 of 2");

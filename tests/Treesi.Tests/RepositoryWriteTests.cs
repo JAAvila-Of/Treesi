@@ -201,6 +201,26 @@ public sealed class RepositoryWriteTests
         fixture.Git("diff", "--cached").Test().Be("");
     }
 
+    [Test]
+    public async Task RefusesABlockWhenALineHoldsALoneCarriageReturn()
+    {
+        using var fixture = new GitFixture();
+        var git = new GitInspector();
+        var lines = Numbered(10);
+        // Treesi's parser ends a line at a lone carriage return and Git does not, so their runs could differ.
+        lines[3] = "keep\r  this";
+        Commit(fixture, Text(lines));
+        fixture.Write("sample.txt", Text(Edit(lines, (2, "first change"), (5, "second change"))));
+        var diff = await Diff(git, fixture, Comparison.WorkingTree);
+        diff.Hunks.Count.Test().Be(1);
+        var target = await Target(git, fixture);
+
+        await Reject(() => new RepositoryWriteService(git, git).ChangeBlockAsync(target, diff, 0, 1), "block_unavailable");
+
+        fixture.Git("diff", "--cached").Test().Be("");
+        Exactly(fixture.Git("show", ":0:sample.txt"), Text(lines));
+    }
+
     private static string[] Numbered(int count) => Enumerable.Range(1, count).Select(line => $"Line {line}").ToArray();
 
     private static string[] Edit(string[] lines, params (int Index, string Text)[] changes)
