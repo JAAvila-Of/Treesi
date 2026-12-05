@@ -118,9 +118,10 @@ public sealed partial class GitInspector : IRepositoryWriter
             var gitDirectory = (await gitDirectoryRead).Output.TrimEnd('\r', '\n');
             if (scope != WriteOperationScope.Resolution)
             {
-                var operation = await ReadOperationKindAsync(root, gitDirectory, token).ConfigureAwait(false);
-                if (operation is RepositoryOperationKind.Rebase or RepositoryOperationKind.CherryPick or RepositoryOperationKind.Revert ||
-                    (operation == RepositoryOperationKind.Merge && scope != WriteOperationScope.Merge) || Path.Exists(Path.Combine(gitDirectory, "sequencer")))
+                // Every marker counts on its own; Treesi's merge flow may ignore MERGE_HEAD and nothing else.
+                var markers = await ReadOperationMarkersAsync(root, gitDirectory, every: true, token).ConfigureAwait(false);
+                if (scope == WriteOperationScope.Merge) markers &= ~OperationMarkers.Merge;
+                if (markers != OperationMarkers.None)
                     throw new InspectionException("operation_in_progress", "Finish or abort the Git operation before making changes here.");
             }
 

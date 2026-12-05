@@ -90,39 +90,62 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static readonly string[] RefStoreOperationHeads = ["CHERRY_PICK_HEAD", "REVERT_HEAD"];
+    // Each operation's own marker in a working tree's Git directory. REBASE_HEAD is not one: Git leaves it behind once a
+    // rebase has finished.
+    [Flags]
+    private enum OperationMarkers { None = 0, Rebase = 1, Merge = 2, CherryPick = 4, Revert = 8, Sequencer = 16 }
 
-    // The operation in progress in a working tree. MERGE_HEAD is always a file, but in a reftable repository (Git 2.45 and
-    // later) CHERRY_PICK_HEAD, REVERT_HEAD and REBASE_HEAD live in the ref store. A linked worktree keeps its own refs in
-    // its Git directory's reftable folder, so that folder tells for both.
-    private async Task<RepositoryOperationKind> ReadOperationKindAsync(string root, string gitDirectory, CancellationToken token)
+    // The operation in progress in a working tree, from the first marker in this order.
+    private async Task<RepositoryOperationKind> ReadOperationKindAsync(string root, string gitDirectory, CancellationToken token) =>
+        await ReadOperationMarkersAsync(root, gitDirectory, every: false, token) switch
+        {
+            var markers when markers.HasFlag(OperationMarkers.Rebase) => RepositoryOperationKind.Rebase,
+            var markers when markers.HasFlag(OperationMarkers.Merge) => RepositoryOperationKind.Merge,
+            var markers when markers.HasFlag(OperationMarkers.CherryPick) => RepositoryOperationKind.CherryPick,
+            var markers when markers.HasFlag(OperationMarkers.Revert) => RepositoryOperationKind.Revert,
+            _ => RepositoryOperationKind.None
+        };
+
+    // MERGE_HEAD is always a file, but in a reftable repository (Git 2.45 and later) CHERRY_PICK_HEAD, REVERT_HEAD and
+    // REBASE_HEAD live in the ref store. A linked worktree keeps its own refs in its Git directory's reftable folder, so that
+    // folder tells for both. The kind needs only the first marker found; a write guard asks for every one.
+    private async Task<OperationMarkers> ReadOperationMarkersAsync(string root, string gitDirectory, bool every, CancellationToken token)
     {
-        if (Directory.Exists(Path.Combine(gitDirectory, "rebase-merge")) || Directory.Exists(Path.Combine(gitDirectory, "rebase-apply")))
-            return RepositoryOperationKind.Rebase;
-        if (File.Exists(Path.Combine(gitDirectory, "MERGE_HEAD"))) return RepositoryOperationKind.Merge;
-        if (!UsesRefStore(gitDirectory))
-            return File.Exists(Path.Combine(gitDirectory, "CHERRY_PICK_HEAD")) ? RepositoryOperationKind.CherryPick
-                : File.Exists(Path.Combine(gitDirectory, "REVERT_HEAD")) ? RepositoryOperationKind.Revert
-                : RepositoryOperationKind.None;
-        var reads = RefStoreOperationHeads.Select(name => ReadRefStoreHeadAsync(root, name, token)).ToArray();
-        await Settled(reads);
-        return await reads[0] is not null ? RepositoryOperationKind.CherryPick
-            : await reads[1] is not null ? RepositoryOperationKind.Revert
-            : RepositoryOperationKind.None;
+        var markers = OperationMarkers.None;
+        if (Path.Exists(Path.Combine(gitDirectory, "rebase-merge")) || Path.Exists(Path.Combine(gitDirectory, "rebase-apply"))) markers |= OperationMarkers.Rebase;
+        if (Path.Exists(Path.Combine(gitDirectory, "MERGE_HEAD"))) markers |= OperationMarkers.Merge;
+        if (Path.Exists(Path.Combine(gitDirectory, "CHERRY_PICK_HEAD"))) markers |= OperationMarkers.CherryPick;
+        if (Path.Exists(Path.Combine(gitDirectory, "REVERT_HEAD"))) markers |= OperationMarkers.Revert;
+        if (Path.Exists(Path.Combine(gitDirectory, "sequencer"))) markers |= OperationMarkers.Sequencer;
+        if (!UsesRefStore(gitDirectory) || (!every && (markers & (OperationMarkers.Rebase | OperationMarkers.Merge)) != 0)) return markers;
+        var cherryPick = HasRefStoreHeadAsync(root, "CHERRY_PICK_HEAD", token);
+        var revert = HasRefStoreHeadAsync(root, "REVERT_HEAD", token);
+        await Settled(cherryPick, revert);
+        if (await cherryPick) markers |= OperationMarkers.CherryPick;
+        if (await revert) markers |= OperationMarkers.Revert;
+        return markers;
     }
 
     private static bool UsesRefStore(string gitDirectory) => Directory.Exists(Path.Combine(gitDirectory, "reftable"));
 
-    // The object an operation head in the ref store names, or null when it is absent.
-    private async Task<string?> ReadRefStoreHeadAsync(string root, string name, CancellationToken token)
-    {
-        var result = await _git.RunAsync(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", name], token);
-        return result.ExitCode switch
+    // Whether the ref store holds exactly this root ref. show-ref --verify takes the full name only, so a branch or tag that
+    // happens to be called CHERRY_PICK_HEAD is never mistaken for the operation's head, as rev-parse's name lookup would.
+    private async Task<bool> HasRefStoreHeadAsync(string root, string name, CancellationToken token) =>
+        (await _git.RunAsync(root, ["show-ref", "--verify", "--quiet", name], token)).ExitCode switch
         {
-            0 => result.Output.Trim(),
-            1 => null,
+            0 => true,
+            1 => false,
             _ => throw new InspectionException("git_failed", "Git could not read the operation in progress. Check that the repository is accessible.")
         };
+
+    // The object an operation head in the ref store names, or null when it is absent. Quiet show-ref tells absence from
+    // failure but prints nothing, so the id is a second read.
+    private async Task<string?> ReadRefStoreHeadAsync(string root, string name, CancellationToken token)
+    {
+        if (!await HasRefStoreHeadAsync(root, name, token)) return null;
+        var result = await _git.RunAsync(root, ["show-ref", "--verify", "--hash", name], token);
+        // The operation may have ended between the two reads.
+        return result.ExitCode == 0 ? result.Output.Trim() : null;
     }
 
     public async Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison,

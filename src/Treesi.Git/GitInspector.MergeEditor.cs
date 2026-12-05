@@ -217,6 +217,8 @@ public sealed partial class GitInspector
     {
         var head = await _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
         var branch = head.ExitCode == 0 ? head.Output.TrimEnd('\r', '\n') : null;
+        // A branch name that does not read safely as text is shown by its commit's short id instead, like the other labels.
+        if (branch is not null && !OperationMessages.IsDisplaySafe(branch)) branch = null;
         return await ReadSideAsync(root, "HEAD", branch, branch?.StartsWith("refs/heads/", StringComparison.Ordinal) == true ? branch["refs/heads/".Length..] : null, token);
     }
 

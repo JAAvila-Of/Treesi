@@ -798,6 +798,69 @@ public sealed class MergeEditorGitTests
         await Reject(() => new RepositoryWriteService(git, git).SaveStashAsync(target, "work in progress"), "operation_in_progress");
     }
 
+    [Test]
+    public async Task ReftableBranchesNamedLikeOperationHeadsAreNotOperations()
+    {
+        using var fixture = new GitFixture(refFormat: "reftable");
+        // Ordinary refs that only share a name with an operation head: Git's name lookup would find them.
+        fixture.Git("branch", "CHERRY_PICK_HEAD");
+        fixture.Git("branch", "REVERT_HEAD");
+        fixture.Git("tag", "REBASE_HEAD");
+        var git = new GitInspector();
+
+        (await git.InspectAsync(fixture.Root)).Operation.Kind.Test().Be(RepositoryOperationKind.None);
+        (await git.ReadOperationAsync(fixture.Root)).Kind.Test().Be(RepositoryOperationKind.None);
+        fixture.Write("sample.txt", "first\nchanged\nlast\n");
+        await new RepositoryWriteService(git, git).SaveStashAsync(await Target(git, fixture), "work in progress");
+        fixture.Git("stash", "list").Test().Contain("work in progress");
+    }
+
+    [Test]
+    public async Task ReftableRebaseHeadIsReadOnlyFromItsOwnRef()
+    {
+        using var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f => f.Write("Orders.cs", OrdersIncoming),
+            f => f.Write("Orders.cs", OrdersCurrent), start: false, refFormat: "reftable");
+        fixture.Git("switch", "-q", "topic");
+        fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "core.editor=true", "rebase", "main");
+        // As an am-based rebase may stop: no REBASE_HEAD, but a tag of that name that must not stand in for it.
+        fixture.Git("update-ref", "-d", "REBASE_HEAD");
+        fixture.Git("tag", "REBASE_HEAD", "main");
+        var git = new GitInspector();
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        conflict.Test().BeNull();
+    }
+
+    [Test]
+    public async Task CurrentBranchWithFormatCharactersFallsBackToTheShortId()
+    {
+        using var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f => f.Write("Orders.cs", OrdersIncoming),
+            f => f.Write("Orders.cs", OrdersCurrent), start: false);
+        fixture.Git("branch", "-m", "main", "ma‮in");
+        fixture.GitAllowingFailure("-c", "core.hooksPath=", "merge", "topic");
+        var git = new GitInspector();
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        conflict!.Current.Label.Test().Be(fixture.Git("rev-parse", "--short", "HEAD").Trim());
+        conflict.Current.Reference.Test().BeNull();
+    }
+
+    [TestCase(null)]
+    [TestCase("reftable")]
+    public async Task MergeWritesStillWaitForAnotherOperationsHead(string? refFormat)
+    {
+        using var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f => f.Write("Orders.cs", OrdersIncoming),
+            f => f.Write("Orders.cs", OrdersCurrent), refFormat: refFormat);
+        // A cherry-pick's head beside the merge's: Treesi's merge flow may ignore MERGE_HEAD, never the other one.
+        fixture.Git("update-ref", "CHERRY_PICK_HEAD", "topic");
+        var git = new GitInspector();
+        var target = await Target(git, fixture);
+
+        await Reject(() => git.ReadMergeAsync(target, CancellationToken.None), "operation_in_progress");
+    }
+
     // The playground's commits, stopped in a conflict by a terminal rebase of topic onto main, a cherry-pick of topic onto
     // main, or a revert of the incoming change after a later commit edited the same lines.
     private static GitFixture Operation(string operation)
