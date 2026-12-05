@@ -13,7 +13,9 @@ public sealed partial class GitInspector
         if (ids.Count == 0) return [];
         var blobs = new List<byte[]>(ids.Count);
         (int ExitCode, bool Stopped) result;
-        try { result = await _git.RunStreamingAsync(root, ["--no-replace-objects", "cat-file", "--batch"],
+        try
+        {
+            result = await _git.RunStreamingAsync(root, ["--no-replace-objects", "cat-file", "--batch"],
             async (raw, readToken) =>
             {
                 // Headers are read a byte at a time, which the buffer keeps from being a system call each.
@@ -34,7 +36,8 @@ public sealed partial class GitInspector
                     await stream.ReadExactlyAsync(end, readToken);
                     blobs.Add(content);
                 }
-            }, token, string.Join('\n', ids) + "\n"); }
+            }, token, string.Join('\n', ids) + "\n");
+        }
         catch (EndOfStreamException) { throw new InspectionException("git_failed", "Git could not read a version of this conflict."); }
         if (blobs.Count != ids.Count || result.ExitCode != 0 && !result.Stopped)
             throw new InspectionException("git_failed", "Git could not read a version of this conflict.");
