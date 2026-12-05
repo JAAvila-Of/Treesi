@@ -118,10 +118,19 @@ public sealed partial class GitInspector : IRepositoryMerge
 
     private Task<string?> ReadMergeHeadAsync(string root, CancellationToken token) => ReadOperationHeadAsync(root, "MERGE_HEAD", token);
 
-    // The commit an operation's state file names (MERGE_HEAD, REBASE_HEAD, CHERRY_PICK_HEAD or REVERT_HEAD), or null when the
-    // file is absent. A file naming several commits or anything else is unsupported.
-    private async Task<string?> ReadOperationHeadAsync(string root, string name, CancellationToken token)
+    // The commit an operation's head names (MERGE_HEAD, REBASE_HEAD, CHERRY_PICK_HEAD or REVERT_HEAD), or null when it is
+    // absent. A file naming several commits or anything else is unsupported. Except for MERGE_HEAD, a reftable repository
+    // keeps the head in its ref store rather than in a file.
+    private async Task<string?> ReadOperationHeadAsync(string root, string name, CancellationToken token, string? gitDirectory = null)
     {
+        if (name != "MERGE_HEAD")
+        {
+            gitDirectory ??= (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
+            if (UsesRefStore(gitDirectory))
+                return await ReadRefStoreHeadAsync(root, name, token) is not { } stored ? null
+                    : RevisionEndpoints.IsCommitId(stored) ? stored
+                    : throw new InspectionException("unsupported_merge", "This operation has unsupported metadata. Use your configured Git client.");
+        }
         var result = await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", name], token);
         var path = result.Output.TrimEnd('\r', '\n');
         if (!File.Exists(path)) return null;
@@ -148,7 +157,7 @@ public sealed partial class GitInspector : IRepositoryMerge
     private async Task<ConflictState?> ReadConflictEntriesAsync(string root, string path, CancellationToken token, string? gitDirectory = null)
     {
         gitDirectory ??= (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
-        var operation = ReadOperationKind(gitDirectory);
+        var operation = await ReadOperationKindAsync(root, gitDirectory, token);
         var headName = operation switch
         {
             RepositoryOperationKind.Merge => "MERGE_HEAD",
@@ -159,7 +168,7 @@ public sealed partial class GitInspector : IRepositoryMerge
         };
         // The operation's head, the index entries and the working file's hash are independent reads, so Git answers them
         // side by side; they are still judged in this order.
-        var headRead = ReadOperationHeadAsync(root, headName, token);
+        var headRead = ReadOperationHeadAsync(root, headName, token, gitDirectory);
         var entriesRead = RunAsync(root, ["ls-files", "-u", "-z", "--", path], token);
         // A link in the working tree is only hashed once the entries are known to be regular files: it may point at a
         // device or a pipe that would keep Git reading.

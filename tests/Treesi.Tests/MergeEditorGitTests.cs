@@ -716,6 +716,88 @@ public sealed class MergeEditorGitTests
         Path.Exists(Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), "CHERRY_PICK_HEAD")).Test().BeTrue();
     }
 
+    [TestCase("Merge branch 'topic'\n\n# Conflicts:\n#\tOrders.cs\n", true)]
+    [TestCase("; Conflicts:", true)]
+    [TestCase("Merge branch 'topic'\n", null)]
+    [TestCase("Conflicts:\n", null)]
+    [TestCase("a Conflicts:\n", null)]
+    [TestCase(null, null)]
+    public void ConflictsHintIsReadWithAnyCommentString(string? message, bool? expected) =>
+        OperationMessages.HadConflicts(message).Test().Be(expected);
+
+    [TestCase("topic", true)]
+    [TestCase("feature/\u00FC", true)]
+    [TestCase("fe\u202Eature", false)]
+    [TestCase("a\u200Bb", false)]
+    [TestCase("a\u2028b", false)]
+    [TestCase("a\uFFFDb", false)]
+    [TestCase("a\uD800b", false)]
+    public void OnlyDisplaySafeNamesAreShown(string name, bool expected) => OperationMessages.IsDisplaySafe(name).Test().Be(expected);
+
+    [Test]
+    public Task CherryPickConflictIsRememberedAcrossSessions() => ConflictIsRememberedAcrossSessions("cherry-pick", RepositoryOperationKind.CherryPick);
+
+    [Test]
+    public Task RebaseConflictIsRememberedAcrossSessions() => ConflictIsRememberedAcrossSessions("rebase", RepositoryOperationKind.Rebase);
+
+    private static async Task ConflictIsRememberedAcrossSessions(string operation, RepositoryOperationKind kind)
+    {
+        using var fixture = Operation(operation);
+        // Resolved outside Treesi; a new inspector stands for a new session that never saw the conflict.
+        fixture.Git("add", "--", "Orders.cs");
+
+        var state = (await new GitInspector().InspectAsync(fixture.Root)).Operation;
+
+        state.Kind.Test().Be(kind);
+        state.ConflictCount.Test().Be(0);
+        state.HadConflicts.Test().Be(true);
+    }
+
+    [Test]
+    public async Task MergeLabelsWithFormatCharactersFallBackToTheShortId()
+    {
+        using var fixture = Playground();
+        var path = Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), "MERGE_MSG");
+        var message = File.ReadAllBytes(path);
+        var rest = message[Array.IndexOf(message, (byte)'\n')..];
+        var shortId = fixture.Git("rev-parse", "--short", "topic").Trim();
+        byte[][] names = [Encoding.UTF8.GetBytes("to\u202Epic"), [(byte)'t', (byte)'o', 0xC3, 0x28, (byte)'p', (byte)'i', (byte)'c']];
+        foreach (var name in names)
+        {
+            File.WriteAllBytes(path, [.. "Merge branch '"u8, .. name, .. "'"u8, .. rest]);
+            // A new inspector each time, so no side details are kept from the previous read.
+            var git = new GitInspector();
+
+            var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+            conflict!.Incoming.Label.Test().Be(shortId);
+            conflict.Incoming.Reference.Test().BeNull();
+        }
+    }
+
+    [Test]
+    public async Task ReftableCherryPickIsDetected()
+    {
+        using var fixture = Merge(f => f.Write("Orders.cs", OrdersBase), f => f.Write("Orders.cs", OrdersIncoming),
+            f => f.Write("Orders.cs", OrdersCurrent), start: false, refFormat: "reftable");
+        fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "core.editor=true", "cherry-pick", "topic");
+        // The pick's head lives in the ref store rather than in a file beside the index.
+        var gitDirectory = fixture.Git("rev-parse", "--absolute-git-dir").Trim();
+        Directory.Exists(Path.Combine(gitDirectory, "reftable")).Test().BeTrue();
+        File.Exists(Path.Combine(gitDirectory, "CHERRY_PICK_HEAD")).Test().BeFalse();
+        var git = new GitInspector();
+
+        (await git.InspectAsync(fixture.Root)).Operation.Kind.Test().Be(RepositoryOperationKind.CherryPick);
+        var target = await Target(git, fixture);
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(target, "Orders.cs");
+        conflict.Test().NotBeNull();
+        conflict!.Operation.Test().Be(RepositoryOperationKind.CherryPick);
+        conflict.Fingerprint.OperationHead.Test().Be(fixture.Git("rev-parse", "CHERRY_PICK_HEAD").Trim());
+
+        fixture.Write("notes.txt", "unrelated\n");
+        await Reject(() => new RepositoryWriteService(git, git).SaveStashAsync(target, "work in progress"), "operation_in_progress");
+    }
+
     // The playground's commits, stopped in a conflict by a terminal rebase of topic onto main, a cherry-pick of topic onto
     // main, or a revert of the incoming change after a later commit edited the same lines.
     private static GitFixture Operation(string operation)
@@ -757,9 +839,9 @@ public sealed class MergeEditorGitTests
 
     // A base commit on main, the incoming commit on topic and the current commit on main, then a terminal `git merge topic`.
     private static GitFixture Merge(Action<GitFixture> baseFiles, Action<GitFixture> incoming, Action<GitFixture> current,
-        Action<GitFixture>? configure = null, string? mergeStyle = null, bool start = true)
+        Action<GitFixture>? configure = null, string? mergeStyle = null, bool start = true, string? refFormat = null)
     {
-        var fixture = new GitFixture();
+        var fixture = new GitFixture(refFormat: refFormat);
         configure?.Invoke(fixture);
         baseFiles(fixture);
         Commit(fixture, "chore: create the base");

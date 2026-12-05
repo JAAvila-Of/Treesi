@@ -116,11 +116,13 @@ public sealed partial class GitInspector : IRepositoryWriter
             var revisionRead = _git.RunAsync(root, ["rev-parse", "--verify", "HEAD"], token);
             await Settled(gitDirectoryRead, hooksRead, branchRead, revisionRead).ConfigureAwait(false);
             var gitDirectory = (await gitDirectoryRead).Output.TrimEnd('\r', '\n');
-            if (scope != WriteOperationScope.Resolution &&
-                ((scope != WriteOperationScope.Merge && Path.Exists(Path.Combine(gitDirectory, "MERGE_HEAD"))) ||
-                new[] { "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer" }
-                    .Any(name => Path.Exists(Path.Combine(gitDirectory, name)))))
-                throw new InspectionException("operation_in_progress", "Finish or abort the Git operation before making changes here.");
+            if (scope != WriteOperationScope.Resolution)
+            {
+                var operation = await ReadOperationKindAsync(root, gitDirectory, token).ConfigureAwait(false);
+                if (operation is RepositoryOperationKind.Rebase or RepositoryOperationKind.CherryPick or RepositoryOperationKind.Revert ||
+                    (operation == RepositoryOperationKind.Merge && scope != WriteOperationScope.Merge) || Path.Exists(Path.Combine(gitDirectory, "sequencer")))
+                    throw new InspectionException("operation_in_progress", "Finish or abort the Git operation before making changes here.");
+            }
 
             var hooks = (await hooksRead).Output.TrimEnd('\r', '\n');
             if (relevantHooks.Any(name => Path.Exists(Path.Combine(hooks, name))))

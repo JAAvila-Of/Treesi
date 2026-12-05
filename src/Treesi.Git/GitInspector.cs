@@ -35,7 +35,8 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
             selectedPath = prefix.Output.TrimEnd('\r', '\n') + Path.GetFileName(fullPath);
         }
         var files = readWorkingStatus ? await CountConflictBlocksAsync(root, await ReadWorkingStatusAsync(root, cancellationToken), cancellationToken) : [];
-        var operation = OperationState(ReadOperationKind(rootLines[1]), files.Count(file => file.IsConflicted));
+        var kind = await ReadOperationKindAsync(root, rootLines[1], cancellationToken);
+        var operation = await OperationStateAsync(root, kind, files.Count(file => file.IsConflicted), cancellationToken);
         return new RepositorySnapshot(root, selectedPath, files) { Operation = operation };
     }
 
@@ -55,27 +56,74 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
             var tab = record.IndexOf('\t');
             return tab < 0 ? throw new InspectionException("invalid_git_output", "Git returned unsupported conflict metadata.") : record[(tab + 1)..];
         }).Distinct(StringComparer.Ordinal).Count();
-        return OperationState(ReadOperationKind(paths[1]), conflicts);
+        return await OperationStateAsync(paths[0], await ReadOperationKindAsync(paths[0], paths[1], cancellationToken), conflicts, cancellationToken);
     }
 
-    // Rebase, cherry-pick and revert go on in Git once their conflicts are resolved; a merge is completed from Treesi.
-    private static RepositoryOperationState OperationState(RepositoryOperationKind kind, int conflicts) => new(kind, conflicts)
-    {
-        ContinueCommand = kind switch
+    // Rebase, cherry-pick and revert go on in Git once their conflicts are resolved; a merge is completed from Treesi. Whether
+    // the operation stopped on conflicts comes from the hint Git leaves in MERGE_MSG, which outlives the conflicts themselves.
+    private async Task<RepositoryOperationState> OperationStateAsync(string root, RepositoryOperationKind kind, int conflicts, CancellationToken token) =>
+        new(kind, conflicts)
         {
-            RepositoryOperationKind.Rebase => "git rebase --continue",
-            RepositoryOperationKind.CherryPick => "git cherry-pick --continue",
-            RepositoryOperationKind.Revert => "git revert --continue",
-            _ => null
-        }
-    };
+            ContinueCommand = kind switch
+            {
+                RepositoryOperationKind.Rebase => "git rebase --continue",
+                RepositoryOperationKind.CherryPick => "git cherry-pick --continue",
+                RepositoryOperationKind.Revert => "git revert --continue",
+                _ => null
+            },
+            HadConflicts = kind == RepositoryOperationKind.None ? null : OperationMessages.HadConflicts(await ReadMergeMessageAsync(root, token))
+        };
 
-    private static RepositoryOperationKind ReadOperationKind(string gitDirectory) =>
-        Directory.Exists(Path.Combine(gitDirectory, "rebase-merge")) || Directory.Exists(Path.Combine(gitDirectory, "rebase-apply")) ? RepositoryOperationKind.Rebase
-        : File.Exists(Path.Combine(gitDirectory, "MERGE_HEAD")) ? RepositoryOperationKind.Merge
-        : File.Exists(Path.Combine(gitDirectory, "CHERRY_PICK_HEAD")) ? RepositoryOperationKind.CherryPick
-        : File.Exists(Path.Combine(gitDirectory, "REVERT_HEAD")) ? RepositoryOperationKind.Revert
-        : RepositoryOperationKind.None;
+    // MERGE_MSG as text, or null when it is absent, a link or unreadable. Only its first 64 KiB are read.
+    private async Task<string?> ReadMergeMessageAsync(string root, CancellationToken token)
+    {
+        var path = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_MSG"], token)).Output.TrimEnd('\r', '\n');
+        try
+        {
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return null;
+            await using var stream = File.OpenRead(path);
+            var buffer = new byte[64 * 1024];
+            var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, token);
+            // Only searched for Git's hint, never shown, so invalid bytes need not reject the whole message.
+            return Encoding.UTF8.GetString(buffer, 0, size);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static readonly string[] RefStoreOperationHeads = ["CHERRY_PICK_HEAD", "REVERT_HEAD"];
+
+    // The operation in progress in a working tree. MERGE_HEAD is always a file, but in a reftable repository (Git 2.45 and
+    // later) CHERRY_PICK_HEAD, REVERT_HEAD and REBASE_HEAD live in the ref store. A linked worktree keeps its own refs in
+    // its Git directory's reftable folder, so that folder tells for both.
+    private async Task<RepositoryOperationKind> ReadOperationKindAsync(string root, string gitDirectory, CancellationToken token)
+    {
+        if (Directory.Exists(Path.Combine(gitDirectory, "rebase-merge")) || Directory.Exists(Path.Combine(gitDirectory, "rebase-apply")))
+            return RepositoryOperationKind.Rebase;
+        if (File.Exists(Path.Combine(gitDirectory, "MERGE_HEAD"))) return RepositoryOperationKind.Merge;
+        if (!UsesRefStore(gitDirectory))
+            return File.Exists(Path.Combine(gitDirectory, "CHERRY_PICK_HEAD")) ? RepositoryOperationKind.CherryPick
+                : File.Exists(Path.Combine(gitDirectory, "REVERT_HEAD")) ? RepositoryOperationKind.Revert
+                : RepositoryOperationKind.None;
+        var reads = RefStoreOperationHeads.Select(name => ReadRefStoreHeadAsync(root, name, token)).ToArray();
+        await Settled(reads);
+        return await reads[0] is not null ? RepositoryOperationKind.CherryPick
+            : await reads[1] is not null ? RepositoryOperationKind.Revert
+            : RepositoryOperationKind.None;
+    }
+
+    private static bool UsesRefStore(string gitDirectory) => Directory.Exists(Path.Combine(gitDirectory, "reftable"));
+
+    // The object an operation head in the ref store names, or null when it is absent.
+    private async Task<string?> ReadRefStoreHeadAsync(string root, string name, CancellationToken token)
+    {
+        var result = await _git.RunAsync(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", name], token);
+        return result.ExitCode switch
+        {
+            0 => result.Output.Trim(),
+            1 => null,
+            _ => throw new InspectionException("git_failed", "Git could not read the operation in progress. Check that the repository is accessible.")
+        };
+    }
 
     public async Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison,
         CancellationToken cancellationToken = default, DiffOptions? options = null)

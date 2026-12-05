@@ -198,7 +198,7 @@ public sealed partial class GitInspector
                 : await ReadHeadSideAsync(root, token);
             var headName = await ReadStateLineAsync(Path.Combine(rebase, "head-name"), token);
             var branch = headName is not null && headName.StartsWith("refs/heads/", StringComparison.Ordinal) && headName.Length > "refs/heads/".Length &&
-                !headName.Any(char.IsControl) ? headName["refs/heads/".Length..] : null;
+                !headName.Any(char.IsControl) && OperationMessages.IsDisplaySafe(headName) ? headName["refs/heads/".Length..] : null;
             return (currentSide, await ReadSideAsync(root, incoming, branch, branch, token));
         }
 
@@ -235,7 +235,7 @@ public sealed partial class GitInspector
         try { result = await _git.RunAsync(root, ["name-rev", "--name-only", "--no-undefined", commit], token); }
         catch (InspectionException) { return null; }
         var name = result.Output.Trim();
-        return result.ExitCode == 0 && name.Length is > 0 and <= 255 && !name.Any(char.IsControl) ? name : null;
+        return result.ExitCode == 0 && name.Length is > 0 and <= 255 && !name.Any(char.IsControl) && OperationMessages.IsDisplaySafe(name) ? name : null;
     }
 
     // Git's own merge of the three blobs, attributed side by side. It counts as exact only when the working file is still
@@ -399,7 +399,7 @@ public sealed partial class GitInspector
             var end = line.IndexOf('\'', prefix.Length);
             if (end <= prefix.Length) return (null, null);
             var name = line[prefix.Length..end];
-            if (name.Length > 255 || name.Any(char.IsControl)) return (null, null);
+            if (name.Length > 255 || name.Any(char.IsControl) || !OperationMessages.IsDisplaySafe(name)) return (null, null);
             var reference = namespaceRoot + name;
             var resolved = await _git.RunAsync(root, ["rev-parse", "--verify", "--quiet", reference + "^{commit}"], token);
             return (name, resolved.ExitCode == 0 && resolved.Output.Trim() == commit ? reference : null);
@@ -407,7 +407,7 @@ public sealed partial class GitInspector
         return (null, null);
     }
 
-    // The first line of a small operation state file, or null when it is absent, a link or unreadable.
+    // The first line of a small operation state file, or null when it is absent, a link, unreadable or not valid UTF-8.
     private static async Task<string?> ReadStateLineAsync(string path, CancellationToken token)
     {
         try
@@ -416,9 +416,14 @@ public sealed partial class GitInspector
             await using var stream = File.OpenRead(path);
             var buffer = new byte[1024];
             var size = await stream.ReadAtLeastAsync(buffer, buffer.Length, false, token);
-            return Encoding.UTF8.GetString(buffer, 0, size).Split('\n')[0].TrimEnd('\r');
+            var end = Array.IndexOf(buffer, (byte)'\n', 0, size);
+            var length = end < 0 ? size : end;
+            // A line cut off by the read limit may end inside a character; every whole character must still be valid.
+            var chars = new char[length];
+            var count = StrictUtf8.GetDecoder().GetChars(buffer, 0, length, chars, 0, flush: end >= 0 || size < buffer.Length);
+            return new string(chars, 0, count).TrimEnd('\r');
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or DecoderFallbackException) { return null; }
     }
 
     private static MergeMarkers NewMarkers()

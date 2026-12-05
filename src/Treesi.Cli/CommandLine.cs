@@ -37,7 +37,7 @@ public static partial class CommandLine
                     commitSearch = new { available = commitSearch is not null, maximumLength = CommitSearchQuery.MaximumLength, maximumResults = CommitSearchQuery.MaximumLimit, literal = true, scopes = new[] { "all", "current" } },
                     worktrees = new { available = worktrees is not null, maximumEntries = RepositoryWorktrees.MaximumEntries },
                     graph = new { available = graphs is not null, maximumCommits = GraphQuery.MaximumCommits, maximumReferences = GraphQuery.MaximumReferences, maximumParents = GraphQuery.MaximumParents },
-                    operations = new { available = true, commands = new[] { "inspect" }, kinds = Enum.GetNames<RepositoryOperationKind>().Select(JsonNamingPolicy.CamelCase.ConvertName).ToArray(), conflictCount = true, continueCommand = true },
+                    operations = new { available = true, commands = new[] { "inspect" }, kinds = Enum.GetNames<RepositoryOperationKind>().Select(JsonNamingPolicy.CamelCase.ConvertName).ToArray(), conflictCount = true, continueCommand = true, hadConflicts = true },
                     comparisons = new[] { "working", "staged", "head" },
                     revisionComparisons = new { available = revisions is not null, modes = new[] { "direct", "merge-base" }, referenceLimit = RevisionLimits.References, fileLimit = RevisionLimits.Files },
                     history = new { available = history is not null, maximumPageSize = HistoryQuery.MaximumPageSize, maximumOffset = HistoryQuery.MaximumOffset, followsRenames = false },

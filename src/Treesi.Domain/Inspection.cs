@@ -27,6 +27,12 @@ public sealed record RepositoryOperationState(RepositoryOperationKind Kind, int 
     /// continue outside Treesi (rebase, cherry-pick, revert). Null when there is none, such as for a merge or no operation.
     /// </summary>
     public string? ContinueCommand { get; init; }
+
+    /// <summary>
+    /// True when the provider's own state says the operation stopped on conflicts, even after they were resolved outside
+    /// Treesi; null when it cannot tell. The provider never reports false.
+    /// </summary>
+    public bool? HadConflicts { get; init; }
 }
 
 public sealed record RepositorySnapshot(string Root, string? SelectedPath, IReadOnlyList<FileChange> Files)

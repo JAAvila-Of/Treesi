@@ -7,11 +7,14 @@ internal sealed class GitFixture : IDisposable
 {
     public string Root { get; } = Path.Combine(Path.GetTempPath(), "treesi-tests-" + Guid.NewGuid().ToString("N"));
 
-    public GitFixture(bool sha256 = false, bool initialCommit = true)
+    public GitFixture(bool sha256 = false, bool initialCommit = true, string? refFormat = null)
     {
         Directory.CreateDirectory(Root);
-        if (sha256) Git("init", "--initial-branch=main", "--object-format=sha256");
-        else Git("init", "--initial-branch=main");
+        List<string> init = ["init", "--initial-branch=main"];
+        if (sha256) init.Add("--object-format=sha256");
+        // A Git that cannot create this ref format fails the test with its own message.
+        if (refFormat is not null) init.Add("--ref-format=" + refFormat);
+        Git([.. init]);
         Git("config", "user.name", "Treesi Test");
         Git("config", "user.email", "tests@example.invalid");
         Git("config", "core.autocrlf", "false");

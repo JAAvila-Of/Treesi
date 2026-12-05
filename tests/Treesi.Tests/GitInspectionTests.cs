@@ -208,12 +208,31 @@ public sealed class GitInspectionTests
         (await git.ChangesAsync(target, null, null)).Operation.ContinueCommand.Test().Be(expected);
     }
 
+    [TestCase("rebase")]
+    [TestCase("cherry-pick")]
+    [TestCase("revert")]
+    [TestCase("merge")]
+    public async Task EveryOperationReadRemembersThatItStoppedOnConflicts(string command)
+    {
+        using var fixture = new GitFixture(); StartConflict(fixture, command);
+        // Resolved outside Treesi: the operation's own state still says it stopped on conflicts.
+        fixture.Git("add", "--", "sample.txt");
+        var git = new GitInspector();
+        (await git.InspectAsync(fixture.Root)).Operation.HadConflicts.Test().Be(true);
+        (await git.ReadOperationAsync(fixture.Root)).HadConflicts.Test().Be(true);
+        var target = (await git.CatalogAsync(fixture.Root)).Targets.First(item => item.WorktreeRoot is not null && item.GitDirectory is not null);
+        (await git.ChangesAsync(target, null, null)).Operation.HadConflicts.Test().Be(true);
+    }
+
     [Test]
     public async Task NoOperationHasNoContinueCommand()
     {
         using var fixture = new GitFixture();
         (await new GitInspector().ReadOperationAsync(fixture.Root)).ContinueCommand.Test().BeNull();
         (await new GitInspector().InspectAsync(fixture.Root)).Operation.ContinueCommand.Test().BeNull();
+        // Without an operation there is nothing to remember, even if an old message file is left behind.
+        File.WriteAllText(Path.Combine(fixture.Root, ".git", "MERGE_MSG"), "Old\n\n# Conflicts:\n#\tsample.txt\n");
+        (await new GitInspector().InspectAsync(fixture.Root)).Operation.HadConflicts.Test().BeNull();
     }
 
     [Test]
@@ -253,7 +272,7 @@ public sealed class GitInspectionTests
         File.SetLastWriteTimeUtc(Path.Combine(fixture.Root, "other.txt"), DateTime.UtcNow.AddMinutes(5));
         var operation = await new GitInspector().ReadOperationAsync(fixture.Root);
         File.Exists(marker).Test().BeFalse();
-        operation.Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1));
+        operation.Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1) { HadConflicts = true });
     }
 
     [Test]
@@ -261,7 +280,7 @@ public sealed class GitInspectionTests
     {
         using var fixture = new GitFixture(); StartConflict(fixture, "merge");
         var subdirectory = Path.Combine(fixture.Root, "nested"); Directory.CreateDirectory(subdirectory);
-        (await new GitInspector().ReadOperationAsync(subdirectory)).Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1));
+        (await new GitInspector().ReadOperationAsync(subdirectory)).Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1) { HadConflicts = true });
     }
 
     [Test]
@@ -286,6 +305,17 @@ public sealed class GitInspectionTests
         var operation = json.RootElement.GetProperty("data").GetProperty("operation");
         operation.GetProperty("kind").GetString().Test().Be("rebase");
         operation.GetProperty("continueCommand").GetString().Test().Be("git rebase --continue");
+    }
+
+    [Test]
+    public async Task InspectJsonRemembersStoppedConflicts()
+    {
+        using var fixture = new GitFixture(); StartConflict(fixture, "cherry-pick"); using var output = new StringWriter();
+        (await Cli(["inspect", fixture.Root], output)).Test().Be(0);
+        using var json = JsonDocument.Parse(output.ToString());
+        var operation = json.RootElement.GetProperty("data").GetProperty("operation");
+        operation.GetProperty("kind").GetString().Test().Be("cherryPick");
+        operation.GetProperty("hadConflicts").GetBoolean().Test().BeTrue();
     }
 
     [Test]
@@ -331,6 +361,7 @@ public sealed class GitInspectionTests
         string.Join("|", operations.GetProperty("kinds").EnumerateArray().Select(item => item.GetString())).Test().Be("none|merge|rebase|cherryPick|revert");
         operations.GetProperty("conflictCount").GetBoolean().Test().BeTrue();
         operations.GetProperty("continueCommand").GetBoolean().Test().BeTrue();
+        operations.GetProperty("hadConflicts").GetBoolean().Test().BeTrue();
     }
 
     [Test]

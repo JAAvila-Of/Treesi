@@ -19,7 +19,7 @@ public sealed class RecentChangesTests
         fixture.Git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "commit", "-a", "-m", "test: main edit");
         fixture.GitAllowingFailure("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "merge", "topic");
         var git = new GitInspector(); var target = (await git.CatalogAsync(fixture.Root)).Targets.Single(item => item.Branch == "refs/heads/main");
-        (await git.ChangesAsync(target, null, null)).Operation.Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1));
+        (await git.ChangesAsync(target, null, null)).Operation.Test().Be(new RepositoryOperationState(RepositoryOperationKind.Merge, 1) { HadConflicts = true });
     }
 
     [Test]
