@@ -770,6 +770,46 @@ public sealed class MergeEditorFlowTests
     }
 
     [AvaloniaTest]
+    public async Task AConflictCountThatFailsUnexpectedlySurfaces()
+    {
+        using var repo = TwoFilePlayground();
+        var merge = new CountingMerge(new Treesi.Git.GitInspector()) { TallyFailure = new InspectionException("git_failed", "Simulated failure.") };
+        // In the app the error guard reports what reaches the interface thread unhandled; here the test takes its place.
+        var surfaced = new List<Exception>();
+        void Surfaced(object? sender, DispatcherUnhandledExceptionEventArgs args) { surfaced.Add(args.Exception); args.Handled = true; }
+        Dispatcher.UIThread.UnhandledException += Surfaced;
+        var window = CreateWindow("dark", 1400, 800, merge: merge);
+        try
+        {
+            // A count Git cannot give leaves the plain conflict mark on the file not shown, quietly.
+            await OpenConflict(window, repo);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Badge(window, ReadmePath).Test().Be("!");
+            surfaced.Test().BeEmpty();
+
+            // Anything else is a fault: the count's task fails rather than finishing quietly, and the failure reaches the
+            // interface thread, where the error guard reports it.
+            merge.TallyFailure = new InvalidOperationException("count failed unexpectedly");
+            await Refresh(window);
+            var counting = window.PendingConflictTally;
+            counting.Test().NotBeNull();
+            await new Func<Task>(() => counting!).Test().ThrowAsync<InvalidOperationException>();
+            Dispatcher.UIThread.RunJobs();
+            Dispatcher.UIThread.RunJobs();
+            surfaced.Select(error => error.Message).Test().BeEquivalentTo(new[] { "count failed unexpectedly" });
+            Badge(window, ReadmePath).Test().Be("!");
+        }
+        finally
+        {
+            merge.TallyFailure = null;
+            try { await Settled(window); }
+            catch (InvalidOperationException) { }
+            window.Close();
+            Dispatcher.UIThread.UnhandledException -= Surfaced;
+        }
+    }
+
+    [AvaloniaTest]
     public async Task CountingDoesNotHoldBackApply()
     {
         using var repo = TwoFilePlayground();
@@ -890,9 +930,12 @@ public sealed class MergeEditorFlowTests
             return git.ReadConflictFingerprintAsync(target, path, token);
         }
 
+        /// <summary>When set, every count fails with it instead of asking Git.</summary>
+        public Exception? TallyFailure { get; set; }
+
         // The list's count goes through Git's own pass, which is not a read of the model shown.
         public Task<IReadOnlyList<ConflictTally>> CountConflictsAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token) =>
-            git.CountConflictsAsync(target, paths, token);
+            TallyFailure is { } failure ? Task.FromException<IReadOnlyList<ConflictTally>>(failure) : git.CountConflictsAsync(target, paths, token);
 
         public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) => git.ReadMergeAsync(target, token);
         public Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token) => git.StartMergeAsync(target, source, token);

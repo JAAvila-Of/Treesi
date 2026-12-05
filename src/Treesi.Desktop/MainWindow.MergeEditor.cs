@@ -217,7 +217,8 @@ public sealed partial class MainWindow
         var cancellation = _conflictTally = new CancellationTokenSource(); var token = cancellation.Token;
         // The service checks the request and starts Git before its first await, which must not happen on the interface thread.
         var counting = Task.Run(() => merge.CountConflictsAsync(target, paths, token), token);
-        PendingConflictTally = ApplyConflictTallyAsync(counting, cancellation, target.Root, paths);
+        // Nothing else awaits the count, so a fault in it reaches the window's error notice instead of vanishing.
+        PendingConflictTally = MergeEditorView.Surface(ApplyConflictTallyAsync(counting, cancellation, target.Root, paths));
     }
 
     private void CancelConflictTally()
@@ -230,18 +231,23 @@ public sealed partial class MainWindow
     /// <summary>
     /// Shows the counts once they arrive, unless another count replaced this one meanwhile. A file with a draft taken on the
     /// same conflict counts the draft's pending conflicts; any other file its merge model's. A file left uncounted (not
-    /// supported by the editor, or unreadable this time) shows the plain conflict mark.
+    /// supported by the editor, or unreadable this time) shows the plain conflict mark. A count that Git cannot give or that
+    /// was replaced leaves the badges as they were; any other failure is a fault and is thrown.
     /// </summary>
     private async Task ApplyConflictTallyAsync(Task<IReadOnlyList<ConflictTally>> counting, CancellationTokenSource cancellation, string root,
         IReadOnlyList<string> paths)
     {
         var tab = _activeRepositoryTab; var session = _sessionVersion;
         IReadOnlyList<ConflictTally>? tallies = null;
+        bool current;
         try { tallies = await counting; }
-        catch (Exception) { } // A count that fails or is replaced leaves the badges as they were.
-        var current = _conflictTally == cancellation;
-        if (current) _conflictTally = null;
-        cancellation.Dispose();
+        catch (Exception error) when (error is InspectionException or OperationCanceledException) { }
+        finally
+        {
+            current = _conflictTally == cancellation;
+            if (current) _conflictTally = null;
+            cancellation.Dispose();
+        }
         if (!current || tallies is null || _closed || session != _sessionVersion || !ReferenceEquals(tab, _activeRepositoryTab) ||
             !SessionRootComparer.Equals(_conflictCountRoot, root)) return;
         var counted = new Dictionary<string, ConflictTally>(StringComparer.Ordinal);

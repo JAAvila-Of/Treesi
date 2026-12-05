@@ -675,9 +675,11 @@ public sealed partial class MergeEditorView
         }
     }
 
-    // Nothing awaits these tasks, so a failure after the background part (applying the result) is rethrown on the
-    // interface thread, where it surfaced before the work moved off it.
-    private static Task Surface(Task task)
+    /// <summary>
+    /// Nothing awaits these tasks, so a failure after the background part (applying the result) is rethrown on the
+    /// interface thread, where it surfaced before the work moved off it. The task is returned unchanged, for inspection.
+    /// </summary>
+    internal static Task Surface(Task task)
     {
         _ = task.ContinueWith(
             finished => Dispatcher.UIThread.Post(() => ExceptionDispatchInfo.Capture(finished.Exception!.GetBaseException()).Throw()),
