@@ -375,6 +375,17 @@ public sealed class MergeSessionTests
         MergeSession.Start(EmptyConflict()).Edit(1, 1, "typed\n").UnresolvedConflicts.Test().Be(0);
 
     [Test]
+    public void TypingIntoAnEmptyConflictThatJoinsTheLineAfterItResolvesIt()
+    {
+        // A key typed at an empty conflict, with no line break yet, joins the line after it: the edit starts at the conflict.
+        var session = MergeSession.Start(EmptyConflict()).Edit(1, 2, "xb\n");
+        Statuses(session).Test().Be("Unchanged,Edited");
+        session.Regions[1].Region.Kind.Test().Be(MergeRegionKind.Conflict);
+        session.UnresolvedConflicts.Test().Be(0);
+        string.Equals(session.Result, "a\nxb\n", StringComparison.Ordinal).Test().BeTrue();
+    }
+
+    [Test]
     public void DecidedEmptyConflictsStillCollapse()
     {
         var session = MergeSession.Start(EmptyConflict()).Discard(1, MergeSide.Current).Discard(1, MergeSide.Incoming).Edit(0, 2, "ab\n");
@@ -388,5 +399,24 @@ public sealed class MergeSessionTests
     {
         var session = MergeSession.Start(EmptyConflict(lineBreak)).Edit(0, 2, "ab").Take(1, MergeSide.Current);
         string.Equals(session.Result, "ab" + lineBreak + "c" + lineBreak, StringComparison.Ordinal).Test().BeTrue();
+    }
+
+    [Test]
+    public void EmptyConflictsAfterAnUnterminatedLineNeverJoinItInAnyOrder()
+    {
+        // Two empty conflicts after a last line whose break was deleted by hand.
+        var model = new MergeModel([
+            Unchanged("a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "d\n", "j\n")], MergeSourceMode.Exact);
+        var unterminated = MergeSession.Start(model).Edit(0, 0, "a");
+
+        // The second conflict taken first still starts its own line, and keeps it once the first is decided either way.
+        var second = unterminated.Take(2, MergeSide.Current);
+        Visible(second.Result).Test().Be(Visible("a\nd\n"));
+        Visible(second.Discard(1, MergeSide.Current).Discard(1, MergeSide.Incoming).Result).Test().Be(Visible("a\nd\n"));
+        Visible(second.Take(1, MergeSide.Current).Result).Test().Be(Visible("a\nc\nd\n"));
+        // In the usual order nothing changes.
+        Visible(unterminated.Take(1, MergeSide.Current).Take(2, MergeSide.Current).Result).Test().Be(Visible("a\nc\nd\n"));
     }
 }

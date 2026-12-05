@@ -278,7 +278,7 @@ public sealed partial class MergeEditorView
     /// </summary>
     private int Present(MergeSession next, bool typed = false)
     {
-        var regionsChanged = next.Regions.Count != _session.Regions.Count;
+        var regionsChanged = !SameRegions(_session, next);
         _session = next;
         _layout = MergeLayout.Create(next);
         var changedAt = typed ? ResultEditor.CaretOffset : ReplaceResult(next.Result);
@@ -292,6 +292,14 @@ public sealed partial class MergeEditorView
         SessionChanged?.Invoke(this, next);
         return changedAt;
     }
+
+    /// <summary>
+    /// Whether every region of <paramref name="to"/> is the region at the same index in <paramref name="from"/>, decided
+    /// or typed in or not. When regions joined or moved, indexes kept for the target, the anchor and the glyphs point
+    /// elsewhere, even when the number of regions stayed the same.
+    /// </summary>
+    internal static bool SameRegions(MergeSession from, MergeSession to) =>
+        from.Regions.Count == to.Regions.Count && from.Regions.Zip(to.Regions).All(pair => pair.First.Region.Equals(pair.Second.Region));
 
     // Replaces the part of the result between the common start and end, so the editor keeps its place and its caret.
     private int ReplaceResult(string text)
@@ -432,7 +440,7 @@ public sealed partial class MergeEditorView
     {
         var previous = _session;
         if ((redo ? _history.Redo() : _history.Undo()) is not { } next) return;
-        if (next.Regions.Count != previous.Regions.Count) { CurrentGutter.ReleaseFocus(); IncomingGutter.ReleaseFocus(); }
+        if (!SameRegions(previous, next)) { CurrentGutter.ReleaseFocus(); IncomingGutter.ReleaseFocus(); }
         var changedAt = Present(next);
         _navigating = true;
         try

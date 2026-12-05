@@ -98,7 +98,7 @@ public sealed class MergeSession
         {
             if (state.Taken.Contains(side)) return this;
             var taken = (state.Status == MergeRegionStatus.AutoResolved ? [] : state.Taken).Append(side).ToArray();
-            return Replace(region, Decided(region, taken, state.Discarded.Where(other => other != side).ToArray()));
+            return Settle(region, Decided(region, taken, state.Discarded.Where(other => other != side).ToArray()));
         }
         return state.Status == MergeRegionStatus.Reverted && Touches(state.Region.Kind, side) ? Replace(region, Applied(state.Region)) : this;
     }
@@ -116,7 +116,7 @@ public sealed class MergeSession
             if (state.Status != MergeRegionStatus.AutoResolved && state.Discarded.Contains(side)) return this;
             var discarded = (state.Status == MergeRegionStatus.AutoResolved ? [] : state.Discarded).Append(side).ToArray();
             var taken = state.Status == MergeRegionStatus.AutoResolved ? [] : state.Taken.Where(other => other != side).ToArray();
-            return Replace(region, Decided(region, taken, discarded));
+            return Settle(region, Decided(region, taken, discarded));
         }
         return state.Status == MergeRegionStatus.Applied && Touches(state.Region.Kind, side) ? Replace(region, Reverted(state.Region)) : this;
     }
@@ -167,9 +167,11 @@ public sealed class MergeSession
     /// <see cref="MergeRegionKind.Conflict"/> when any of them was a conflict, so conflict counters keep counting it;
     /// <see cref="MergeRegionKind.Unchanged"/> only when all of them were unchanged; and otherwise the first changed
     /// region's kind, so an edit that joins a change to the text around it still counts and shows as a change. Only
-    /// the status says it was edited by hand. When the range covers several regions, the empty pending conflicts in it
-    /// are not part of the edit: they stay pending, unchanged, right after the edited region, because joining the lines
-    /// around a conflict says nothing about it. Typing into an empty conflict, a range of just that region, resolves it.
+    /// the status says it was edited by hand. When the range covers several regions, the empty pending conflicts after
+    /// its first region are not part of the edit: they stay pending, unchanged, right after the edited region, because
+    /// joining the lines around a conflict says nothing about it. A range that starts at an empty conflict is typing into
+    /// it, which resolves it, even when the text typed so far joins the line after it: a join always starts on a line
+    /// with text.
     /// </summary>
     public MergeSession Edit(int firstRegion, int lastRegion, string text)
     {
@@ -178,10 +180,10 @@ public sealed class MergeSession
         ArgumentOutOfRangeException.ThrowIfLessThan(lastRegion, firstRegion);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lastRegion, Regions.Count);
         var covered = Regions.Skip(firstRegion).Take(lastRegion - firstRegion + 1).ToArray();
-        var kept = covered.Length > 1 ? covered.Where(IsEmptyPending).ToArray() : [];
         // A range of only empty conflicts has no text to join, so it collapses like any other.
-        if (kept.Length == covered.Length) kept = [];
-        var collapsed = covered.Where(state => !kept.Contains(state)).Select(state => state.Region).ToArray();
+        var keeps = !covered.All(IsEmptyPending);
+        var kept = keeps ? covered.Skip(1).Where(IsEmptyPending).ToArray() : [];
+        var collapsed = covered.Where((state, index) => index == 0 || !keeps || !IsEmptyPending(state)).Select(state => state.Region).ToArray();
         var kind = collapsed.Any(region => region.Kind == MergeRegionKind.Conflict)
             ? MergeRegionKind.Conflict
             : collapsed.Select(region => region.Kind).FirstOrDefault(found => found != MergeRegionKind.Unchanged);
@@ -230,15 +232,32 @@ public sealed class MergeSession
 
     // A conflict after a take or discard: the taken sides in order, or the base when none is taken. It is resolved
     // only when every side is taken or discarded, so a side nobody looked at is never settled by a click on the other.
-    // A conflict after an unterminated line (a hand edit can leave one) starts on its own line, never joining it.
+    // A conflict after an unterminated line (a hand edit can leave one) starts on its own line, never joining it. The line
+    // before it is the last one with text: empty regions between them add nothing to it.
     private MergeRegionState Decided(int index, MergeSide[] taken, MergeSide[] discarded)
     {
         var region = Regions[index].Region;
         var status = taken.Length + discarded.Length == 2 ? MergeRegionStatus.Resolved : MergeRegionStatus.Pending;
         var text = taken.Length > 0 ? JoinSides(region, taken) : region.Base;
-        if (text.Length > 0 && index > 0 && Regions[index - 1].Text is { Length: > 0 } before && before[^1] != '\n')
-            text = LineBreak(region) + text;
+        var before = index - 1;
+        while (before >= 0 && Regions[before].Text.Length == 0) before--;
+        if (text.Length > 0 && before >= 0 && Regions[before].Text[^1] != '\n') text = LineBreak(region) + text;
         return new MergeRegionState(region, status, taken, discarded, text);
+    }
+
+    // Puts a decided conflict in place. Its text can end the unterminated line before the next region with text, so a
+    // conflict decided there earlier, which had to start its own line, is decided again and drops the break it no longer
+    // needs; one decided before this region had text would otherwise keep a blank line.
+    private MergeSession Settle(int region, MergeRegionState state)
+    {
+        var next = Replace(region, state);
+        var after = region + 1;
+        while (after < next.Regions.Count && next.Regions[after].Text.Length == 0) after++;
+        if (after >= next.Regions.Count || next.Regions[after] is not { Region.Kind: MergeRegionKind.Conflict } later ||
+            later.Status is not (MergeRegionStatus.Pending or MergeRegionStatus.Resolved) || later.Taken.Count + later.Discarded.Count == 0)
+            return next;
+        var again = next.Decided(after, [.. later.Taken], [.. later.Discarded]);
+        return string.Equals(again.Text, later.Text, StringComparison.Ordinal) ? next : next.Replace(after, again);
     }
 
     private static bool IsEmptyPending(MergeRegionState state) => state.Status == MergeRegionStatus.Pending && state.Text.Length == 0;

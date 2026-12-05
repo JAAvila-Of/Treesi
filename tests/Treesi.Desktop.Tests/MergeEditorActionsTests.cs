@@ -954,6 +954,117 @@ public sealed class MergeEditorActionsTests
     }
 
     [AvaloniaTest]
+    public void TypingIntoAnEmptyConflictKeyByKeyResolvesItInPlace()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "first\n", "first\n", "first\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "current\n", "incoming\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "last\n", "last\n", "last\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "old\n", "mine\n", "theirs\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            view.Result.TextArea.Focus();
+            view.Navigate(1);
+            view.Target.Test().Be(1);
+            // The first key, with no line break yet, joins the line after the conflict; it still goes into the conflict.
+            window.KeyTextInput("c");
+            Frame(window);
+            (view.Result.Text == "first\nclast\nold\n").Test().BeTrue();
+            view.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Edited);
+            view.Session.Regions[1].Region.Kind.Test().Be(MergeRegionKind.Conflict);
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            view.Session.Regions.Any(state => state.Status == MergeRegionStatus.Pending && state.Text.Length == 0).Test().BeFalse();
+            view.Target.Test().Be(1);
+            Counter(view).Test().EndWith("1 conflict");
+            window.KeyTextInput("hosen");
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            (view.Result.Text == "first\nchosen\nlast\nold\n").Test().BeTrue();
+            (view.Session.Result == view.Result.Text).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            view.Target.Test().Be(1);
+            RegionsAreWholeLines(view);
+
+            // The typed block has no side left to take, and the next conflict takes its side in its own place.
+            view.TakeCurrentRegion(MergeSide.Current).Test().BeTrue();
+            (view.Result.Text == "first\nchosen\nlast\nold\n").Test().BeTrue();
+            view.Navigate(1);
+            var next = Index(view, state => state.Status == MergeRegionStatus.Pending);
+            view.Target.Test().Be(next);
+            view.TakeCurrentRegion(MergeSide.Incoming).Test().BeTrue();
+            view.DiscardCurrentRegion(MergeSide.Current).Test().BeTrue();
+            (view.Result.Text == "first\nchosen\nlast\ntheirs\n").Test().BeTrue();
+            view.Session.IsComplete.Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void DeleteJoiningLinesAroundAnEmptyConflictLeavesItPending()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\n", "a\n", "a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "b\n", "b\n", "b\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            // Delete at the end of the line before the empty conflict joins the lines around it.
+            Focus(window, view, 1);
+            Chord(window, Key.Delete, RawInputModifiers.None);
+            (view.Result.Text == "ab\n").Test().BeTrue();
+            (view.Session.Result == view.Result.Text).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            view.Session.Regions[^1].Status.Test().Be(MergeRegionStatus.Pending);
+            RegionsAreWholeLines(view);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void ReplacingASelectionAcrossAnEmptyConflictLeavesItPending()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\n", "a\n", "a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "b\n", "b\n", "b\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "end\n", "end\n", "end\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            // The selection runs from the end of "a" over the conflict's place to the end of "b"; typing replaces it.
+            Focus(window, view, 1);
+            view.Result.Select(1, 2);
+            window.KeyTextInput("X");
+            Frame(window);
+            (view.Result.Text == "aX\nend\n").Test().BeTrue();
+            (view.Session.Result == view.Result.Text).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            Index(view, state => state.Status == MergeRegionStatus.Pending).Test().Be(1);
+            view.Session.Regions[0].Status.Test().Be(MergeRegionStatus.Edited);
+            RegionsAreWholeLines(view);
+        }
+        finally { window.Close(); }
+    }
+
+    [Test]
+    public void RegionsThatMoveCountAsChangedEvenWhenTheirNumberStays()
+    {
+        static MergeModel Model(MergeRegionKind middle) => new([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\n", "a\n", "a\n"),
+            new MergeRegion(middle, "b\n", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "d\n", "d\n", "d\n")], MergeSourceMode.Exact);
+        var start = MergeSession.Start(Model(MergeRegionKind.Conflict));
+
+        // Decisions and typing inside one region keep every region where it was.
+        MergeEditorView.SameRegions(start, start.Take(1, MergeSide.Current)).Test().BeTrue();
+        MergeEditorView.SameRegions(start, start.Edit(1, 1, "typed\n")).Test().BeTrue();
+        // The same number of regions, but not the same regions, moves them.
+        MergeEditorView.SameRegions(start, MergeSession.Start(Model(MergeRegionKind.Both))).Test().BeFalse();
+        MergeEditorView.SameRegions(start, start.Edit(0, 1, "joined\n")).Test().BeFalse();
+    }
+
+    [AvaloniaTest]
     public void EachConflictedFileInfersItsOwnIndentation()
     {
         static MergeModel Indented(string indent) => new([
