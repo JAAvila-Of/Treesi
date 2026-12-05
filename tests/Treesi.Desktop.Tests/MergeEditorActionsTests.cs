@@ -653,6 +653,34 @@ public sealed class MergeEditorActionsTests
     }
 
     [AvaloniaTest]
+    public void BackspaceJoiningLinesAroundAnEmptyConflictLeavesItPending()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\n", "a\n", "a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "b\n", "b\n", "b\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            // The empty conflict sits between the lines; Backspace at the start of the line after it joins them.
+            Focus(window, view, view.Session.Spans[2].Start);
+            Chord(window, Key.Back, RawInputModifiers.None);
+            (view.Result.Text == "ab\n").Test().BeTrue();
+            (view.Session.Result == view.Result.Text).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            Counter(view).Test().Contain("1");
+            view.Session.Regions[^1].Status.Test().Be(MergeRegionStatus.Pending);
+            Part<DiffOverviewRuler>(view, "ResultRuler").Marks.Count(mark => mark.Tone == DiffTone.Conflict).Test().Be(1);
+            RegionsAreWholeLines(view);
+            // Undo brings the lines back apart.
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            (view.Result.Text == "a\nb\n").Test().BeTrue();
+            view.Session.Regions.Count.Test().Be(3);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public void TypingAtAConflictWithoutRowsResolvesIt()
     {
         // Both sides added a line at the same place, once inside the file and once at its end: neither conflict has rows.

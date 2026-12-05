@@ -354,4 +354,39 @@ public sealed class MergeSessionTests
     private static string Statuses(MergeSession session) => string.Join(",", session.Regions.Select(region => region.Status));
 
     private static MergeRegion Unchanged(string text) => new(MergeRegionKind.Unchanged, text, text, text);
+
+    private static MergeModel EmptyConflict(string lineBreak = "\n") => new([
+        Unchanged("a" + lineBreak),
+        new MergeRegion(MergeRegionKind.Conflict, "", "c" + lineBreak, "i" + lineBreak),
+        Unchanged("b" + lineBreak)], MergeSourceMode.Exact);
+
+    [Test]
+    public void JoiningLinesAroundAnEmptyPendingConflictKeepsItPending()
+    {
+        var session = MergeSession.Start(EmptyConflict()).Edit(0, 2, "ab\n");
+        Statuses(session).Test().Be("Edited,Pending");
+        session.Regions[1].Text.Test().Be("");
+        session.UnresolvedConflicts.Test().Be(1);
+        string.Equals(session.Result, "ab\n", StringComparison.Ordinal).Test().BeTrue();
+    }
+
+    [Test]
+    public void TypingIntoAnEmptyConflictStillResolvesIt() =>
+        MergeSession.Start(EmptyConflict()).Edit(1, 1, "typed\n").UnresolvedConflicts.Test().Be(0);
+
+    [Test]
+    public void DecidedEmptyConflictsStillCollapse()
+    {
+        var session = MergeSession.Start(EmptyConflict()).Discard(1, MergeSide.Current).Discard(1, MergeSide.Incoming).Edit(0, 2, "ab\n");
+        session.Regions.Count.Test().Be(1);
+        session.Regions[0].Status.Test().Be(MergeRegionStatus.Edited);
+    }
+
+    [TestCase("\n")]
+    [TestCase("\r\n")]
+    public void TakeAfterAnUnterminatedLineStartsOnItsOwnLine(string lineBreak)
+    {
+        var session = MergeSession.Start(EmptyConflict(lineBreak)).Edit(0, 2, "ab").Take(1, MergeSide.Current);
+        string.Equals(session.Result, "ab" + lineBreak + "c" + lineBreak, StringComparison.Ordinal).Test().BeTrue();
+    }
 }

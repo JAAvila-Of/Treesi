@@ -11,7 +11,7 @@ public enum MergeSide { Current, Incoming }
 /// <see cref="Reverted"/>; conflicts are <see cref="Pending"/> until each side is taken or discarded
 /// (<see cref="Resolved"/>) or a word merge settles them (<see cref="AutoResolved"/>). A pending conflict may already
 /// show a side taken while the other side waits for a decision. Hand-edited regions are <see cref="Edited"/> and count
-/// as resolved.
+/// as resolved, except that an empty pending conflict stays pending when an edit joins the lines around it.
 /// </summary>
 public enum MergeRegionStatus { Unchanged, Applied, Reverted, Pending, Resolved, AutoResolved, Edited }
 
@@ -98,7 +98,7 @@ public sealed class MergeSession
         {
             if (state.Taken.Contains(side)) return this;
             var taken = (state.Status == MergeRegionStatus.AutoResolved ? [] : state.Taken).Append(side).ToArray();
-            return Replace(region, Decided(state.Region, taken, state.Discarded.Where(other => other != side).ToArray()));
+            return Replace(region, Decided(region, taken, state.Discarded.Where(other => other != side).ToArray()));
         }
         return state.Status == MergeRegionStatus.Reverted && Touches(state.Region.Kind, side) ? Replace(region, Applied(state.Region)) : this;
     }
@@ -116,7 +116,7 @@ public sealed class MergeSession
             if (state.Status != MergeRegionStatus.AutoResolved && state.Discarded.Contains(side)) return this;
             var discarded = (state.Status == MergeRegionStatus.AutoResolved ? [] : state.Discarded).Append(side).ToArray();
             var taken = state.Status == MergeRegionStatus.AutoResolved ? [] : state.Taken.Where(other => other != side).ToArray();
-            return Replace(region, Decided(state.Region, taken, discarded));
+            return Replace(region, Decided(region, taken, discarded));
         }
         return state.Status == MergeRegionStatus.Applied && Touches(state.Region.Kind, side) ? Replace(region, Reverted(state.Region)) : this;
     }
@@ -167,7 +167,9 @@ public sealed class MergeSession
     /// <see cref="MergeRegionKind.Conflict"/> when any of them was a conflict, so conflict counters keep counting it;
     /// <see cref="MergeRegionKind.Unchanged"/> only when all of them were unchanged; and otherwise the first changed
     /// region's kind, so an edit that joins a change to the text around it still counts and shows as a change. Only
-    /// the status says it was edited by hand.
+    /// the status says it was edited by hand. When the range covers several regions, the empty pending conflicts in it
+    /// are not part of the edit: they stay pending, unchanged, right after the edited region, because joining the lines
+    /// around a conflict says nothing about it. Typing into an empty conflict, a range of just that region, resolves it.
     /// </summary>
     public MergeSession Edit(int firstRegion, int lastRegion, string text)
     {
@@ -175,7 +177,11 @@ public sealed class MergeSession
         ArgumentOutOfRangeException.ThrowIfNegative(firstRegion);
         ArgumentOutOfRangeException.ThrowIfLessThan(lastRegion, firstRegion);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lastRegion, Regions.Count);
-        var collapsed = Regions.Skip(firstRegion).Take(lastRegion - firstRegion + 1).Select(state => state.Region).ToArray();
+        var covered = Regions.Skip(firstRegion).Take(lastRegion - firstRegion + 1).ToArray();
+        var kept = covered.Length > 1 ? covered.Where(IsEmptyPending).ToArray() : [];
+        // A range of only empty conflicts has no text to join, so it collapses like any other.
+        if (kept.Length == covered.Length) kept = [];
+        var collapsed = covered.Where(state => !kept.Contains(state)).Select(state => state.Region).ToArray();
         var kind = collapsed.Any(region => region.Kind == MergeRegionKind.Conflict)
             ? MergeRegionKind.Conflict
             : collapsed.Select(region => region.Kind).FirstOrDefault(found => found != MergeRegionKind.Unchanged);
@@ -184,9 +190,10 @@ public sealed class MergeSession
             string.Concat(collapsed.Select(part => part.Current)),
             string.Concat(collapsed.Select(part => part.Incoming)));
 
-        var regions = new List<MergeRegionState>(Regions.Count - collapsed.Length + 1);
+        var regions = new List<MergeRegionState>(Regions.Count - collapsed.Length + 1 + kept.Length);
         regions.AddRange(Regions.Take(firstRegion));
         regions.Add(new MergeRegionState(region, MergeRegionStatus.Edited, [], [], text));
+        regions.AddRange(kept);
         regions.AddRange(Regions.Skip(lastRegion + 1));
         return new MergeSession(_model, regions);
     }
@@ -223,11 +230,18 @@ public sealed class MergeSession
 
     // A conflict after a take or discard: the taken sides in order, or the base when none is taken. It is resolved
     // only when every side is taken or discarded, so a side nobody looked at is never settled by a click on the other.
-    private MergeRegionState Decided(MergeRegion region, MergeSide[] taken, MergeSide[] discarded)
+    // A conflict after an unterminated line (a hand edit can leave one) starts on its own line, never joining it.
+    private MergeRegionState Decided(int index, MergeSide[] taken, MergeSide[] discarded)
     {
+        var region = Regions[index].Region;
         var status = taken.Length + discarded.Length == 2 ? MergeRegionStatus.Resolved : MergeRegionStatus.Pending;
-        return new MergeRegionState(region, status, taken, discarded, taken.Length > 0 ? JoinSides(region, taken) : region.Base);
+        var text = taken.Length > 0 ? JoinSides(region, taken) : region.Base;
+        if (text.Length > 0 && index > 0 && Regions[index - 1].Text is { Length: > 0 } before && before[^1] != '\n')
+            text = LineBreak(region) + text;
+        return new MergeRegionState(region, status, taken, discarded, text);
     }
+
+    private static bool IsEmptyPending(MergeRegionState state) => state.Status == MergeRegionStatus.Pending && state.Text.Length == 0;
 
     // The taken sides' texts in order. A side whose last line has no line break (the end of the file) gets one before
     // the next side, so taking both never joins two lines.
