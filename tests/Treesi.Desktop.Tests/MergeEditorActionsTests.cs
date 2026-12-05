@@ -241,8 +241,9 @@ public sealed class MergeEditorActionsTests
     [AvaloniaTest]
     public async Task UpdateToolbarNeverComputesWordMerges()
     {
-        var big = string.Join(' ', Enumerable.Range(0, 4000).Select(i => "w" + i));
-        var model = new MergeModel([new MergeRegion(MergeRegionKind.Conflict, big + "\n", big + " a\n", "b " + big + "\n")], MergeSourceMode.Exact);
+        string Words(int changed, string word) => string.Join(' ', Enumerable.Range(0, 1900).Select(i => i == changed ? word : "w" + i));
+        var big = Words(-1, "");
+        var model = new MergeModel([new MergeRegion(MergeRegionKind.Conflict, big + "\n", Words(100, "ours") + "\n", Words(1500, "theirs") + "\n")], MergeSourceMode.Exact);
         var gate = new TaskCompletionSource();
         MergeEditorView.SimpleWorkGate = () => gate.Task;
         Window? window = null;
@@ -252,10 +253,106 @@ public sealed class MergeEditorActionsTests
             (window, view) = Standalone(model);
             view.PendingSimpleCheck.IsCompleted.Test().BeFalse();
             Part<TextBlock>(view, "MergeCounter").Text.Test().Be("0 changes · 1 conflict");
+            // Counting on the interface thread would settle the wand before the held background work.
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            wand.IsEnabled.Test().BeFalse();
+            ToolTip.GetTip(wand).Test().Be("Checking for simple conflicts…");
             MergeEditorView.SimpleWorkGate = null; gate.SetResult();
             await view.PendingSimpleCheck;
+            // Both sides changed different words, so the conflict is simple once the check lands.
+            wand.IsEnabled.Test().BeTrue();
         }
         finally { MergeEditorView.SimpleWorkGate = null; gate.TrySetResult(); window?.Close(); }
+    }
+
+    // Hands out one gate per background run, in the order the runs start.
+    private sealed class Gates
+    {
+        private readonly List<TaskCompletionSource> _gates = [];
+        public Gates() => MergeEditorView.SimpleWorkGate = () =>
+        {
+            var gate = new TaskCompletionSource();
+            lock (_gates) _gates.Add(gate);
+            return gate.Task;
+        };
+
+        // A run cancelled before it starts never asks for a gate, so tests wait for the one they mean to hold.
+        public Task Started(int count) =>
+            Task.Run(() => SpinWait.SpinUntil(() => { lock (_gates) return _gates.Count >= count; }, 5000));
+
+        public async Task Release(int index)
+        {
+            await Started(index + 1);
+            lock (_gates) _gates[index].SetResult();
+        }
+
+        public void ReleaseAll()
+        {
+            MergeEditorView.SimpleWorkGate = null;
+            lock (_gates) foreach (var gate in _gates) gate.TrySetResult();
+        }
+    }
+
+    [AvaloniaTest]
+    public async Task StaleCheckAfterTypingDoesNotSettleTheWand()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        Gates? gates = null;
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            await view.PendingSimpleCheck;
+            gates = new Gates();
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            view.Show(view.Model!, MergeSession.Start(view.Model!.Model));
+            var stale = view.PendingSimpleCheck;
+            await gates.Started(1);
+            Type(window, view, view.Session.Spans[Conflicts(view)[0]].Start + 4, "x");
+            var current = view.PendingSimpleCheck;
+            await gates.Release(0);
+            await stale;
+            current.IsCompleted.Test().BeFalse();
+            wand.IsEnabled.Test().BeFalse();
+            ToolTip.GetTip(wand).Test().Be("Checking for simple conflicts…");
+            await gates.Release(1);
+            await current;
+            ToolTip.GetTip(wand).Test().NotBe("Checking for simple conflicts…");
+        }
+        finally { gates?.ReleaseAll(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task StaleCheckAfterShowingAnotherConflictDoesNotSettleTheWand()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        Gates? gates = null;
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            await view.PendingSimpleCheck;
+            gates = new Gates();
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            var model = view.Model!;
+            view.Show(model, MergeSession.Start(model.Model));
+            var stale = view.PendingSimpleCheck;
+            await gates.Started(1);
+            view.Clear();
+            view.Show(model, MergeSession.Start(model.Model));
+            var current = view.PendingSimpleCheck;
+            await gates.Release(0);
+            await stale;
+            wand.IsEnabled.Test().BeFalse();
+            ToolTip.GetTip(wand).Test().Be("Checking for simple conflicts…");
+            await gates.Release(1);
+            await current;
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+        }
+        finally { gates?.ReleaseAll(); window.Close(); }
     }
 
     [AvaloniaTest]

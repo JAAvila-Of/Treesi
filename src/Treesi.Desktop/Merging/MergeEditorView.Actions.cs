@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -138,7 +139,7 @@ public sealed partial class MergeEditorView
         ReapplyCurrentButton.Click += (_, _) => Apply(_session.Reapply(MergeSide.Current));
         ReapplyBothButton.Click += (_, _) => Apply(_session.Reapply(null));
         ReapplyIncomingButton.Click += (_, _) => Apply(_session.Reapply(MergeSide.Incoming));
-        ResolveSimpleButton.Click += (_, _) => PendingResolveSimple = ResolveSimpleAsync();
+        ResolveSimpleButton.Click += (_, _) => PendingResolveSimple = Surface(ResolveSimpleAsync());
         AcceptCurrentButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Current); };
         AcceptIncomingButton.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Incoming); };
         AcceptCurrentItem.Click += (_, _) => { if (CanAccept) AcceptRequested?.Invoke(this, MergeSide.Current); };
@@ -640,7 +641,7 @@ public sealed partial class MergeEditorView
         var session = _session;
         var cancellation = _simpleChecking = new CancellationTokenSource();
         var token = cancellation.Token;
-        PendingSimpleCheck = Check();
+        PendingSimpleCheck = Surface(Check());
 
         async Task Check()
         {
@@ -657,11 +658,23 @@ public sealed partial class MergeEditorView
 #pragma warning disable CA1031 // A word merge that fails on unusual text means no simple conflicts, not a wand stuck waiting.
             catch (Exception) { count = 0; }
 #pragma warning restore CA1031
-            if (token.IsCancellationRequested || !ReferenceEquals(session, _session)) return;
+            // A result for a session that is no longer shown is dropped; UpdateToolbar shows the wand as checking until
+            // the shown session's own result lands.
+            if (!ReferenceEquals(session, _session)) return;
             _simpleSession = session;
             _simpleCount = count;
             UpdateToolbar();
         }
+    }
+
+    // Nothing awaits these tasks, so a failure after the background part (applying the result) is rethrown on the
+    // interface thread, where it surfaced before the work moved off it.
+    private static Task Surface(Task task)
+    {
+        _ = task.ContinueWith(
+            finished => Dispatcher.UIThread.Post(() => ExceptionDispatchInfo.Capture(finished.Exception!.GetBaseException()).Throw()),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        return task;
     }
 
     // The click computes off the interface thread; a result for a session that was edited meanwhile is dropped.
