@@ -177,8 +177,9 @@ public sealed partial class MainWindow
 
     // One count request stays within what the merge service takes; files past it keep the plain conflict mark.
     private const int ConflictTallyLimit = 2000;
-    // Each conflicted file's count as the merge editor shows it, for the working tree at _conflictCountRoot; null while unknown.
-    private readonly Dictionary<string, int?> _conflictCounts = new(StringComparer.Ordinal);
+    // Each conflicted file's count as the merge editor shows it, for the working tree at _conflictCountRoot, with the conflict
+    // state the last count was read from; null while unknown.
+    private readonly Dictionary<string, (int? Count, ConflictFingerprint? Fingerprint)> _conflictCounts = new(StringComparer.Ordinal);
     private string? _conflictCountRoot;
     private CancellationTokenSource? _conflictTally;
 
@@ -190,7 +191,7 @@ public sealed partial class MainWindow
 
     /// <summary>The count a new list item for <paramref name="change"/> starts from: the last one known for its path.</summary>
     private int? ConflictCountFor(FileChange change) =>
-        change.IsConflicted && ListShowsConflictCounts && _conflictCounts.TryGetValue(change.Path, out var count) ? count : null;
+        change.IsConflicted && ListShowsConflictCounts && _conflictCounts.TryGetValue(change.Path, out var known) ? known.Count : null;
 
     private void ShowConflictCounts()
     {
@@ -254,19 +255,25 @@ public sealed partial class MainWindow
         foreach (var tally in tallies) counted[tally.Path] = tally;
         var drafts = MergeDrafts;
         foreach (var path in paths)
-            _conflictCounts[path] = !counted.TryGetValue(path, out var tally) ? null
-                : drafts.TryGetDraft(root, path, out var draft) && draft.Model.Fingerprint == tally.Fingerprint && draft.History.Current is { } pending
+            _conflictCounts[path] = !counted.TryGetValue(path, out var tally) ? (null, null)
+                : (drafts.TryGetDraft(root, path, out var draft) && draft.Model.Fingerprint == tally.Fingerprint && draft.History.Current is { } pending
                     ? pending.UnresolvedConflicts
-                    : tally.Conflicts;
+                    : tally.Conflicts, tally.Fingerprint);
         ShowConflictCounts();
     }
 
-    /// <summary>The list follows the conflict shown in the merge editor as it is decided, edited, undone or redone.</summary>
+    /// <summary>
+    /// The list follows the conflict shown in the merge editor as it is decided, edited, undone or redone, while the draft
+    /// is on the conflict the file holds, by the same rule as the count: the last count's conflict state, or before any
+    /// count, no change outside Treesi. A draft the file has moved away from keeps the file's own count.
+    /// </summary>
     private void FollowShownConflict(MergeSession session)
     {
         if (_mergeEditor.Model is not { } model || _conflictRoot is not { } root || !SessionRootComparer.Equals(root, _conflictCountRoot) ||
             !ListShowsConflictCounts) return;
-        _conflictCounts[model.Path] = session.UnresolvedConflicts;
+        var known = _conflictCounts.GetValueOrDefault(model.Path);
+        if (known.Fingerprint is { } latest ? latest != model.Fingerprint : _mergeEditor.OutsideChange) return;
+        _conflictCounts[model.Path] = (session.UnresolvedConflicts, known.Fingerprint);
         foreach (var item in _files.FileItems)
             if (item.Path == model.Path) item.ConflictCount = ConflictCountFor(item.Change);
     }

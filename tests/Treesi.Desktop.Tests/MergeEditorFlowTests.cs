@@ -770,6 +770,43 @@ public sealed class MergeEditorFlowTests
     }
 
     [AvaloniaTest]
+    public async Task ConflictBadgeKeepsTheFilesCountWhileTheDraftIsStale()
+    {
+        using var repo = TwoFilePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var conflicts = Conflicts(view);
+            void Settle(int region)
+            {
+                for (var step = 0; step < view.Session.Regions.Count && view.Target != region; step++) view.Navigate(1);
+                view.TakeCurrentRegion(MergeSide.Current).Test().BeTrue();
+                view.TakeCurrentRegion(MergeSide.Incoming).Test().BeTrue();
+            }
+            Settle(conflicts[0]);
+            Item(window, OrdersPath).ConflictCount.Test().Be(2);
+
+            // The file is resolved outside Treesi: the draft stays with the notice, and the list counts the file as it is.
+            repo.Write(OrdersPath, OrdersCurrent);
+            await Refresh(window);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            view.OutsideChange.Test().BeTrue();
+            Item(window, OrdersPath).ConflictCount.Test().Be(0);
+
+            // Deciding in the stale draft does not bring its count back to the list.
+            Settle(conflicts[1]);
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            Item(window, OrdersPath).ConflictCount.Test().Be(0);
+            view.Step(redo: false);
+            Item(window, OrdersPath).ConflictCount.Test().Be(0);
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task AConflictCountThatFailsUnexpectedlySurfaces()
     {
         using var repo = TwoFilePlayground();
