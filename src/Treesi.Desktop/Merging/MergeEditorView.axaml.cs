@@ -85,6 +85,7 @@ public sealed partial class MergeEditorView : UserControl
         };
         ApplyLayout();
         InitializeActions();
+        TrackFindPane();
     }
 
     /// <summary>The decisions shown, from which the result text was built.</summary>

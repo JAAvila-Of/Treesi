@@ -459,6 +459,108 @@ public sealed class MergeEditorViewTests
     }
 
     [AvaloniaTest]
+    public async Task FindStartsInTheResult()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            Selected(view.Result).Test().Be("Total(");
+            view.CurrentSide.SelectionLength.Test().Be(0);
+            view.IncomingSide.SelectionLength.Test().Be(0);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindMovesAcrossPanesAndWraps()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            // The term occurs once in each pane, in any letter case.
+            foreach (var pane in new[] { view.Result, view.IncomingSide, view.CurrentSide, view.Result })
+            {
+                view.Find("total(", backwards: false).Test().BeTrue();
+                Selected(pane).Test().Be("Total(");
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindBackwards()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            foreach (var pane in new TextEditor[] { view.CurrentSide, view.IncomingSide, view.Result, view.CurrentSide })
+            {
+                view.Find("Total(", backwards: true).Test().BeTrue();
+                Selected(pane).Test().Be("Total(");
+            }
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindUnfoldsAFoldedSide()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Result.Text.Contains("{_discount:P0}", StringComparison.Ordinal).Test().BeFalse();
+            view.CurrentSide.Text.Contains("{_discount:P0}", StringComparison.Ordinal).Test().BeFalse();
+            view.Fold(MergeSide.Incoming, true);
+            view.IncomingFolded.Test().BeTrue();
+            view.Find("{_discount:P0}", backwards: false).Test().BeTrue();
+            view.IncomingFolded.Test().BeFalse();
+            Selected(view.IncomingSide).Test().Be("{_discount:P0}");
+            view.Find("no such text anywhere", backwards: false).Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindLeavesTheResultUnchanged()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Navigate(1);
+            var session = view.Session;
+            var text = view.Result.Text;
+            var undo = view.History.CanUndo;
+            var redo = view.History.CanRedo;
+            for (var step = 0; step < 4; step++) view.Find("Total(", backwards: step % 2 == 1).Test().BeTrue();
+            view.Find("no such text anywhere", backwards: false).Test().BeFalse();
+            view.Session.Test().BeSameAs(session);
+            (view.Result.Text == text).Test().BeTrue();
+            view.History.CanUndo.Test().Be(undo);
+            view.History.CanRedo.Test().Be(redo);
+            view.History.Current.Test().BeSameAs(session);
+        }
+        finally { window.Close(); }
+    }
+
+    private static string Selected(TextEditor editor) => editor.SelectedText;
+
+    [AvaloniaTest]
     public async Task CompactWidthStartsWithSidesFolded()
     {
         using var repo = Playground();

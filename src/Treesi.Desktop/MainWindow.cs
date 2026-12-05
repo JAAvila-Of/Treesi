@@ -550,6 +550,11 @@ public sealed partial class MainWindow : Window
     {
         var term = _search.Text;
         if (string.IsNullOrEmpty(term)) { _search.Focus(); return; }
+        if (MergeEditorShown)
+        {
+            _status.Text = _mergeEditor.Find(term, backwards) ? "Match selected in merge" : "Text not found in the merge";
+            return;
+        }
         if (_currentDiff is null) { _status.Text = "There is no text diff to search"; return; }
         var editor = ActiveEditor;
         var text = editor.Text;

@@ -1,3 +1,4 @@
+using Avalonia.Automation;
 using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -307,7 +308,9 @@ public sealed partial class MainWindow
         ClearDiffWorkspace();
         _decoration.Clear();
         _diff.IsVisible = false; _emptyState.IsVisible = false; _diffLabel.IsVisible = false;
-        _search.IsEnabled = _findNext.IsEnabled = false;
+        _search.IsEnabled = _findNext.IsEnabled = true;
+        _search.PlaceholderText = "Find in merge…";
+        AutomationProperties.SetName(_search, "Find text in the merge editor");
         _added.Text = "+0"; _removed.Text = "−0";
         _motion.Stop();
         var drafts = MergeDrafts;
@@ -343,6 +346,8 @@ public sealed partial class MainWindow
         _conflictModel = null; _conflictDrafts = null; _conflictRoot = null;
         _mergeEditor.IsVisible = false;
         _mergeEditor.Clear();
+        _search.PlaceholderText = "Find in diff…";
+        AutomationProperties.SetName(_search, "Find text in diff");
         ShowDiffNavigation(true);
         UpdateRecentDiffModeVisibility();
     }

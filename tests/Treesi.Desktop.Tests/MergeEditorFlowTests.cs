@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -211,6 +212,48 @@ public sealed class MergeEditorFlowTests
             }
             finally { window.Close(); }
         }
+    }
+
+    [AvaloniaTest]
+    public async Task CtrlFFindsInsideTheMergeEditor()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var search = Get<TextBox>(window, "DiffSearch");
+            var status = Get<TextBlock>(window, "OperationStatus");
+            search.IsEnabled.Test().BeTrue();
+            Get<Button>(window, "FindNextButton").IsEnabled.Test().BeTrue();
+            search.PlaceholderText.Test().Be("Find in merge…");
+            AutomationProperties.GetName(search).Test().Be("Find text in the merge editor");
+
+            await Press(window, Key.F, RawInputModifiers.Control);
+            search.IsKeyboardFocusWithin.Test().BeTrue();
+            search.Text = "Total(";
+            await Press(window, Key.Enter);
+            view.Result.SelectedText.Test().Be("Total(");
+            status.Text.Test().Be("Match selected in merge");
+
+            search.Focus();
+            search.Text = "no such text anywhere";
+            await Press(window, Key.Enter);
+            status.Text.Test().Be("Text not found in the merge");
+
+            // Leaving the editor gives the field back to the diff.
+            // A live refresh waits while text is selected in the result, so the match is released first.
+            view.Result.TextArea.ClearSelection();
+            repo.Write(OrdersPath, OrdersIncoming);
+            repo.Git("add", "--", OrdersPath);
+            await Refresh(window);
+            await Settled(window);
+            view.IsVisible.Test().BeFalse();
+            search.PlaceholderText.Test().Be("Find in diff…");
+            AutomationProperties.GetName(search).Test().Be("Find text in diff");
+        }
+        finally { await Settled(window); window.Close(); }
     }
 
     [AvaloniaTest]
