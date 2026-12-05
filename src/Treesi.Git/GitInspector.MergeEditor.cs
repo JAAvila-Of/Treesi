@@ -79,14 +79,18 @@ public sealed partial class GitInspector
         };
     }
 
+    // A caller that already read the conflict's state (a validated path) passes it as `known`, so it is not read again.
     private async Task<ConflictModel?> ReadConflictModelCoreAsync(string root, string path, CancellationToken token, string? gitDirectory = null,
-        RepositoryWriteTarget? target = null)
+        RepositoryWriteTarget? target = null, ConflictState? known = null)
     {
-        path = ValidateWritePath(root, path);
-        ConflictState? state;
-        // Fingerprinting hashes the working file through Git, which fails while another program holds the file open.
-        try { state = await ReadConflictEntriesAsync(root, path, token, gitDirectory); }
-        catch (InspectionException error) when (error.Code == "git_failed" && !CanOpenForReading(Path.Combine(root, path))) { return null; }
+        var state = known;
+        if (state is null)
+        {
+            path = ValidateWritePath(root, path);
+            // Fingerprinting hashes the working file through Git, which fails while another program holds the file open.
+            try { state = await ReadConflictEntriesAsync(root, path, token, gitDirectory); }
+            catch (InspectionException error) when (error.Code == "git_failed" && !CanOpenForReading(Path.Combine(root, path))) { return null; }
+        }
         if (state is null || state.Base is { Mode: var mode } && !IsRegularFile(mode)) return null;
         // A working file too large for the editor goes back to the previous comparison before any merge work starts.
         var full = Path.Combine(root, path);

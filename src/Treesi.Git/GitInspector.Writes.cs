@@ -104,10 +104,7 @@ public sealed partial class GitInspector : IRepositoryWriter
         try
         {
             var snapshot = await OpenForHistoryAsync(target.Root, token).ConfigureAwait(false);
-            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapshot.Root));
-            if (!string.Equals(root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.Root)),
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                throw new InspectionException("repository_changed", "The selected working folder changed. Reopen it before writing.");
+            var root = VerifyWriteRoot(snapshot.Root, target);
             // These reads do not depend on one another, so Git answers them side by side; the checks below still run in the
             // same order and raise the same first error.
             var gitDirectoryRead = RunAsync(root, ["rev-parse", "--absolute-git-dir"], token);
@@ -143,12 +140,49 @@ public sealed partial class GitInspector : IRepositoryWriter
         VerifyWriteHead(await branch, await revision, target);
     }
 
-    private static void VerifyWriteHead(GitResult branch, GitResult revision, RepositoryWriteTarget target)
+    // The checks a write scope makes before a read, without taking the write gate: the working tree, its configuration and
+    // the checked-out branch and commit. One Git process names the root, the Git directory, HEAD's commit and its branch.
+    private async Task<(string Root, string GitDirectory)> OpenReadScopeAsync(RepositoryWriteTarget target, CancellationToken token)
     {
-        if ((branch.ExitCode == 0 ? branch.Output.TrimEnd('\r', '\n') : null) != target.Branch ||
-            (revision.ExitCode == 0 ? revision.Output.TrimEnd('\r', '\n') : null) != target.Revision)
-            throw new InspectionException("repository_changed", "The checked-out revision changed. Refresh before trying again.");
+        var directory = Path.GetFullPath(target.Root);
+        if (!Directory.Exists(directory)) throw new InspectionException("path_not_found", "The selected path does not exist.");
+        // The final `--` keeps a working file called HEAD from making the revision ambiguous; Git echoes it back.
+        var read = await _git.RunAsync(directory, ["rev-parse", "--show-toplevel", "--absolute-git-dir", "HEAD", "--symbolic-full-name", "HEAD", "--"],
+            token).ConfigureAwait(false);
+        var lines = read.Output.TrimEnd('\r', '\n').Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
+        if (read.ExitCode != 0 || lines.Length != 5 || lines[0].Length == 0 || lines[4] != "--")
+        {
+            // The full open names what is wrong with the folder; a folder that opens has an unborn or unreadable HEAD.
+            await OpenForHistoryAsync(target.Root, token).ConfigureAwait(false);
+            throw HeadChanged();
+        }
+        var root = VerifyWriteRoot(lines[0], target);
+        await CheckConfigurationAsync(root, token).ConfigureAwait(false);
+        // A detached HEAD has no symbolic name and reads back as HEAD itself.
+        VerifyWriteHead(lines[3] == "HEAD" ? null : lines[3], lines[2], target);
+        return (root, lines[1]);
     }
+
+    private static string VerifyWriteRoot(string discovered, RepositoryWriteTarget target)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(discovered));
+        if (!string.Equals(root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.Root)),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InspectionException("repository_changed", "The selected working folder changed. Reopen it before writing.");
+        return root;
+    }
+
+    private static void VerifyWriteHead(GitResult branch, GitResult revision, RepositoryWriteTarget target) =>
+        VerifyWriteHead(branch.ExitCode == 0 ? branch.Output.TrimEnd('\r', '\n') : null,
+            revision.ExitCode == 0 ? revision.Output.TrimEnd('\r', '\n') : null, target);
+
+    private static void VerifyWriteHead(string? branch, string? revision, RepositoryWriteTarget target)
+    {
+        if (branch != target.Branch || revision != target.Revision) throw HeadChanged();
+    }
+
+    private static InspectionException HeadChanged() =>
+        new("repository_changed", "The checked-out revision changed. Refresh before trying again.");
 
     private async Task<CommitDraft> ReadStagedIndexAsync(string root, CancellationToken token)
     {

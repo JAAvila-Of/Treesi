@@ -157,36 +157,56 @@ public sealed partial class GitInspector : IRepositoryMerge
     private async Task<ConflictState?> ReadConflictEntriesAsync(string root, string path, CancellationToken token, string? gitDirectory = null)
     {
         gitDirectory ??= (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
-        var operation = await ReadOperationKindAsync(root, gitDirectory, token);
-        var headName = operation switch
-        {
-            RepositoryOperationKind.Merge => "MERGE_HEAD",
-            RepositoryOperationKind.Rebase => "REBASE_HEAD",
-            RepositoryOperationKind.CherryPick => "CHERRY_PICK_HEAD",
-            RepositoryOperationKind.Revert => "REVERT_HEAD",
-            _ => throw new InspectionException("merge_changed", "There is no active merge, rebase, cherry-pick or revert to resolve.")
-        };
+        var operation = await ReadConflictOperationAsync(root, gitDirectory, token);
         // The operation's head, the index entries and the working file's hash are independent reads, so Git answers them
         // side by side; they are still judged in this order.
-        var headRead = ReadOperationHeadAsync(root, headName, token, gitDirectory);
+        var headRead = ReadIncomingHeadAsync(root, operation, gitDirectory, token);
         var entriesRead = RunAsync(root, ["ls-files", "-u", "-z", "--", path], token);
         // A link in the working tree is only hashed once the entries are known to be regular files: it may point at a
         // device or a pipe that would keep Git reading.
         var full = Path.Combine(root, path);
         var workingRead = File.Exists(full) && !IsLink(full) ? RunAsync(root, ["hash-object", "--no-filters", "--", path], token) : null;
         await Settled(workingRead is null ? [headRead, entriesRead] : [headRead, entriesRead, workingRead]);
-        string? head;
-        try { head = await headRead; }
-        catch (InspectionException error) when (error.Code == "unsupported_merge" && operation != RepositoryOperationKind.Merge) { head = null; }
-        if (head is null)
-        {
-            if (operation == RepositoryOperationKind.Merge) throw new InspectionException("merge_changed", "There is no active merge to resolve.");
-            // An am-based rebase can stop without REBASE_HEAD; without an incoming commit there is nothing to fingerprint.
-            return null;
-        }
+        if (await headRead is not { } head) return null;
         var entries = await entriesRead;
+        var (@base, current, incoming) = ParseConflictVersions(path, entries.Output);
+        if (current is null || incoming is null || !File.Exists(full)) return null;
+        var working = (await (workingRead ?? RunAsync(root, ["hash-object", "--no-filters", "--", path], token))).Output.Trim();
+        return new(new ConflictFingerprint(head, entries.Output, working), operation, @base, current, incoming);
+    }
+
+    // The operation whose conflicts are being resolved.
+    private async Task<RepositoryOperationKind> ReadConflictOperationAsync(string root, string gitDirectory, CancellationToken token) =>
+        await ReadOperationKindAsync(root, gitDirectory, token) switch
+        {
+            RepositoryOperationKind.None => throw new InspectionException("merge_changed", "There is no active merge, rebase, cherry-pick or revert to resolve."),
+            var kind => kind
+        };
+
+    // The commit the operation brings in, or null when a rebase, cherry-pick or revert does not name one usable.
+    private async Task<string?> ReadIncomingHeadAsync(string root, RepositoryOperationKind operation, string gitDirectory, CancellationToken token)
+    {
+        var name = operation switch
+        {
+            RepositoryOperationKind.Merge => "MERGE_HEAD",
+            RepositoryOperationKind.Rebase => "REBASE_HEAD",
+            RepositoryOperationKind.CherryPick => "CHERRY_PICK_HEAD",
+            _ => "REVERT_HEAD"
+        };
+        string? head;
+        try { head = await ReadOperationHeadAsync(root, name, token, gitDirectory); }
+        catch (InspectionException error) when (error.Code == "unsupported_merge" && operation != RepositoryOperationKind.Merge) { head = null; }
+        if (head is null && operation == RepositoryOperationKind.Merge) throw new InspectionException("merge_changed", "There is no active merge to resolve.");
+        // An am-based rebase can stop without REBASE_HEAD; without an incoming commit there is nothing to fingerprint.
+        return head;
+    }
+
+    // A file's versions among `ls-files -u -z` records. The base keeps whatever mode it has; the current and incoming sides
+    // count only as regular files.
+    private static (ConflictVersion? Base, ConflictVersion? Current, ConflictVersion? Incoming) ParseConflictVersions(string path, string entries)
+    {
         ConflictVersion? @base = null, current = null, incoming = null;
-        foreach (var entry in entries.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var entry in entries.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             var tab = entry.IndexOf('\t');
             if (tab < 0 || entry[(tab + 1)..] != path) continue;
@@ -197,9 +217,7 @@ public sealed partial class GitInspector : IRepositoryMerge
             if (fields[2] == "2") current = new(fields[0], fields[1]);
             if (fields[2] == "3") incoming = new(fields[0], fields[1]);
         }
-        if (current is null || incoming is null || !File.Exists(full)) return null;
-        var working = (await (workingRead ?? RunAsync(root, ["hash-object", "--no-filters", "--", path], token))).Output.Trim();
-        return new(new ConflictFingerprint(head, entries.Output, working), operation, @base, current, incoming);
+        return (@base, current, incoming);
     }
 
     private static bool IsRegularFile(string mode) => mode is "100644" or "100755";

@@ -7,6 +7,8 @@ public sealed record MergeDraft(string IncomingRevision, CommitDraft Index, int 
 /// <summary>What a conflict was read against: the operation's incoming commit, the file's unmerged index entries and its working bytes.</summary>
 public sealed record ConflictFingerprint(string OperationHead, string Index, string Working);
 public sealed record ConflictReview(FileDiff Diff, ConflictFingerprint Fingerprint);
+/// <summary>How many conflicts a conflicted file's merge model has, and the state that count was read from.</summary>
+public sealed record ConflictTally(string Path, ConflictFingerprint Fingerprint, int Conflicts);
 public enum ConflictSide { Current, Incoming }
 
 /// <summary>One side of a conflicted operation: a display label, the reference it came from (when known) and its commit.</summary>
@@ -33,6 +35,19 @@ public interface IRepositoryMerge
     async Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
         (await ReadConflictModelAsync(target, path, token))?.Fingerprint;
 
+    /// <summary>
+    /// Counts each file's conflicts as its merge model would. Files without a model (unsupported, binary, a missing side) are
+    /// left out. This default reads the models one by one; a provider can count the whole list in one pass.
+    /// </summary>
+    async Task<IReadOnlyList<ConflictTally>> CountConflictsAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token)
+    {
+        var tallies = new List<ConflictTally>();
+        foreach (var path in paths)
+            if (await ReadConflictModelAsync(target, path, token) is { } conflict)
+                tallies.Add(new(conflict.Path, conflict.Fingerprint, conflict.Model.ConflictCount));
+        return tallies;
+    }
+
     /// <summary>Writes <paramref name="result"/> to the conflicted file read as <paramref name="model"/> and marks it resolved.</summary>
     Task ApplyResolutionAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token);
     Task CommitMergeAsync(RepositoryWriteTarget target, MergeDraft draft, CancellationToken token);
@@ -41,6 +56,9 @@ public interface IRepositoryMerge
 
 public sealed class RepositoryMergeService(IRepositoryMerge repository)
 {
+    // A changed-file list can be long, but one count request must stay bounded.
+    private const int MaxTallyPaths = 2000;
+
     public Task<MergeDraft?> ReadAsync(RepositoryWriteTarget target, CancellationToken token = default)
     {
         Validate(target);
@@ -95,6 +113,16 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
         if (string.IsNullOrWhiteSpace(path) || path.Contains('\0'))
             throw new InspectionException("invalid_path", "Choose a conflicted repository file.");
         return repository.ReadConflictFingerprintAsync(target, path, token);
+    }
+
+    /// <summary>The conflict count each file's merge model would show, for a whole changed-file list at once.</summary>
+    public Task<IReadOnlyList<ConflictTally>> CountConflictsAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token = default)
+    {
+        ValidateResolution(target);
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count > MaxTallyPaths || paths.Any(path => string.IsNullOrWhiteSpace(path) || path.Length > 4096 || path.Contains('\0')))
+            throw new InspectionException("invalid_path", "Choose up to 2,000 conflicted repository files.");
+        return repository.CountConflictsAsync(target, paths, token);
     }
 
     public Task ApplyAsync(RepositoryWriteTarget target, ConflictModel model, string result, CancellationToken token = default)

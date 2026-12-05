@@ -442,6 +442,156 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task TalliesMatchTheEditorCount()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+
+        var tally = (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single();
+
+        tally.Path.Test().Be("Orders.cs");
+        tally.Conflicts.Test().Be(3);
+        (tally.Fingerprint == await merge.ReadConflictFingerprintAsync(target, "Orders.cs")).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task TalliesReuseUnchangedFiles()
+    {
+        using var fixture = Playground();
+        var calls = new List<string[]>();
+        var git = new GitInspector(arguments => { lock (calls) calls.Add([.. arguments]); return null; });
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var first = (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single();
+        lock (calls) calls.Clear();
+
+        var second = (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single();
+
+        (second == first).Test().BeTrue();
+        lock (calls)
+        {
+            calls.Any(call => call.Contains("merge-file")).Test().BeFalse();
+            calls.Any(call => call.Contains("cat-file")).Test().BeFalse();
+        }
+    }
+
+    [Test]
+    public async Task TalliesFollowOutsideEdits()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single().Conflicts.Test().Be(3);
+        var path = Path.Combine(fixture.Root, "Orders.cs");
+        var working = File.ReadAllText(path);
+        var open = working.IndexOf("<<<<<<< ", StringComparison.Ordinal);
+        var close = working.IndexOf('\n', working.IndexOf(">>>>>>> ", open, StringComparison.Ordinal)) + 1;
+        fixture.Write("Orders.cs", working[..open] + "        private readonly decimal _taxRate = 0.19m;\n" + working[close..]);
+
+        var tally = (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single();
+
+        var model = await merge.ReadConflictModelAsync(target, "Orders.cs");
+        tally.Conflicts.Test().Be(model!.Model.ConflictCount);
+        tally.Conflicts.Test().NotBe(3);
+        (tally.Fingerprint == model.Fingerprint).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task TalliesSkipUnsupportedFiles()
+    {
+        using var fixture = Merge(
+            f =>
+            {
+                f.Write("gone.txt", "one\ntwo\n");
+                WriteBytes(f, "binary.dat", [0x61, 0x00, 0x62, 0x0A]);
+                f.Write("text.txt", "one\ntwo\nthree\n");
+            },
+            f =>
+            {
+                f.Git("rm", "-q", "--", "gone.txt");
+                WriteBytes(f, "binary.dat", [0x61, 0x00, 0x69, 0x0A]);
+                f.Write("text.txt", "one\nincoming\nthree\n");
+            },
+            f =>
+            {
+                f.Write("gone.txt", "one\nchanged\n");
+                WriteBytes(f, "binary.dat", [0x61, 0x00, 0x63, 0x0A]);
+                f.Write("text.txt", "one\ncurrent\nthree\n");
+            });
+        var git = new GitInspector();
+        var target = await Target(git, fixture);
+        fixture.Git("ls-files", "-u", "--", "gone.txt").Test().NotBeNullOrEmpty();
+
+        var tallies = await new RepositoryMergeService(git).CountConflictsAsync(target, ["gone.txt", "binary.dat", "text.txt"]);
+
+        tallies.Select(tally => tally.Path).Test().BeEquivalentTo(new[] { "text.txt" });
+        tallies.Single().Conflicts.Test().Be(1);
+    }
+
+    [Test]
+    public async Task TalliesUseThreeGitProcessesForUnchangedFiles()
+    {
+        string[] names = ["One.txt", "Two.txt", "Three.txt", "Four.txt", "Five.txt"];
+        using var fixture = Merge(
+            f => { foreach (var name in names) f.Write(name, "one\ntwo\nthree\n"); },
+            f => { foreach (var name in names) f.Write(name, "one\nincoming\nthree\n"); },
+            f => { foreach (var name in names) f.Write(name, "one\ncurrent\nthree\n"); });
+        var calls = new List<string[]>();
+        var git = new GitInspector(arguments => { lock (calls) calls.Add([.. arguments]); return null; });
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        (await merge.CountConflictsAsync(target, names)).Count.Test().Be(5);
+        lock (calls) calls.Clear();
+
+        var tallies = await merge.CountConflictsAsync(target, names);
+
+        tallies.Select(tally => tally.Path).Test().BeEquivalentTo(names);
+        tallies.All(tally => tally.Conflicts == 1).Test().BeTrue();
+        lock (calls)
+        {
+            calls.Count(call => call.Contains("ls-files")).Test().Be(1);
+            calls.Count(call => call.Contains("hash-object")).Test().Be(1);
+            calls.Any(call => call.Contains("merge-file") || call.Contains("cat-file") || call.Contains("diff")).Test().BeFalse();
+            (calls.Count <= 5).Test().BeTrue();
+        }
+    }
+
+    [Test]
+    public async Task TallyFingerprintsKeepPathspecMatches()
+    {
+        using var fixture = Merge(
+            f => { f.Write("o[r]ders.txt", "one\ntwo\n"); f.Write("orders.txt", "one\ntwo\n"); },
+            f => { f.Write("o[r]ders.txt", "one\nincoming\n"); f.Write("orders.txt", "one\nincoming\n"); },
+            f => { f.Write("o[r]ders.txt", "one\ncurrent\n"); f.Write("orders.txt", "one\ncurrent\n"); });
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+
+        var tallies = await merge.CountConflictsAsync(target, ["o[r]ders.txt", "orders.txt"]);
+
+        tallies.Count.Test().Be(2);
+        foreach (var tally in tallies)
+            (tally.Fingerprint == await merge.ReadConflictFingerprintAsync(target, tally.Path)).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task TallyRequestsAreBounded()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+
+        await Reject(() => merge.CountConflictsAsync(target, [.. Enumerable.Repeat("Orders.cs", 2001)]), "invalid_path");
+        await Reject(() => merge.CountConflictsAsync(target, ["Orders.cs", " "]), "invalid_path");
+        await Reject(() => merge.CountConflictsAsync(target, ["../Orders.cs"]), "invalid_path");
+        (await merge.CountConflictsAsync(target, [.. Enumerable.Repeat("Orders.cs", 2000)])).Count.Test().Be(1);
+    }
+
+    [Test]
     public async Task BothAddedFilesStillReadExact()
     {
         using var fixture = Merge(f => f.Write("Keep.txt", "keep\n"), f => f.Write("New.cs", "incoming\nshared\n"),
