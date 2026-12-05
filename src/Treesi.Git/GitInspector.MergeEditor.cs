@@ -81,7 +81,16 @@ public sealed partial class GitInspector
 
     // A caller that already read the conflict's state (a validated path) passes it as `known`, so it is not read again.
     private async Task<ConflictModel?> ReadConflictModelCoreAsync(string root, string path, CancellationToken token, string? gitDirectory = null,
-        RepositoryWriteTarget? target = null, ConflictState? known = null)
+        RepositoryWriteTarget? target = null, ConflictState? known = null) =>
+        (await ReadConflictModelOutcomeAsync(root, path, token, gitDirectory, target, known)).Model;
+
+    // A model read's result, and whether it follows from the conflict's state alone. A result that does (a binary or
+    // non-UTF-8 version, a special side, a file too large) holds while the fingerprint does; one that came from a file
+    // held open or a Git failure may change on the next read.
+    private sealed record ConflictModelOutcome(ConflictModel? Model, bool Lasting);
+
+    private async Task<ConflictModelOutcome> ReadConflictModelOutcomeAsync(string root, string path, CancellationToken token, string? gitDirectory,
+        RepositoryWriteTarget? target, ConflictState? known)
     {
         var state = known;
         if (state is null)
@@ -89,12 +98,12 @@ public sealed partial class GitInspector
             path = ValidateWritePath(root, path);
             // Fingerprinting hashes the working file through Git, which fails while another program holds the file open.
             try { state = await ReadConflictEntriesAsync(root, path, token, gitDirectory); }
-            catch (InspectionException error) when (error.Code == "git_failed" && !CanOpenForReading(Path.Combine(root, path))) { return null; }
+            catch (InspectionException error) when (error.Code == "git_failed" && !CanOpenForReading(Path.Combine(root, path))) { return new(null, false); }
         }
-        if (state is null || state.Base is { Mode: var mode } && !IsRegularFile(mode)) return null;
+        if (state is null || state.Base is { Mode: var mode } && !IsRegularFile(mode)) return new(null, true);
         // A working file too large for the editor goes back to the previous comparison before any merge work starts.
         var full = Path.Combine(root, path);
-        try { if (new FileInfo(full).Length > GitProcess.OutputLimit) return null; }
+        try { if (new FileInfo(full).Length > GitProcess.OutputLimit) return new(null, true); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
 
         // Everything below depends only on the conflict's entries, so the Git processes run side by side instead of one
@@ -125,19 +134,26 @@ public sealed partial class GitInspector
             incoming = await incomingRead;
             baseText = await baseRead;
         }
-        catch (InspectionException error) when (error.Code is "output_limit" or "git_failed" or "path_not_found") { return null; }
-        catch (OperationCanceledException) when (stopped) { return null; }
-        if (working is null || current is null || incoming is null || baseText is null) return null;
+        catch (InspectionException error) when (error.Code is "output_limit" or "git_failed" or "path_not_found") { return new(null, error.Code == "output_limit"); }
+        catch (OperationCanceledException) when (stopped) { return new(null, !FailedTransiently(workingRead, versionsRead)); }
+        if (working is null || current is null || incoming is null || baseText is null) return new(null, true);
 
         var workingMarkerSize = await markerSizeRead;
         MergeModel? exact;
+        var lasting = true;
         // Any Git failure while rebuilding the merge (an older Git, a timeout, an output limit) leaves the markers to read.
+        // The next read may rebuild it, so that model does not last.
         try { exact = await exactRead; }
-        catch (InspectionException) { exact = null; }
+        catch (InspectionException) { exact = null; lasting = false; }
         var model = exact ?? MergeModelBuilder.FromMarkers(working, workingMarkerSize);
         var (currentSide, incomingSide) = await sidesRead;
-        return new ConflictModel(path, state.Operation, model, currentSide, incomingSide, state.Fingerprint);
+        return new(new ConflictModel(path, state.Operation, model, currentSide, incomingSide, state.Fingerprint), lasting);
     }
+
+    // Whether the reads stopped on a failure that may pass (a file held open, a Git failure) rather than on a version the
+    // editor cannot use. Only a version over the size limit fails for good.
+    private static bool FailedTransiently(params Task[] reads) =>
+        reads.Any(read => read.IsFaulted && read.Exception?.InnerException is not InspectionException { Code: "output_limit" });
 
     // The base (empty when the file was added on both sides), current and incoming texts from one Git process; a version that
     // is binary or not UTF-8 reads as null.

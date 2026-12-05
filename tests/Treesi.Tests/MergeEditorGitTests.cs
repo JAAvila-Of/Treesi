@@ -478,6 +478,84 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task TalliesReuseUnsupportedFiles()
+    {
+        using var fixture = Merge(
+            f => { WriteBytes(f, "binary.dat", [0x61, 0x00, 0x62, 0x0A]); f.Write("text.txt", "one\ntwo\nthree\n"); },
+            f => { WriteBytes(f, "binary.dat", [0x61, 0x00, 0x69, 0x0A]); f.Write("text.txt", "one\nincoming\nthree\n"); },
+            f => { WriteBytes(f, "binary.dat", [0x61, 0x00, 0x63, 0x0A]); f.Write("text.txt", "one\ncurrent\nthree\n"); });
+        var calls = new List<string[]>();
+        var git = new GitInspector(arguments => { lock (calls) calls.Add([.. arguments]); return null; });
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        (await merge.CountConflictsAsync(target, ["binary.dat", "text.txt"])).Select(tally => tally.Path).Test().BeEquivalentTo(new[] { "text.txt" });
+        lock (calls) calls.Clear();
+
+        var tallies = await merge.CountConflictsAsync(target, ["binary.dat", "text.txt"]);
+
+        tallies.Select(tally => tally.Path).Test().BeEquivalentTo(new[] { "text.txt" });
+        lock (calls)
+        {
+            calls.Any(call => call.Contains("cat-file")).Test().BeFalse();
+            calls.Any(call => call.Contains("merge-file")).Test().BeFalse();
+        }
+    }
+
+    [Test]
+    public async Task TalliesRetryVersionsGitCouldNotRead()
+    {
+        using var fixture = Playground();
+        var failing = true;
+        var git = new GitInspector(arguments => failing && arguments.Contains("cat-file") ? new GitResult(128, "") : null);
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+
+        (await merge.CountConflictsAsync(target, ["Orders.cs"])).Test().BeEmpty();
+        failing = false;
+
+        (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single().Conflicts.Test().Be(3);
+    }
+
+    [Test]
+    public async Task TalliesRetryAWorkingFileHeldOpen()
+    {
+        Assume.That(OperatingSystem.IsWindows());
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+
+        using (new FileStream(Path.Combine(fixture.Root, "Orders.cs"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            (await merge.CountConflictsAsync(target, ["Orders.cs"])).Test().BeEmpty();
+
+        (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single().Conflicts.Test().Be(3);
+    }
+
+    [Test]
+    public async Task TalliesLeaveOutOnlyTheFileThatFails()
+    {
+        using var fixture = Merge(
+            f => { f.Write("Bad.txt", "one\ntwo\n"); f.Write("Good.txt", "one\ntwo\n"); },
+            f => { f.Write("Bad.txt", "one\nincoming\n"); f.Write("Good.txt", "one\nincoming\n"); },
+            f => { f.Write("Bad.txt", "one\ncurrent\n"); f.Write("Good.txt", "one\ncurrent\n"); });
+        var failing = true;
+        var git = new GitInspector(arguments => failing && arguments.Contains("check-attr") && arguments.Contains("Bad.txt")
+            ? throw new InspectionException("git_failed", "Simulated failure.") : null);
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+
+        var tallies = await merge.CountConflictsAsync(target, ["Bad.txt", "Good.txt"]);
+
+        tallies.Select(tally => tally.Path).Test().BeEquivalentTo(new[] { "Good.txt" });
+        failing = false;
+        (await merge.CountConflictsAsync(target, ["Bad.txt", "Good.txt"])).Select(tally => tally.Path).Test().BeEquivalentTo(new[] { "Bad.txt", "Good.txt" });
+        var cancelled = new GitInspector(arguments => arguments.Contains("check-attr") && arguments.Contains("Bad.txt") ? throw new OperationCanceledException() : null);
+        var cancelledTarget = await Target(cancelled, fixture);
+        await new Func<Task>(() => new RepositoryMergeService(cancelled).CountConflictsAsync(cancelledTarget, ["Bad.txt", "Good.txt"]))
+            .Test().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Test]
     public async Task TalliesFollowOutsideEdits()
     {
         using var fixture = Playground();

@@ -12,8 +12,9 @@ public sealed partial class GitInspector
     // Each model runs several Git processes of its own.
     private const int ConflictModelReadsAtOnce = 2;
 
-    // The count each file's model gave, kept with the state it was read from: while that state holds, so does the count.
-    private readonly ConcurrentDictionary<(string Root, string Path), (ConflictFingerprint Fingerprint, int Conflicts)> _conflictTallies = new();
+    // The count each file's model gave, kept with the state it was read from: while that state holds, so does the count. A
+    // null count is a file without a model (binary, unsupported), which would otherwise be read again on every call.
+    private readonly ConcurrentDictionary<(string Root, string Path), (ConflictFingerprint Fingerprint, int? Conflicts)> _conflictTallies = new();
 
     public async Task<IReadOnlyList<ConflictTally>> CountConflictsAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token)
     {
@@ -27,21 +28,29 @@ public sealed partial class GitInspector
         for (var index = 0; index < states.Count; index++)
         {
             var (path, state) = states[index];
-            if (_conflictTallies.TryGetValue((root, path), out var kept) && kept.Fingerprint == state.Fingerprint)
-                tallies[index] = new(path, kept.Fingerprint, kept.Conflicts);
-            else misses.Add(index);
+            if (!_conflictTallies.TryGetValue((root, path), out var kept) || kept.Fingerprint != state.Fingerprint) misses.Add(index);
+            else if (kept.Conflicts is { } conflicts) tallies[index] = new(path, kept.Fingerprint, conflicts);
         }
 
         await Parallel.ForEachAsync(misses, new ParallelOptions { MaxDegreeOfParallelism = ConflictModelReadsAtOnce, CancellationToken = token },
             async (index, work) =>
             {
                 var (path, state) = states[index];
-                if (await ReadConflictModelCoreAsync(root, path, work, gitDirectory, target, state) is not { } conflict) return;
-                if (_conflictTallies.Count >= ConflictTallyLimit) _conflictTallies.Clear();
-                _conflictTallies[(root, path)] = (conflict.Fingerprint, conflict.Model.ConflictCount);
-                tallies[index] = new(path, conflict.Fingerprint, conflict.Model.ConflictCount);
+                ConflictModelOutcome outcome;
+                // One file Git cannot read leaves only that file uncounted. Its failure is not kept, so the next call tries again.
+                try { outcome = await ReadConflictModelOutcomeAsync(root, path, work, gitDirectory, target, state); }
+                catch (InspectionException) { return; }
+                // Only what follows from the conflict itself is kept; a file held open is read again next time.
+                if (outcome.Lasting) Remember(root, path, state.Fingerprint, outcome.Model?.Model.ConflictCount);
+                if (outcome.Model is { } conflict) tallies[index] = new(path, conflict.Fingerprint, conflict.Model.ConflictCount);
             });
         return [.. tallies.OfType<ConflictTally>()];
+    }
+
+    private void Remember(string root, string path, ConflictFingerprint fingerprint, int? conflicts)
+    {
+        if (_conflictTallies.Count >= ConflictTallyLimit) _conflictTallies.Clear();
+        _conflictTallies[(root, path)] = (fingerprint, conflicts);
     }
 
     // Each listed file's conflict state exactly as ReadConflictEntriesAsync reads it alone, from one read of the operation's
