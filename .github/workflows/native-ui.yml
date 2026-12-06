@@ -14,7 +14,8 @@ concurrency:
 
 jobs:
   native-windows:
-    if: github.repository == 'JAAvila-Of/Treesi' && github.ref == 'refs/heads/main'
+    # Branch dispatches run the tests only; provenance and the installer artifact stay main-only below.
+    if: github.repository == 'JAAvila-Of/Treesi' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
       id-token: write
@@ -114,11 +115,13 @@ jobs:
             if (-not $server.HasExited) { $server.Kill($true) }
           }
       - name: Attest the installer tested in this VM
+        if: github.ref == 'refs/heads/main'
         id: installer-provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ env.TREESI_NATIVE_INSTALLER }}
       - name: Verify installer source and builder before publishing
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,6 +134,7 @@ jobs:
           $verified | Set-Content "$env:RUNNER_TEMP/treesi-installer/output/provenance-verification.json"
           Copy-Item -LiteralPath $env:ATTESTATION_BUNDLE -Destination "$env:TREESI_NATIVE_INSTALLER.sigstore.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
         with:
           name: installer-windows-x64
           path: ${{ runner.temp }}/treesi-installer/output
