@@ -5,7 +5,11 @@ using Avalonia.Threading;
 using Avalonia.Headless.NUnit;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
+using Treesi.Application;
+using Treesi.Desktop.Appearance;
 using Treesi.Desktop.Workspaces;
+using Treesi.Domain;
+using Treesi.Git;
 using Treesi.Tests;
 using static Treesi.Desktop.Tests.MergeEditorViewTests;
 
@@ -169,6 +173,56 @@ public sealed class WorktreeManagementTests
             Get<TextBlock>(window, "RepositoryName").Text.Test().Be(Path.GetFileName(folder));
         }
         finally { window.Close(); Delete(folder); }
+    }
+
+    [AvaloniaTest]
+    public async Task WorktreeMarksSurviveAWorktreeListThatLandsWhileRowsAreBuilt()
+    {
+        using var repo = new GitFixture();
+        var folder = repo.Root + "-review";
+        repo.Write("notes.txt", "review\n");
+        repo.Git("add", "notes.txt");
+        repo.Git("-c", "commit.gpgSign=false", "-c", "core.hooksPath=", "commit", "-m", "docs: add review notes");
+        repo.Git("-c", "core.hooksPath=", "worktree", "add", "-b", "review", folder, "HEAD~1");
+        var git = new GitInspector();
+        var listing = new HeldWorktreeList(new WorktreeService(git));
+        var built = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var publish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var window = new MainWindow(new InspectionService(git), null, new ThemeController(Avalonia.Application.Current!, new Preferences("dark")),
+            revisions: new RevisionService(git), history: new HistoryService(git), graphs: new GraphService(git), worktrees: listing)
+        { Width = 1200, Height = 760 };
+        window.AfterGraphReferencesBuilt = () => { built.TrySetResult(); return publish.Task; };
+        try
+        {
+            window.Show();
+            await window.OpenRepositoryAsync(repo.Root);
+            // The references are built from the map as it was, then the worktree list lands, then the rows are shown.
+            await built.Task;
+            listing.Release();
+            await window.PendingGraphWorktrees;
+            publish.SetResult();
+            await Settle(window);
+            Frame(window);
+            var rows = Get<ListBox>(window, "GraphCommits").Items.Cast<Treesi.Desktop.Graph.GraphRow>().ToArray();
+            rows.SelectMany(row => row.Badges).Single(badge => badge.Name == "refs/heads/review").HasWorktree.Test().BeTrue();
+            Get<ListBox>(window, "GraphReferences").Items.OfType<Treesi.Desktop.Graph.GraphReferenceChoice>()
+                .Single(item => item.Reference.Name == "refs/heads/review").HasWorktree.Test().BeTrue();
+        }
+        finally { publish.TrySetResult(); listing.Release(); window.Close(); Delete(folder); }
+    }
+
+    private sealed class Preferences(string theme) : IThemePreferenceStore { public string? Load() => theme; public bool Save(string themeId) => true; }
+
+    // Answers the worktree list only once released, so a test chooses when it lands.
+    private sealed class HeldWorktreeList(IWorktreeService inner) : IWorktreeService
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Release() => _released.TrySetResult();
+        public async Task<RepositoryWorktrees> ListAsync(string repository, CancellationToken cancellationToken = default)
+        {
+            await _released.Task.WaitAsync(cancellationToken);
+            return await inner.ListAsync(repository, cancellationToken);
+        }
     }
 
     [AvaloniaTest]

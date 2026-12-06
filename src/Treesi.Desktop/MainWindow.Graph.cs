@@ -34,6 +34,9 @@ public sealed partial class MainWindow
     /// <summary>The worktree read that marks branches checked out elsewhere, for inspection.</summary>
     internal Task PendingGraphWorktrees { get; private set; } = Task.CompletedTask;
 
+    /// <summary>Runs once the references are applied to the rows and before they are shown, so a test can land the worktree list in between.</summary>
+    internal Func<Task>? AfterGraphReferencesBuilt { get; set; }
+
     // Local branches other worktrees have checked out, by full reference name, for the repository root they were read from.
     private IReadOnlyDictionary<string, string> _graphWorktrees = new Dictionary<string, string>(StringComparer.Ordinal);
     private string? _graphWorktreesRoot;
@@ -182,9 +185,10 @@ public sealed partial class MainWindow
         {
             var page = await ReadGraphPageAsync(root, query, retryInitialPage: currentBranch && !more, token);
             var loaded = page;
-            var marks = GraphWorktreesFor(root);
-            var rows = await Task.Run(() => GraphLayout.MarkWorktrees(GraphLayout.Create(loaded), marks), token);
+            var built = await Task.Run(() => GraphLayout.Create(loaded), token);
             if (_closed || version != _sessionVersion || cancellation.IsCancellationRequested || _readingGraph != cancellation || _snapshot?.Root != root) return;
+            // Marked with the map as it is now, after the build: a worktree list that landed meanwhile must not be lost.
+            var rows = GraphLayout.MarkWorktrees(built, GraphWorktreesFor(root));
             if (currentBranch && page.Scope.References.FirstOrDefault(item => item.IsCurrent && page.Scope.Tips.Contains(item.CommitId)) is { } branch)
                 page = page with { Scope = page.Scope with { Reference = branch.Name } };
             if (more && previous is not null && (!page.Commits.Take(previous.Commits.Count).Select(item => (item.CommitId, string.Join(' ', item.Parents))).SequenceEqual(previous.Commits.Select(item => (item.CommitId, string.Join(' ', item.Parents))))))
@@ -248,9 +252,11 @@ public sealed partial class MainWindow
             if (!IsCurrent()) return;
             if (catalog is not null)
             {
-                var marks = GraphWorktreesFor(page.Scope.Root);
-                var updated = await Task.Run(() => GraphLayout.MarkWorktrees(GraphLayout.ApplyReferences(rows, catalog.References), marks), token);
+                var applied = await Task.Run(() => GraphLayout.ApplyReferences(rows, catalog.References), token);
+                if (AfterGraphReferencesBuilt is { } built) await built();
                 if (!IsCurrent()) return;
+                // The worktree list may have landed while the rows were built; marking now uses the map as it is.
+                var updated = GraphLayout.MarkWorktrees(applied, GraphWorktreesFor(page.Scope.Root));
                 var list = Required<ListBox>("GraphCommits");
                 var selected = (list.SelectedItem as GraphRow)?.Commit.CommitId;
                 var offset = list.FindDescendantOfType<ScrollViewer>()?.Offset;
