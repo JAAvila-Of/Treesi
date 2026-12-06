@@ -419,4 +419,32 @@ public sealed class MergeSessionTests
         // In the usual order nothing changes.
         Visible(unterminated.Take(1, MergeSide.Current).Take(2, MergeSide.Current).Result).Test().Be(Visible("a\nc\nd\n"));
     }
+
+    [Test]
+    public void ARetakenConflictAfterToggleGetsItsLeadingBreak()
+    {
+        var model = new MergeModel([
+            Unchanged("a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "one two\n", "ONE two\n", "one TWO\n")], MergeSourceMode.Exact);
+        var resolved = MergeSession.Start(model).ResolveSimple();
+        resolved.Regions[1].Status.Test().Be(MergeRegionStatus.AutoResolved);
+        var session = resolved.Toggle(1).Edit(0, 0, "a").Take(1, MergeSide.Current);
+        Statuses(session).Test().Be("Edited,Pending");
+        string.Equals(session.Result, "a\nONE two\n", StringComparison.Ordinal).Test().BeTrue();
+    }
+
+    [Test]
+    public void ALeadingBreakDoesNotStayWhenThePreviousRegionGainsOne()
+    {
+        var model = new MergeModel([
+            Unchanged("a"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n")], MergeSourceMode.Exact);
+        var taken = MergeSession.Start(model).Take(1, MergeSide.Current);
+        string.Equals(taken.Result, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+
+        var session = taken.Edit(0, 0, "a\n");
+        string.Equals(session.Result, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+        // Losing the break again brings the leading one back.
+        string.Equals(session.Edit(0, 0, "a").Result, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+    }
 }

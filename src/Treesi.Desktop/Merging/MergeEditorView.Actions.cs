@@ -282,6 +282,10 @@ public sealed partial class MergeEditorView
         _session = next;
         _layout = MergeLayout.Create(next);
         var changedAt = typed ? ResultEditor.CaretOffset : ReplaceResult(next.Result);
+        // Typing can change what a decided conflict after the text needs, such as its leading line break. The editor
+        // cannot change its own text inside a change, so the result the session holds replaces it right after.
+        if (typed && ResultEditor.Document.TextLength != next.Result.Length)
+            Dispatcher.UIThread.Post(() => { if (ReferenceEquals(_session, next)) ReplaceResult(next.Result); }, DispatcherPriority.Send);
         ShowSession();
         StartSimpleCheck();
         if (regionsChanged) _anchorRegion = TargetRegion = null;
@@ -329,6 +333,14 @@ public sealed partial class MergeEditorView
         var atLineStart = AtLineStart(ResultEditor.Document, args.Offset, args.InsertionLength);
         var (first, last) = Touched(spans, args.Offset, args.RemovalLength,
             index => atLineStart && _session.Regions[index].Status == MergeRegionStatus.Pending);
+        // Text added to the end of a line that has no break belongs to that line, not to the conflict that starts
+        // there only with the break the session added.
+        if (!atLineStart && args.RemovalLength == 0 && first == last && spans[first].Start == args.Offset)
+        {
+            var before = first - 1;
+            while (before >= 0 && spans[before].Length == 0) before--;
+            if (before >= 0) first = last = before;
+        }
         var (start, end) = Whole(ResultEditor.Document, spans, ref first, ref last, args.InsertionLength - args.RemovalLength);
         var next = _session.Edit(first, last, ResultEditor.Document.GetText(start, end - start));
         _history.Type(next, first);

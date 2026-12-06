@@ -129,7 +129,7 @@ public sealed class MergeSession
         {
             MergeRegionStatus.Applied => Replace(region, Reverted(state.Region)),
             MergeRegionStatus.Reverted => Replace(region, Applied(state.Region)),
-            MergeRegionStatus.AutoResolved => Replace(region, Pending(state.Region)),
+            MergeRegionStatus.AutoResolved => Settle(region, Pending(state.Region)),
             _ => this
         };
     }
@@ -172,6 +172,7 @@ public sealed class MergeSession
     /// joining the lines around a conflict says nothing about it. A range that starts at an empty conflict is typing into
     /// it, which resolves it, even when the text typed so far joins the line after it: a join always starts on a line
     /// with text.
+    /// A decided conflict right after the edit is decided again, so its leading line break follows the edited text.
     /// </summary>
     public MergeSession Edit(int firstRegion, int lastRegion, string text)
     {
@@ -197,7 +198,7 @@ public sealed class MergeSession
         regions.Add(new MergeRegionState(region, MergeRegionStatus.Edited, [], [], text));
         regions.AddRange(kept);
         regions.AddRange(Regions.Skip(lastRegion + 1));
-        return new MergeSession(_model, regions);
+        return new MergeSession(_model, regions).Redecide(firstRegion);
     }
 
     /// <summary>Drops every decision: the session <see cref="Start"/> gives for the same model.</summary>
@@ -248,9 +249,12 @@ public sealed class MergeSession
     // Puts a decided conflict in place. Its text can end the unterminated line before the next region with text, so a
     // conflict decided there earlier, which had to start its own line, is decided again and drops the break it no longer
     // needs; one decided before this region had text would otherwise keep a blank line.
-    private MergeSession Settle(int region, MergeRegionState state)
+    private MergeSession Settle(int region, MergeRegionState state) => Replace(region, state).Redecide(region);
+
+    // Decides again the conflict after the region, as above, when it is decided and its leading break depends on it.
+    private MergeSession Redecide(int region)
     {
-        var next = Replace(region, state);
+        var next = this;
         var after = region + 1;
         while (after < next.Regions.Count && next.Regions[after].Text.Length == 0) after++;
         if (after >= next.Regions.Count || next.Regions[after] is not { Region.Kind: MergeRegionKind.Conflict } later ||

@@ -1391,6 +1391,28 @@ public sealed class MergeEditorActionsTests
     private static string Join(List<double> values) =>
         string.Join(", ", values.Select(value => value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)));
 
+    [AvaloniaTest]
+    public void EnterAfterAnUnterminatedLineBeforeADecidedConflictLeavesNoBlankLine()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a", "a", "a"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            view.Navigate(1);
+            view.TakeCurrentRegion(MergeSide.Current).Test().BeTrue();
+            string.Equals(view.Result.Text, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+            Focus(window, view, 1);
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            Frame(window);
+            string.Equals(view.Result.Text, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+            view.Result.Text.Contains("\n\n", StringComparison.Ordinal).Test().BeFalse();
+            string.Equals(view.Session.Result, view.Result.Text, StringComparison.Ordinal).Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
     // A merge editor in a window of its own, showing a model built in memory.
     private static (Window Window, MergeEditorView View) Standalone(MergeModel model)
     {
