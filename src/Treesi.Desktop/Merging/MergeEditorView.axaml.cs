@@ -155,6 +155,7 @@ public sealed partial class MergeEditorView : UserControl
         var session = history.Current ?? throw new ArgumentException("The history has no session to show.", nameof(history));
         Model = model;
         _session = session;
+        ResetFind();
         _layout = MergeLayout.Create(session);
         _language = FragmentLexer.Detect(model.Path);
         ShowHeaders(model);

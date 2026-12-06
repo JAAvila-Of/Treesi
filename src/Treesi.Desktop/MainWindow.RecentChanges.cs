@@ -402,7 +402,7 @@ public sealed partial class MainWindow
     }
 
     private bool HasRecentTextSelection() => new[] { _diff, _before, _after }.Any(editor => editor.SelectionLength > 0) ||
-        _conflictModel is not null && _mergeEditor.Result.SelectionLength > 0;
+        _conflictModel is not null && _mergeEditor.HasUserSelection;
     private void PulseRecentRow(RecentChangeItem row)
     {
         if (_motion.Reduced) return;

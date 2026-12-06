@@ -11,12 +11,29 @@ public sealed partial class MergeEditorView
     // The pane the next Find starts in: the one that last had focus or held the last match, the Result at first.
     private int _findPane = 1;
 
+    // The (start, length) of the last selection Find made in the Result. A selection that still matches it is Find's;
+    // any other one, whoever made it, is the person's.
+    private (int Start, int Length)? _findResultSelection;
+
+    /// <summary>
+    /// True when the Result has a selection that Find did not make. A match found by Find is not text the person is
+    /// working with, so it must not hold back a live refresh.
+    /// </summary>
+    public bool HasUserSelection =>
+        ResultEditor.SelectionLength > 0 && _findResultSelection != (ResultEditor.SelectionStart, ResultEditor.SelectionLength);
+
+    private void ResetFind()
+    {
+        _findPane = 1;
+        _findResultSelection = null;
+    }
+
     private void TrackFindPane()
     {
         for (var index = 0; index < 3; index++)
         {
             var pane = index;
-            Pane(index).GotFocus += (_, _) => _findPane = pane;
+            Pane(index).TextArea.GotFocus += (_, _) => _findPane = pane;
         }
     }
 
@@ -55,7 +72,6 @@ public sealed partial class MergeEditorView
 
     private void Select(int index, int start, int length)
     {
-        _findPane = index;
         var editor = Pane(index);
         var unfolded = false;
         if (index != 1 && (index == 0 ? _currentFolded : _incomingFolded))
@@ -68,6 +84,7 @@ public sealed partial class MergeEditorView
         }
         editor.Select(start, length);
         _findPane = index;
+        if (index == 1) _findResultSelection = (editor.SelectionStart, editor.SelectionLength);
         editor.TextArea.Caret.BringCaretToView();
         // An unfolded side has no size until it is laid out, so the reveal repeats once it has one.
         if (unfolded) Dispatcher.UIThread.Post(() => { if (IsEffectivelyVisible && editor.SelectionStart == start) editor.TextArea.Caret.BringCaretToView(); }, DispatcherPriority.Loaded);

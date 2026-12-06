@@ -1,5 +1,5 @@
-using Avalonia.Automation;
 using System.Diagnostics;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Treesi.Application;

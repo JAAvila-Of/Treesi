@@ -257,6 +257,86 @@ public sealed class MergeEditorFlowTests
     }
 
     [AvaloniaTest]
+    public async Task FindSelectionDoesNotHoldBackLiveRefresh()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            view.Result.SelectionLength.Test().BeGreaterThan(0);
+
+            var working = File.ReadAllText(Path.Combine(repo.Root, OrdersPath));
+            repo.Write(OrdersPath, ResolveFirstBlock(working, "        private readonly decimal _taxRate = 0.20m;\n"));
+            await Refresh(window);
+            await Settled(window);
+            view.Model!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+            view.Result.Text.Contains("_taxRate = 0.20m;", StringComparison.Ordinal).Test().BeTrue();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task UserSelectionAfterFindHoldsBackLiveRefresh()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            view.Result.TextArea.Focus();
+            Frame(window);
+            await Press(window, Key.Right, RawInputModifiers.Shift);
+            view.HasUserSelection.Test().BeTrue();
+            var before = view.Result.Text;
+
+            var working = File.ReadAllText(Path.Combine(repo.Root, OrdersPath));
+            repo.Write(OrdersPath, ResolveFirstBlock(working, "        private readonly decimal _taxRate = 0.20m;\n"));
+            await Refresh(window);
+            view.Model!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+            (view.Result.Text == before).Test().BeTrue();
+
+            // Once the selection is released the refresh goes on.
+            view.Result.TextArea.ClearSelection();
+            await Refresh(window);
+            await Settled(window);
+            view.Model!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task F3AndShiftF3FindInsideTheMergeEditor()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var search = Get<TextBox>(window, "DiffSearch");
+            var status = Get<TextBlock>(window, "OperationStatus");
+            search.Text = "Total(";
+
+            await Press(window, Key.F3);
+            view.Result.SelectedText.Test().Be("Total(");
+            status.Text.Test().Be("Match selected in merge");
+            await Press(window, Key.F3);
+            view.IncomingSide.SelectedText.Test().Be("Total(");
+            await Press(window, Key.F3, RawInputModifiers.Shift);
+            view.Result.SelectedText.Test().Be("Total(");
+            await Press(window, Key.F3, RawInputModifiers.Shift);
+            view.CurrentSide.SelectedText.Test().Be("Total(");
+            view.Result.TextArea.ClearSelection();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task DraftSurvivesSwitchingRepositoryTabs()
     {
         using var repo = Playground();

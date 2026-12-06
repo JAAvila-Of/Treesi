@@ -534,6 +534,137 @@ public sealed class MergeEditorViewTests
     }
 
     [AvaloniaTest]
+    public async Task FindStartsInTheLastFocusedPane()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            window.Activate();
+            Frame(window);
+            view.IncomingSide.TextArea.Focus();
+            Frame(window);
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            Selected(view.IncomingSide).Test().Be("Total(");
+            view.Result.SelectionLength.Test().Be(0);
+            view.CurrentSide.SelectionLength.Test().Be(0);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindAdvancesWithinOnePane()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var text = view.Result.Text;
+            var first = text.IndexOf("line", StringComparison.OrdinalIgnoreCase);
+            var second = text.IndexOf("line", first + 1, StringComparison.OrdinalIgnoreCase);
+            second.Test().BeGreaterThan(first);
+            view.Find("line", backwards: false).Test().BeTrue();
+            view.Result.SelectionStart.Test().Be(first);
+            view.Find("line", backwards: false).Test().BeTrue();
+            view.Result.SelectionStart.Test().Be(second);
+            view.Result.SelectedText.Test().Be("line");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindStartsAfterANonEmptySelection()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var text = view.Result.Text;
+            var first = text.IndexOf("line", StringComparison.OrdinalIgnoreCase);
+            var second = text.IndexOf("line", first + 1, StringComparison.OrdinalIgnoreCase);
+            view.Result.Select(first, 4);
+            view.HasUserSelection.Test().BeTrue();
+            view.Find("line", backwards: false).Test().BeTrue();
+            view.Result.SelectionStart.Test().Be(second);
+            view.HasUserSelection.Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindWithAnEmptyTermDoesNothing()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Result.Select(3, 5);
+            var session = view.Session;
+            view.Find("", backwards: false).Test().BeFalse();
+            view.Find("", backwards: true).Test().BeFalse();
+            view.Result.SelectionStart.Test().Be(3);
+            view.Result.SelectionLength.Test().Be(5);
+            view.CurrentSide.SelectionLength.Test().Be(0);
+            view.IncomingSide.SelectionLength.Test().Be(0);
+            view.Session.Test().BeSameAs(session);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ANewConflictStartsFindInTheResult()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            Selected(view.IncomingSide).Test().Be("Total(");
+            view.Show(view.Model!, view.Session);
+            view.Result.TextArea.ClearSelection();
+            view.IncomingSide.TextArea.ClearSelection();
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            Selected(view.Result).Test().Be("Total(");
+            view.IncomingSide.SelectionLength.Test().Be(0);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task OnlyTheSelectionFindMadeIsNotTheUsers()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.HasUserSelection.Test().BeFalse();
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            view.HasUserSelection.Test().BeFalse();
+            // A selection made any other way, even a programmatic one, is the person's.
+            var start = view.Result.SelectionStart;
+            view.Result.Select(start, 3);
+            view.HasUserSelection.Test().BeTrue();
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            view.Result.Select(start + 1, 6);
+            view.HasUserSelection.Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task FindLeavesTheResultUnchanged()
     {
         using var repo = Playground();
