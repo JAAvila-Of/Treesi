@@ -1443,6 +1443,8 @@ public sealed class MergeEditorGitTests
         server.Git("init", "--bare", "--initial-branch=main", address);
         fixture.Git("remote", "add", "origin", address);
         fixture.Git("push", "-q", address, "main");
+        // Newer Git versions record the pushed ref under refs/remotes/origin, so compare instead of expecting none.
+        var remoteRefsBefore = fixture.Git("for-each-ref", "refs/remotes/");
         var calls = new List<string>();
         var branch = NonUtf8Branch(fixture, () => LatinBranch);
         var git = new GitInspector(allowLocalSyncForTests: true, arguments => { lock (calls) calls.Add(string.Join(' ', arguments)); return branch(arguments); });
@@ -1453,7 +1455,7 @@ public sealed class MergeEditorGitTests
         // Git cannot set an upstream for a name it was not given, so nothing is fetched for it either.
         await Reject(() => git.TrackBranchAsync(target, remote, "main", null, CancellationToken.None), "tracking_unavailable");
         calls.Any(call => call.Contains("fetch", StringComparison.Ordinal)).Test().BeFalse();
-        fixture.Git("for-each-ref", "refs/remotes/").Test().Be("");
+        fixture.Git("for-each-ref", "refs/remotes/").Test().Be(remoteRefsBefore);
     }
 
     [Test]
