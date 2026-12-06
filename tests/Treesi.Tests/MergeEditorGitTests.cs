@@ -1435,6 +1435,28 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task ANonUtf8BranchIsRefusedBeforeTracking()
+    {
+        using var fixture = new GitFixture();
+        using var server = new GitFixture();
+        var address = Path.Combine(server.Root, "upstream.git").Replace('\\', '/');
+        server.Git("init", "--bare", "--initial-branch=main", address);
+        fixture.Git("remote", "add", "origin", address);
+        fixture.Git("push", "-q", address, "main");
+        var calls = new List<string>();
+        var branch = NonUtf8Branch(fixture, () => LatinBranch);
+        var git = new GitInspector(allowLocalSyncForTests: true, arguments => { lock (calls) calls.Add(string.Join(' ', arguments)); return branch(arguments); });
+        var target = await Target(git, fixture);
+        var remote = (await git.ReadRemotesAsync(target, CancellationToken.None)).Remotes.Single();
+        remote.CanTrack.Test().BeTrue();
+
+        // Git cannot set an upstream for a name it was not given, so nothing is fetched for it either.
+        await Reject(() => git.TrackBranchAsync(target, remote, "main", null, CancellationToken.None), "tracking_unavailable");
+        calls.Any(call => call.Contains("fetch", StringComparison.Ordinal)).Test().BeFalse();
+        fixture.Git("for-each-ref", "refs/remotes/").Test().Be("");
+    }
+
+    [Test]
     public async Task AMovedHeadStillRefusesTheWrite()
     {
         using var fixture = Playground();

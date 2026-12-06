@@ -13,6 +13,8 @@ public sealed partial class GitInspector : IRepositorySync
     private readonly string? _testCertificateAuthority;
 
     internal GitInspector(bool allowLocalSyncForTests) : this() => _allowLocalSyncForTests = allowLocalSyncForTests;
+    internal GitInspector(bool allowLocalSyncForTests, Func<IReadOnlyList<string>, GitResult?> substitute) : this(allowLocalSyncForTests) =>
+        _git.Substitute = substitute;
     internal GitInspector(string testCertificateAuthority, TimeSpan transferTimeout) : this(commandTimeout: transferTimeout) =>
         _testCertificateAuthority = testCertificateAuthority;
 

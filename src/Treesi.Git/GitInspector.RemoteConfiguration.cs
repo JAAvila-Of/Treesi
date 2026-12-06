@@ -61,6 +61,10 @@ public sealed partial class GitInspector : IRepositoryRemoteConfiguration
             if (!remote.CanTrack || !ValidRemoteName(remote.Name) || target.Branch is not { } local ||
                 !local.StartsWith("refs/heads/", StringComparison.Ordinal) || remote.FetchAddress is not { } address)
                 throw new InspectionException("tracking_unavailable", "Choose a supported remote and a checked-out local branch.");
+            // A name read back with escapes, such as one that is not UTF-8, is no name Git takes, so its upstream could not be
+            // set once the branch was fetched.
+            if (!await ValidRefAsync(root, local, token))
+                throw new InspectionException("tracking_unavailable", "Choose a supported remote and a checked-out local branch.");
             var source = "refs/heads/" + branch;
             var tracking = $"refs/remotes/{remote.Name}/{branch}";
             if (!await ValidRefAsync(root, source, token) || !await ValidRefAsync(root, tracking, token))
