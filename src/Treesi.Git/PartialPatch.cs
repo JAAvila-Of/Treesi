@@ -68,7 +68,7 @@ internal static partial class PartialPatch
             else if (marker == (reverse ? '+' : '-')) Keep(" " + row[1..]);
             else keptPrevious = false;
         }
-        if (change < 0 || change > run) throw Unavailable();
+        if (change < 0 || change > run) throw new InspectionException("invalid_block", "Select a change block inside the hunk.");
 
         return header + string.Create(CultureInfo.InvariantCulture,
             $"@@ -{range.Groups["old"].Value},{oldCount} +{range.Groups["new"].Value},{newCount} @@{range.Groups["rest"].Value}\n") + body;

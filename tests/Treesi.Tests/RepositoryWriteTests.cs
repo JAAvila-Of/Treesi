@@ -185,6 +185,65 @@ public sealed class RepositoryWriteTests
     }
 
     [Test]
+    public async Task UnstagesOneBlockWithANoNewlineMarker()
+    {
+        using var fixture = new GitFixture();
+        var git = new GitInspector();
+        var writes = new RepositoryWriteService(git, git);
+        var lines = Numbered(10);
+        Commit(fixture, string.Join('\n', lines));
+        // The last line changes without a final newline, and another change sits two lines above it.
+        fixture.Write("sample.txt", string.Join('\n', Edit(lines, (7, "upper change"), (9, "last change"))));
+        fixture.Git("add", "--", "sample.txt");
+        var diff = await Diff(git, fixture, Comparison.Staged);
+        diff.Hunks.Count.Test().Be(1);
+        diff.Patch.Contains("\\ No newline at end of file", StringComparison.Ordinal).Test().BeTrue();
+        var target = await Target(git, fixture);
+
+        await writes.ChangeBlockAsync(target, diff, 0, 0);
+        Exactly(fixture.Git("show", ":0:sample.txt"), string.Join('\n', Edit(lines, (9, "last change"))));
+
+        fixture.Git("add", "--", "sample.txt");
+        await writes.ChangeBlockAsync(target, await Diff(git, fixture, Comparison.Staged), 0, 1);
+        Exactly(fixture.Git("show", ":0:sample.txt"), string.Join('\n', Edit(lines, (7, "upper change"))));
+    }
+
+    [Test]
+    public async Task StagesOneBlockOfACrlfFileStoredWithCrlf()
+    {
+        using var fixture = new GitFixture();
+        // Without autocrlf and with the file marked as not text, Git keeps the carriage returns in the index.
+        fixture.Git("config", "core.autocrlf", "false");
+        fixture.Write(".gitattributes", "* -text\n");
+        var git = new GitInspector();
+        var lines = Numbered(10);
+        Commit(fixture, Text(lines, "\r\n"));
+        Exactly(fixture.Git("show", ":0:sample.txt"), Text(lines, "\r\n"));
+        fixture.Write("sample.txt", Text(Edit(lines, (2, "first change"), (5, "second change")), "\r\n"));
+        var diff = await Diff(git, fixture, Comparison.WorkingTree);
+        diff.Hunks.Count.Test().Be(1);
+
+        await new RepositoryWriteService(git, git).ChangeBlockAsync(await Target(git, fixture), diff, 0, 1);
+
+        Exactly(fixture.Git("show", ":0:sample.txt"), Text(Edit(lines, (5, "second change")), "\r\n"));
+    }
+
+    [Test]
+    public async Task PartialPatchRejectsAnOutOfRangeRunWithInvalidBlock()
+    {
+        using var fixture = new GitFixture();
+        var git = new GitInspector();
+        var lines = Numbered(10);
+        Commit(fixture, Text(lines));
+        fixture.Write("sample.txt", Text(Edit(lines, (2, "first change"), (5, "second change"))));
+        var diff = await Diff(git, fixture, Comparison.WorkingTree);
+        diff.Hunks.Count.Test().Be(1);
+
+        await Reject(() => Task.Run(() => PartialPatch.Select(diff.Patch, 0, 2, false)), "invalid_block");
+        await Reject(() => Task.Run(() => PartialPatch.Select(diff.Patch, 0, -1, false)), "invalid_block");
+    }
+
+    [Test]
     public async Task RejectsAChangeOutsideTheHunk()
     {
         using var fixture = new GitFixture();
