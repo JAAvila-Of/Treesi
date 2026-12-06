@@ -332,6 +332,20 @@ public sealed partial class MergeEditorView
         return before >= 0 && regions[before].Text[^1] != LineFeed;
     }
 
+    private static int PreviousWithText(IReadOnlyList<(int Start, int Length)> spans, int index)
+    {
+        var before = index - 1;
+        while (before >= 0 && spans[before].Length == 0) before--;
+        return before;
+    }
+
+    private static int NextWithText(IReadOnlyList<(int Start, int Length)> spans, int index)
+    {
+        var after = index + 1;
+        while (after < spans.Count && spans[after].Length == 0) after++;
+        return after < spans.Count ? after : -1;
+    }
+
     // A hand edit replaces the regions it touched with one edited region holding their new text.
     private void OnResultChanged(object? sender, DocumentChangeEventArgs args)
     {
@@ -342,19 +356,22 @@ public sealed partial class MergeEditorView
         var atLineStart = AtLineStart(ResultEditor.Document, args.Offset, args.InsertionLength);
         var (first, last) = Touched(spans, args.Offset, args.RemovalLength,
             index => atLineStart && _session.Regions[index].Status == MergeRegionStatus.Pending);
-        // Text added to the end of a line that has no break belongs to that line, not to the conflict that starts
-        // there only with the break the session added.
-        if (!atLineStart && args.RemovalLength == 0 && first == last && spans[first].Start == args.Offset && StartsAfterAddedBreak(first))
+        // The break the session added to end an unterminated line belongs to that line. Text added at the end of the
+        // line stays on it, and any other change to the conflict that starts with that break joins the line before it:
+        // the edit then covers whole lines and the conflict does not start in the middle of one.
+        if (StartsAfterAddedBreak(first) && PreviousWithText(spans, first) is var before and >= 0)
         {
-            var before = first - 1;
-            while (before >= 0 && spans[before].Length == 0) before--;
-            if (before >= 0) first = last = before;
+            var appended = !atLineStart && args.RemovalLength == 0 && first == last && spans[first].Start == args.Offset;
+            first = before;
+            if (appended) last = before;
         }
         var (start, end) = Whole(ResultEditor.Document, spans, ref first, ref last, args.InsertionLength - args.RemovalLength, StartsAfterAddedBreak);
-        // The break the session added to end an unterminated line is that line's: it moves into the edited text, so
-        // the line, what was typed on it or after it, and its break stay together and the conflict starts a line again.
-        if (last + 1 < spans.Count && StartsAfterAddedBreak(last + 1))
-            end += _session.Regions[last + 1].Text.StartsWith("\r\n", StringComparison.Ordinal) ? 2 : 1;
+        // What the edit ends is the unterminated line before such a conflict, possibly with empty regions between them:
+        // its break moves into the edited text, so the line, what was typed on it or after it, and its break stay
+        // together and the conflict starts a line again.
+        var following = NextWithText(spans, last);
+        if (following >= 0 && StartsAfterAddedBreak(following))
+            end += _session.Regions[following].Text.StartsWith("\r\n", StringComparison.Ordinal) ? 2 : 1;
         var next = _session.Edit(first, last, ResultEditor.Document.GetText(start, end - start));
         _history.Type(next, first);
         Present(next, typed: true);

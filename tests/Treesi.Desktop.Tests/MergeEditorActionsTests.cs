@@ -1510,6 +1510,107 @@ public sealed class MergeEditorActionsTests
         }
     }
 
+    private static void AgreesWithTheDocument(MergeEditorView view, string text)
+    {
+        string.Equals(view.Result.Text, text, StringComparison.Ordinal).Test().BeTrue();
+        string.Equals(view.Session.Result, view.Result.Text, StringComparison.Ordinal).Test().BeTrue();
+        RegionsAreWholeLines(view);
+    }
+
+    [AvaloniaTest]
+    public void EnterBeforeADecidedConflictWithAnEmptyConflictBetweenKeepsTheResultInStep()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a", "a", "a"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "z\n", "w\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            view.Navigate(1);
+            view.Navigate(1);
+            view.TakeCurrentRegion(MergeSide.Current).Test().BeTrue();
+            string.Equals(view.Result.Text, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+            view.Session.Regions[1].Text.Test().Be("");
+            Focus(window, view, 1);
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            AgreesWithTheDocument(view, "a\n\nx\n");
+            view.Session.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
+            view.Session.UnresolvedConflicts.Test().Be(2);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void DeletingTheBreakAfterTheLineBeforeADecidedConflictJoinsThem()
+    {
+        var (window, view) = BeforeADecidedConflict("a");
+        try
+        {
+            Focus(window, view, 1);
+            Chord(window, Key.Delete, RawInputModifiers.None);
+            AgreesWithTheDocument(view, "ax\n");
+            view.Session.Regions.Count.Test().Be(1);
+            view.Session.Regions[0].Status.Test().Be(MergeRegionStatus.Edited);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void BackspaceAtTheStartOfTheLineOfADecidedConflictJoinsItWithTheLineBefore()
+    {
+        var (window, view) = BeforeADecidedConflict("a");
+        try
+        {
+            Focus(window, view, 2);
+            Chord(window, Key.Back, RawInputModifiers.None);
+            AgreesWithTheDocument(view, "ax\n");
+            view.Session.Regions.Count.Test().Be(1);
+            view.Session.Regions[0].Status.Test().Be(MergeRegionStatus.Edited);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void TypingInsideADecidedConflictAndThenAtTheEndOfTheLineBeforeItKeepsWholeLines()
+    {
+        var (window, view) = BeforeADecidedConflict("a");
+        try
+        {
+            Focus(window, view, 3);
+            window.KeyTextInput("y");
+            Frame(window);
+            AgreesWithTheDocument(view, "a\nxy\n");
+            view.Layout.Result.Sum(run => run.Count).Test().Be(MergeLayout.Lines(view.Result.Text));
+            Focus(window, view, 1);
+            window.KeyTextInput("b");
+            Frame(window);
+            AgreesWithTheDocument(view, "ab\nxy\n");
+            view.Layout.Result.Sum(run => run.Count).Test().Be(MergeLayout.Lines(view.Result.Text));
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void TheConflictsRowsFollowTheLineBreakAddedBeforeIt()
+    {
+        var (window, view) = BeforeADecidedConflict("a", "tail\n");
+        try
+        {
+            // The conflict starts with the break that ends "a": one row, right after it.
+            view.Layout.Result[0].Test().Be(new MergeRows(1, 1));
+            view.Layout.Result[1].Test().Be(new MergeRows(2, 1));
+            view.Layout.Result[2].Test().Be(new MergeRows(3, 1));
+            Focus(window, view, 1);
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            AgreesWithTheDocument(view, "a\n\nx\ntail\n");
+            view.Layout.Result[0].Test().Be(new MergeRows(1, 2));
+            view.Layout.Result[1].Test().Be(new MergeRows(3, 1));
+            view.Layout.Result[2].Test().Be(new MergeRows(4, 1));
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTest]
     public void TypingAtTheEndOfAnUnterminatedLineBeforeADecidedConflictKeepsTheConflictApart()
     {
