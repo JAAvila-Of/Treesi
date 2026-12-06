@@ -7,15 +7,15 @@ namespace Treesi.Git;
 public sealed partial class GitInspector
 {
     // The objects behind these ids, in request order, from one `cat-file --batch` process instead of one process each.
-    // A missing object or a non-blob fails the read; one over the output limit fails as soon as its header is seen.
-    private async Task<IReadOnlyList<byte[]>> ReadBlobsAsync(string root, IReadOnlyList<string> ids, CancellationToken token)
+    // A missing object or a non-blob fails the read; one over the output limit fails as soon as its header is seen. Every
+    // object is checked as it is read, and Git is stopped once the last one is in: its exit code then says nothing.
+    internal async Task<IReadOnlyList<byte[]>> ReadBlobsAsync(string root, IReadOnlyList<string> ids, CancellationToken token)
     {
         if (ids.Count == 0) return [];
         var blobs = new List<byte[]>(ids.Count);
-        (int ExitCode, bool Stopped) result;
         try
         {
-            result = await _git.RunStreamingAsync(root, ["--no-replace-objects", "cat-file", "--batch"],
+            await _git.RunStreamingAsync(root, ["--no-replace-objects", "cat-file", "--batch"],
             async (raw, readToken) =>
             {
                 // Headers are read a byte at a time, which the buffer keeps from being a system call each.
@@ -39,8 +39,6 @@ public sealed partial class GitInspector
             }, token, string.Join('\n', ids) + "\n");
         }
         catch (EndOfStreamException) { throw new InspectionException("git_failed", "Git could not read a version of this conflict."); }
-        if (blobs.Count != ids.Count || result.ExitCode != 0 && !result.Stopped)
-            throw new InspectionException("git_failed", "Git could not read a version of this conflict.");
         return blobs;
     }
 

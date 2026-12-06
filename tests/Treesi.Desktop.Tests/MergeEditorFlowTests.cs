@@ -740,6 +740,52 @@ public sealed class MergeEditorFlowTests
     }
 
     [AvaloniaTest]
+    public async Task LiveRefreshKeepsTheEditorWhileTheFileIsLocked()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Ignore("Only Windows refuses to read a file another program holds without sharing.");
+        using var repo = Playground();
+        var merge = new CountingMerge(new Treesi.Git.GitInspector());
+        var window = CreateWindow("dark", 1400, 800, merge: merge);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var status = Get<TextBlock>(window, "OperationStatus");
+            view.Navigate(1);
+            view.TakeCurrentRegion(MergeSide.Incoming).Test().BeTrue();
+            var draft = view.Result.Text;
+            var shown = window.ShownConflictModel;
+            var models = merge.Models;
+
+            using (new FileStream(Path.Combine(repo.Root, OrdersPath), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                // Each change while the file is held open checks it once more and keeps the editor, its draft and no error.
+                for (var change = 0; change < 2; change++)
+                {
+                    await Refresh(window);
+                    await Settled(window);
+                    window.ShownConflictModel.Test().BeSameAs(shown);
+                    (view.Result.Text == draft).Test().BeTrue();
+                    view.OutsideChange.Test().BeFalse();
+                    Drafts(window).HasUnapplied().Test().BeTrue();
+                    status.Text.Test().Be("Live · the file is in use by another program");
+                    merge.Models.Test().Be(models);
+                }
+            }
+
+            // Free again and changed, the file is followed as usual: the draft stays and the change outside is announced.
+            var working = File.ReadAllText(Path.Combine(repo.Root, OrdersPath));
+            repo.Write(OrdersPath, ResolveFirstBlock(working, "        private readonly decimal _taxRate = 0.20m;\n"));
+            await Refresh(window);
+            await Settled(window);
+            (view.Result.Text == draft).Test().BeTrue();
+            view.OutsideChange.Test().BeTrue();
+            status.Text.Test().Be("This file changed outside Treesi. Reload it to review the latest version.");
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task NextConflictIsReadAheadAndOpensWithoutAnotherRead()
     {
         using var repo = TwoFilePlayground();

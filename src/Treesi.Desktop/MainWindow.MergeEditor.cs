@@ -139,7 +139,8 @@ public sealed partial class MainWindow
         try
         {
             if (_closed || _files.SelectedFile?.Path != item.Path || _conflictModel?.Path != item.Path) return;
-            if (await ShownConflictUnchangedAsync(item.Change, CancellationToken.None)) return;
+            // A file held open by another program is checked again on its next change.
+            if (await CheckShownConflictAsync(item.Change, CancellationToken.None) != ShownConflictState.Changed) return;
         }
         catch (InspectionException) { }
         if (!_closed && _files.SelectedFile?.Path == item.Path) await LoadDiffAsync(live: true);
@@ -153,15 +154,23 @@ public sealed partial class MainWindow
         if (!_closed && _conflictModel?.Path == item.Path && _files.SelectedFile?.Path == item.Path) PrefetchNextConflict(item.Path);
     }
 
+    private enum ShownConflictState { Changed, Unchanged, Unreadable }
+
+    private const string ConflictFileInUseStatus = "Live · the file is in use by another program";
+
     /// <summary>
     /// On a live refresh of the conflict the merge editor shows, reads only its fingerprint, which takes a few Git
-    /// processes instead of the whole model's; true when it is unchanged, so the editor stays as it is.
+    /// processes instead of the whole model's. Unchanged and Unreadable (the file is held open by another program, so its
+    /// state cannot be told this time) both keep the editor as it is; Changed reads the file again.
     /// </summary>
-    private async Task<bool> ShownConflictUnchangedAsync(FileChange change, CancellationToken token)
+    private async Task<ShownConflictState> CheckShownConflictAsync(FileChange change, CancellationToken token)
     {
         if (_conflictModel is not { } shown || shown.Path != change.Path || ConflictSource(change) is not var (merge, target) ||
-            target.Root != _conflictRoot) return false;
-        return await merge.ReadConflictFingerprintAsync(target, change.Path, token) == shown.Fingerprint;
+            target.Root != _conflictRoot) return ShownConflictState.Changed;
+        var fingerprint = await merge.ReadConflictFingerprintAsync(target, change.Path, token);
+        return fingerprint == shown.Fingerprint ? ShownConflictState.Unchanged
+            : fingerprint == ConflictFingerprint.Unreadable ? ShownConflictState.Unreadable
+            : ShownConflictState.Changed;
     }
 
     // The service and working tree a conflicted file is read from, while an operation waits on it outside a revision comparison.

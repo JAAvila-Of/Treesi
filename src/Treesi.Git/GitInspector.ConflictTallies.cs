@@ -78,7 +78,7 @@ public sealed partial class GitInspector
         var entriesRead = RunAsync(root, ["ls-files", "-u", "-z"], token);
         await Settled(headRead, entriesRead);
         if (await headRead is not { } head) return [];
-        var entries = await SplitConflictEntriesAsync(root, wanted, (await entriesRead).Output, token);
+        var entries = SplitConflictEntries(wanted, (await entriesRead).Output);
 
         var candidates = new List<(string Path, ConflictVersion? Base, ConflictVersion Current, ConflictVersion Incoming)>();
         foreach (var path in wanted)
@@ -95,12 +95,12 @@ public sealed partial class GitInspector
         return states;
     }
 
-    // Each file's records as `ls-files -u -z -- <path>` would list them, taken from the records of the whole index. A plain
-    // pathspec also matches whatever lies under a directory of that name; a path with wildcards or pathspec magic is left to
-    // Git itself, since its matches cannot be told from the name alone.
-    private async Task<Dictionary<string, string>> SplitConflictEntriesAsync(string root, List<string> paths, string output, CancellationToken token)
+    // Each file's records as `ls-files -u -z -- <path>` would list them, taken from the records of the whole index. Every
+    // Git call takes its paths literally (--literal-pathspecs), so a path matches itself and whatever lies under a directory
+    // of that name, even one that looks like a pattern or starts with pathspec magic.
+    private static Dictionary<string, string> SplitConflictEntries(List<string> paths, string output)
     {
-        var records = paths.Where(path => !IsPathspecPattern(path)).ToDictionary(path => path, _ => new StringBuilder(), StringComparer.Ordinal);
+        var records = paths.ToDictionary(path => path, _ => new StringBuilder(), StringComparer.Ordinal);
         foreach (var record in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             var tab = record.IndexOf('\t');
@@ -110,13 +110,8 @@ public sealed partial class GitInspector
             for (var slash = path.IndexOf('/'); slash > 0; slash = path.IndexOf('/', slash + 1))
                 if (records.TryGetValue(path[..slash], out var parent)) parent.Append(record).Append('\0');
         }
-        var entries = records.ToDictionary(item => item.Key, item => item.Value.ToString(), StringComparer.Ordinal);
-        foreach (var path in paths.Where(IsPathspecPattern))
-            entries[path] = (await RunAsync(root, ["ls-files", "-u", "-z", "--", path], token)).Output;
-        return entries;
+        return records.ToDictionary(item => item.Key, item => item.Value.ToString(), StringComparer.Ordinal);
     }
-
-    private static bool IsPathspecPattern(string path) => path.StartsWith(':') || path.AsSpan().IndexOfAny("*?[\\") >= 0;
 
     // Each working file's blob id as `hash-object --no-filters -- <path>` gives it, from one process for the list. A file
     // that cannot be opened (held by another program, or gone) is left out, as the editor falls back for it.

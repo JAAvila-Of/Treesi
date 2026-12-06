@@ -414,9 +414,11 @@ public sealed partial class MainWindow : Window
         {
             var revisions = _revisionComparison;
             // A live refresh of the conflict on screen checks its fingerprint first and rereads the model only when it moved.
-            if (live && await ShownConflictUnchangedAsync(item.Change, token))
+            // A file another program holds open keeps the editor and its draft as they are until its next change.
+            if (live && await CheckShownConflictAsync(item.Change, token) is var shownState && shownState != ShownConflictState.Changed)
             {
                 if (_closed || _loading != cancellation) return;
+                if (shownState == ShownConflictState.Unreadable) { _status.Text = ConflictFileInUseStatus; return; }
                 _mergeEditor.OutsideChange = false;
                 _status.Text = "Live · no new differences";
                 return;

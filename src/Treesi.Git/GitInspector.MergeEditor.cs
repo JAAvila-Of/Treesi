@@ -18,9 +18,18 @@ public sealed partial class GitInspector
         WithWriteScopeAsync(target, [], token, (root, gitDirectory) => ReadConflictModelCoreAsync(root, path, token, gitDirectory, target),
             WriteOperationScope.Resolution);
 
+    // A working file another program holds open cannot be hashed, as when the model is read; its state reads as unreadable
+    // instead of failing, so a refresh keeps what it shows and tries again on the next change.
     public Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
         WithWriteScopeAsync(target, [], token, async (root, gitDirectory) =>
-            (await ReadConflictEntriesAsync(root, ValidateWritePath(root, path), token, gitDirectory))?.Fingerprint, WriteOperationScope.Resolution);
+        {
+            path = ValidateWritePath(root, path);
+            try { return (await ReadConflictEntriesAsync(root, path, token, gitDirectory))?.Fingerprint; }
+            catch (InspectionException error) when (error.Code == "git_failed" && !CanOpenForReading(Path.Combine(root, path)))
+            {
+                return ConflictFingerprint.Unreadable;
+            }
+        }, WriteOperationScope.Resolution);
 
     public async Task<ConflictModel?> ReadConflictModelAsync(string root, string path, CancellationToken cancellationToken = default)
     {
@@ -85,9 +94,10 @@ public sealed partial class GitInspector
         (await ReadConflictModelOutcomeAsync(root, path, token, gitDirectory, target, known)).Model;
 
     // A model read's result, and whether it follows from the conflict's state alone. A result that does (a binary or
-    // non-UTF-8 version, a special side, a file too large) holds while the fingerprint does; one that came from a file
-    // held open or a Git failure may change on the next read. Working holds the working file's bytes the result was
-    // read from, when it was: the file is hashed for the fingerprint before it is read, so it may have changed between.
+    // non-UTF-8 version, a special side, a version too large) holds while the fingerprint does; one that came from a file
+    // held open, a Git failure or a working file too large may change on the next read. Working holds the working file's
+    // bytes the result was read from, when it was: the file is hashed for the fingerprint before it is read, so it may
+    // have changed between. A working file too large is never read, so nothing ties its size to the bytes hashed.
     private sealed record ConflictModelOutcome(ConflictModel? Model, bool Lasting, byte[]? Working = null)
     {
         // Whether the result follows from the bytes the fingerprint names; only then does it hold while the fingerprint
@@ -110,7 +120,7 @@ public sealed partial class GitInspector
         if (state is null || state.Base is { Mode: var mode } && !IsRegularFile(mode)) return new(null, true);
         // A working file too large for the editor goes back to the previous comparison before any merge work starts.
         var full = Path.Combine(root, path);
-        try { if (new FileInfo(full).Length > GitProcess.OutputLimit) return new(null, true); }
+        try { if (new FileInfo(full).Length > GitProcess.OutputLimit) return new(null, false); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
 
         // Everything below depends only on the conflict's entries, so the Git processes run side by side instead of one
@@ -143,7 +153,10 @@ public sealed partial class GitInspector
             incoming = await incomingRead;
             baseText = await baseRead;
         }
-        catch (InspectionException error) when (error.Code is "output_limit" or "git_failed" or "path_not_found") { return new(null, error.Code == "output_limit"); }
+        catch (InspectionException error) when (error.Code is "output_limit" or "git_failed" or "path_not_found")
+        {
+            return new(null, error.Code == "output_limit" && !workingRead.IsFaulted);
+        }
         catch (OperationCanceledException) when (stopped) { return new(null, !FailedTransiently(workingRead, versionsRead)); }
         if (working is null || current is null || incoming is null || baseText is null) return new(null, true, workingBytes);
 
@@ -159,10 +172,10 @@ public sealed partial class GitInspector
         return new(new ConflictModel(path, state.Operation, model, currentSide, incomingSide, state.Fingerprint), lasting, workingBytes);
     }
 
-    // Whether the reads stopped on a failure that may pass (a file held open, a Git failure) rather than on a version the
-    // editor cannot use. Only a version over the size limit fails for good.
-    private static bool FailedTransiently(params Task[] reads) =>
-        reads.Any(read => read.IsFaulted && read.Exception?.InnerException is not InspectionException { Code: "output_limit" });
+    // Whether the reads stopped on a failure that may pass (a file held open, a Git failure, a working file grown too
+    // large) rather than on a version the editor cannot use. Only a version over the size limit fails for good.
+    private static bool FailedTransiently(Task workingRead, Task versionsRead) => workingRead.IsFaulted ||
+        versionsRead.IsFaulted && versionsRead.Exception?.InnerException is not InspectionException { Code: "output_limit" };
 
     // The base (empty when the file was added on both sides), current and incoming texts from one Git process; a version that
     // is binary or not UTF-8 reads as null.
@@ -227,7 +240,7 @@ public sealed partial class GitInspector
                 : await ReadHeadSideAsync(root, token);
             var headName = await ReadStateLineAsync(Path.Combine(rebase, "head-name"), token);
             var branch = headName is not null && headName.StartsWith("refs/heads/", StringComparison.Ordinal) && headName.Length > "refs/heads/".Length &&
-                !headName.Any(char.IsControl) && OperationMessages.IsDisplaySafe(headName) ? headName["refs/heads/".Length..] : null;
+                OperationMessages.IsDisplaySafe(headName) ? headName["refs/heads/".Length..] : null;
             return (currentSide, await ReadSideAsync(root, incoming, branch, branch, token));
         }
 
@@ -272,7 +285,7 @@ public sealed partial class GitInspector
         try { result = await _git.RunAsync(root, ["name-rev", "--name-only", "--no-undefined", commit], token); }
         catch (InspectionException) { return null; }
         var name = result.Output.Trim();
-        return result.ExitCode == 0 && name.Length is > 0 and <= 255 && !name.Any(char.IsControl) && OperationMessages.IsDisplaySafe(name) ? name : null;
+        return result.ExitCode == 0 && name.Length is > 0 and <= 255 && OperationMessages.IsDisplaySafe(name) ? name : null;
     }
 
     // Git's own merge of the three blobs, attributed side by side. It counts as exact only when the working file is still
@@ -427,8 +440,7 @@ public sealed partial class GitInspector
     // 'name'"). The reference is kept only while it still points at the incoming commit.
     private async Task<(string? Label, string? Reference)> ReadMergeSourceAsync(string root, string commit, CancellationToken token)
     {
-        var path = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_MSG"], token)).Output.TrimEnd('\r', '\n');
-        if (await ReadStateLineAsync(path, token) is not { } line) return (null, null);
+        if (await ReadStateLineAsync(await MergeMessagePathAsync(root, token), token) is not { } line) return (null, null);
 
         foreach (var (prefix, namespaceRoot) in new[] { ("Merge branch '", "refs/heads/"), ("Merge remote-tracking branch '", "refs/remotes/") })
         {
@@ -436,7 +448,7 @@ public sealed partial class GitInspector
             var end = line.IndexOf('\'', prefix.Length);
             if (end <= prefix.Length) return (null, null);
             var name = line[prefix.Length..end];
-            if (name.Length > 255 || name.Any(char.IsControl) || !OperationMessages.IsDisplaySafe(name)) return (null, null);
+            if (name.Length > 255 || !OperationMessages.IsDisplaySafe(name)) return (null, null);
             var reference = namespaceRoot + name;
             var resolved = await _git.RunAsync(root, ["rev-parse", "--verify", "--quiet", reference + "^{commit}"], token);
             return (name, resolved.ExitCode == 0 && resolved.Output.Trim() == commit ? reference : null);

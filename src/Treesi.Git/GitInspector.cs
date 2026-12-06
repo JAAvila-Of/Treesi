@@ -77,7 +77,7 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
     // MERGE_MSG as text, or null when it is absent, a link or unreadable. Only its first 64 KiB are read.
     private async Task<string?> ReadMergeMessageAsync(string root, CancellationToken token)
     {
-        var path = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_MSG"], token)).Output.TrimEnd('\r', '\n');
+        var path = await MergeMessagePathAsync(root, token);
         try
         {
             if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return null;
@@ -89,6 +89,12 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
+
+    // Where MERGE_MSG sits: in the working tree's own Git directory, a linked worktree's included. Git's absolute --git-path
+    // resolves links all the way, the file's own included, which would hide a link in its place, so only the directory comes
+    // from Git.
+    private async Task<string> MergeMessagePathAsync(string root, CancellationToken token) =>
+        Path.Combine((await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n'), "MERGE_MSG");
 
     // Each operation's own marker in a working tree's Git directory. REBASE_HEAD is not one: Git leaves it behind once a
     // rebase has finished.
@@ -130,23 +136,30 @@ public sealed partial class GitInspector(string gitExecutable = "git", TimeSpan?
 
     // Whether the ref store holds exactly this root ref. show-ref --verify takes the full name only, so a branch or tag that
     // happens to be called CHERRY_PICK_HEAD is never mistaken for the operation's head, as rev-parse's name lookup would.
+    // Root refs such as CHERRY_PICK_HEAD are accepted since Git 2.44.0 ("git show-ref --verify" did not show things like
+    // "CHERRY_PICK_HEAD", which has been corrected: Documentation/RelNotes/2.44.0.txt, commit 1dbe401563 "show-ref
+    // --verify: accept pseudorefs"), and a reftable repository needs Git 2.45 or later, so every Git that writes one has it.
+    // Quiet, it exits 0 when the ref exists, 1 when it does not, and with any other code when Git fails.
     private async Task<bool> HasRefStoreHeadAsync(string root, string name, CancellationToken token) =>
         (await _git.RunAsync(root, ["show-ref", "--verify", "--quiet", name], token)).ExitCode switch
         {
             0 => true,
             1 => false,
-            _ => throw new InspectionException("git_failed", "Git could not read the operation in progress. Check that the repository is accessible.")
+            _ => throw OperationUnreadable()
         };
 
-    // The object an operation head in the ref store names, or null when it is absent. Quiet show-ref tells absence from
-    // failure but prints nothing, so the id is a second read.
+    // The object an operation head in the ref store names, or null when it is absent. One read prints the id; it fails alike
+    // (exit 128) for a missing ref and a Git failure, so only a failed read is followed by the quiet check that tells them apart.
     private async Task<string?> ReadRefStoreHeadAsync(string root, string name, CancellationToken token)
     {
-        if (!await HasRefStoreHeadAsync(root, name, token)) return null;
         var result = await _git.RunAsync(root, ["show-ref", "--verify", "--hash", name], token);
-        // The operation may have ended between the two reads.
-        return result.ExitCode == 0 ? result.Output.Trim() : null;
+        if (result.ExitCode == 0) return result.Output.Trim();
+        // A ref that exists although it could not be read is a failure, not an absence.
+        return await HasRefStoreHeadAsync(root, name, token) ? throw OperationUnreadable() : null;
     }
+
+    private static InspectionException OperationUnreadable() =>
+        new("git_failed", "Git could not read the operation in progress. Check that the repository is accessible.");
 
     public async Task<FileDiff> DiffAsync(string repository, string path, Comparison comparison,
         CancellationToken cancellationToken = default, DiffOptions? options = null)

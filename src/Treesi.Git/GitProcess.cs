@@ -93,6 +93,10 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
             cancellationToken.ThrowIfCancellationRequested();
             if (!process.Start()) throw new InspectionException("git_unavailable", "Git could not be started.");
             var error = ReadAsync(process.StandardError.BaseStream, 64 * 1024, process, deadline.Token);
+            // stderr is only drained, never reported, and a consumer or input that fails leaves this method before it is
+            // awaited; its own failure (too much text, Git stopped) must not surface later as an unobserved exception.
+            _ = error.ContinueWith(static read => _ = read.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             // The input is small and Git reads it before answering, so writing it first cannot block on a full output pipe.
             await WriteInputAsync(process, input, deadline.Token).ConfigureAwait(false);
             var output = new OutputStream(process.StandardOutput.BaseStream);

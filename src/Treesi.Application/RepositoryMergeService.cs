@@ -5,7 +5,14 @@ namespace Treesi.Application;
 public sealed record MergeSource(string Name, string Revision);
 public sealed record MergeDraft(string IncomingRevision, CommitDraft Index, int ConflictCount, string ConflictFingerprint);
 /// <summary>What a conflict was read against: the operation's incoming commit, the file's unmerged index entries and its working bytes.</summary>
-public sealed record ConflictFingerprint(string OperationHead, string Index, string Working);
+public sealed record ConflictFingerprint(string OperationHead, string Index, string Working)
+{
+    /// <summary>
+    /// The state of a conflict whose working file could not be read this time, because another program holds it open. It
+    /// matches no model, and a later read may give the real state.
+    /// </summary>
+    public static ConflictFingerprint Unreadable { get; } = new("", "", "");
+}
 public sealed record ConflictReview(FileDiff Diff, ConflictFingerprint Fingerprint);
 /// <summary>How many conflicts a conflicted file's merge model has, and the state that count was read from.</summary>
 public sealed record ConflictTally(string Path, ConflictFingerprint Fingerprint, int Conflicts);
@@ -120,7 +127,8 @@ public sealed class RepositoryMergeService(IRepositoryMerge repository)
     {
         ValidateResolution(target);
         ArgumentNullException.ThrowIfNull(paths);
-        if (paths.Count > MaxTallyPaths || paths.Any(path => string.IsNullOrWhiteSpace(path) || path.Length > 4096 || path.Contains('\0')))
+        if (paths.Any(string.IsNullOrWhiteSpace)) throw new InspectionException("invalid_path", "A path is required.");
+        if (paths.Count > MaxTallyPaths || paths.Any(path => path.Length > 4096 || path.Contains('\0')))
             throw new InspectionException("invalid_path", "Choose up to 2,000 conflicted repository files.");
         return repository.CountConflictsAsync(target, paths, token);
     }

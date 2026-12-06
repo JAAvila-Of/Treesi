@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
+using Treesi.Domain;
 using Treesi.Git;
 
 namespace Treesi.Tests;
@@ -59,6 +60,51 @@ public sealed class GitStreamingTests
         (exit, stopped) = await git.RunStreamingAsync(Path.GetTempPath(), ["log"], ReadToTheEnd, CancellationToken.None);
         stopped.Test().BeFalse();
         exit.Test().Be(3);
+    }
+
+    [Test]
+    public async Task AStreamingConsumerFailureObservesStderr()
+    {
+        using var fixture = new GitFixture();
+        var unobserved = new List<Exception>();
+        EventHandler<UnobservedTaskExceptionEventArgs> note = (_, args) =>
+        {
+            lock (unobserved) unobserved.AddRange(args.Exception.InnerExceptions.OfType<InspectionException>());
+        };
+        TaskScheduler.UnobservedTaskException += note;
+        try
+        {
+            (await ConsumerFailsWhileStderrOverflows(fixture.Root)).Test().BeTrue();
+            // The stderr read fails on its own once Git writes past its limit; a failure nobody looked at surfaces when the
+            // task is collected.
+            for (var attempt = 0; attempt < 10; attempt++)
+            {
+                await Task.Delay(50);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+            lock (unobserved) unobserved.Test().BeEmpty();
+        }
+        finally { TaskScheduler.UnobservedTaskException -= note; }
+    }
+
+    // Git writes more to stderr than is kept before it writes any output; the consumer fails once the output ends. Kept in
+    // its own method so nothing in the test still refers to the run's tasks when they are collected.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task<bool> ConsumerFailsWhileStderrOverflows(string root)
+    {
+        var noisy = "alias.noisy=!f() { yes 0123456789abcdef | head -c 100000 >&2; echo out; }; f";
+        var git = new GitProcess("git", TimeSpan.FromSeconds(15));
+        try
+        {
+            await git.RunStreamingAsync(root, ["-c", noisy, "noisy"], async (stream, token) =>
+            {
+                await stream.ReadAtLeastAsync(new byte[1], 1, throwOnEndOfStream: false, token);
+                throw new InvalidOperationException("The consumer failed.");
+            }, CancellationToken.None);
+        }
+        catch (InvalidOperationException) { return true; }
+        return false;
     }
 
     // Stopping is not instant, so the process gets a bounded moment to finish dying.

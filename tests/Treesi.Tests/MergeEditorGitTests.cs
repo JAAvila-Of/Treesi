@@ -582,6 +582,31 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task AnOversizeReadIsNotCachedUnderAStaleFingerprint()
+    {
+        using var fixture = Playground();
+        var path = Path.Combine(fixture.Root, "Orders.cs");
+        var original = File.ReadAllBytes(path);
+        var originalId = fixture.Git("hash-object", "--no-filters", "--", "Orders.cs").Trim();
+        // The file is hashed as it was, then grows past what the editor opens before it is read for the model.
+        var hashedBeforeTheChange = false;
+        var git = new GitInspector(arguments => hashedBeforeTheChange && arguments.Contains("--stdin-paths") ? new GitResult(0, originalId + "\n") : null);
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var grown = new byte[GitProcess.OutputLimit + 1];
+        Array.Fill(grown, (byte)'x');
+        File.WriteAllBytes(path, grown);
+        hashedBeforeTheChange = true;
+        (await merge.CountConflictsAsync(target, ["Orders.cs"])).Test().BeEmpty();
+
+        // The file goes back to what was hashed: the size it had in between says nothing about those bytes.
+        hashedBeforeTheChange = false;
+        File.WriteAllBytes(path, original);
+
+        (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single().Conflicts.Test().Be(3);
+    }
+
+    [Test]
     public async Task TalliesLeaveOutOnlyASubmoduleConflict()
     {
         // Both branches move a submodule's pointer, which conflicts like a file but whose path is a directory.
@@ -688,19 +713,24 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
-    public async Task TallyFingerprintsKeepPathspecMatches()
+    public async Task TallyFingerprintsReadPatternLikeNamesLiterally()
     {
+        // Every Git call takes its paths literally, so a name that looks like a pattern matches only itself and needs no
+        // read of its own.
         using var fixture = Merge(
             f => { f.Write("o[r]ders.txt", "one\ntwo\n"); f.Write("orders.txt", "one\ntwo\n"); },
             f => { f.Write("o[r]ders.txt", "one\nincoming\n"); f.Write("orders.txt", "one\nincoming\n"); },
             f => { f.Write("o[r]ders.txt", "one\ncurrent\n"); f.Write("orders.txt", "one\ncurrent\n"); });
-        var git = new GitInspector();
+        var calls = new List<string[]>();
+        var git = new GitInspector(arguments => { lock (calls) calls.Add([.. arguments]); return null; });
         var merge = new RepositoryMergeService(git);
         var target = await Target(git, fixture);
+        lock (calls) calls.Clear();
 
         var tallies = await merge.CountConflictsAsync(target, ["o[r]ders.txt", "orders.txt"]);
 
         tallies.Count.Test().Be(2);
+        lock (calls) calls.Count(call => call.Contains("ls-files")).Test().Be(1);
         foreach (var tally in tallies)
             (tally.Fingerprint == await merge.ReadConflictFingerprintAsync(target, tally.Path)).Test().BeTrue();
     }
@@ -714,22 +744,24 @@ public sealed class MergeEditorGitTests
         var target = await Target(git, fixture);
 
         await Reject(() => merge.CountConflictsAsync(target, [.. Enumerable.Repeat("Orders.cs", 2001)]), "invalid_path");
-        await Reject(() => merge.CountConflictsAsync(target, ["Orders.cs", " "]), "invalid_path");
+        await Reject(() => merge.CountConflictsAsync(target, ["Orders.cs", " "]), "invalid_path", "A path is required.");
         await Reject(() => merge.CountConflictsAsync(target, ["../Orders.cs"]), "invalid_path");
         (await merge.CountConflictsAsync(target, [.. Enumerable.Repeat("Orders.cs", 2000)])).Count.Test().Be(1);
     }
 
     [Test]
-    public async Task BothAddedFilesStillReadExact()
+    public async Task BothAddedCountsExactlyOneConflict()
     {
         using var fixture = Merge(f => f.Write("Keep.txt", "keep\n"), f => f.Write("New.cs", "incoming\nshared\n"),
             f => f.Write("New.cs", "current\nshared\n"));
         var git = new GitInspector();
+        var target = await Target(git, fixture);
 
-        var conflict = await git.ReadConflictModelAsync(await Target(git, fixture), "New.cs", CancellationToken.None);
+        var conflict = await git.ReadConflictModelAsync(target, "New.cs", CancellationToken.None);
 
         conflict!.Model.Mode.Test().Be(MergeSourceMode.Exact);
-        (conflict.Model.ConflictCount >= 1).Test().BeTrue();
+        conflict.Model.ConflictCount.Test().Be(1);
+        (await new RepositoryMergeService(git).CountConflictsAsync(target, ["New.cs"])).Single().Conflicts.Test().Be(1);
     }
 
     [Test]
@@ -744,6 +776,94 @@ public sealed class MergeEditorGitTests
             (await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None)).Test().BeNull();
 
         (await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None))!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+    }
+
+    [Test]
+    public async Task ALockedWorkingFileHasAnUnreadableFingerprint()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Ignore("Only Windows refuses to read a file another program holds without sharing.");
+        using var fixture = Playground();
+        var git = new GitInspector();
+        var merge = new RepositoryMergeService(git);
+        var target = await Target(git, fixture);
+        var fingerprint = await merge.ReadConflictFingerprintAsync(target, "Orders.cs");
+
+        // Held open by another program, the file says nothing about its conflict this time; the read itself does not fail.
+        using (new FileStream(Path.Combine(fixture.Root, "Orders.cs"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            (await merge.ReadConflictFingerprintAsync(target, "Orders.cs")).Test().Be(ConflictFingerprint.Unreadable);
+
+        (await merge.ReadConflictFingerprintAsync(target, "Orders.cs")).Test().Be(fingerprint);
+        (fingerprint == ConflictFingerprint.Unreadable).Test().BeFalse();
+    }
+
+    [Test]
+    public async Task BatchReadRejectsAMissingObject()
+    {
+        using var fixture = new GitFixture();
+        var git = new GitInspector();
+        var missing = new string('1', 40);
+
+        await NoGitLeftAfter(() => Reject(() => git.ReadBlobsAsync(fixture.Root, [missing], CancellationToken.None), "git_failed"));
+    }
+
+    [Test]
+    public async Task BatchReadRejectsANonBlob()
+    {
+        using var fixture = new GitFixture();
+        var git = new GitInspector();
+        var blob = fixture.Git("rev-parse", "HEAD:sample.txt").Trim();
+        var tree = fixture.Git("rev-parse", "HEAD^{tree}").Trim();
+
+        // The blob before it is read in full; the tree after it fails the read.
+        await NoGitLeftAfter(() => Reject(() => git.ReadBlobsAsync(fixture.Root, [blob, tree], CancellationToken.None), "git_failed"));
+    }
+
+    [Test]
+    public async Task BatchReadRejectsAnOversizeObject()
+    {
+        using var fixture = new GitFixture();
+        var large = new byte[GitProcess.OutputLimit + 1];
+        Array.Fill(large, (byte)'x');
+        File.WriteAllBytes(Path.Combine(fixture.Root, "large.txt"), large);
+        var id = fixture.Git("hash-object", "-w", "--no-filters", "--", "large.txt").Trim();
+        var git = new GitInspector();
+
+        // Git is still writing the object when its header is refused, so it has to be stopped.
+        await NoGitLeftAfter(() => Reject(() => git.ReadBlobsAsync(fixture.Root, [id], CancellationToken.None), "output_limit"));
+    }
+
+    [Test]
+    public async Task BatchReadRejectsATruncatedStream()
+    {
+        using var fixture = new GitFixture();
+        var id = fixture.Git("rev-parse", "HEAD:sample.txt").Trim();
+        var git = new GitInspector(arguments => arguments.Contains("cat-file") ? new GitResult(0, id + " blob 100\nfirst\n") : null);
+
+        await Reject(() => git.ReadBlobsAsync(fixture.Root, [id], CancellationToken.None), "git_failed");
+    }
+
+    // The Git processes started while the action ran have all ended once it returns, give or take a moment for a stopped
+    // one to finish dying.
+    private static async Task NoGitLeftAfter(Func<Task> action)
+    {
+        var before = GitProcessIds();
+        await action();
+        foreach (var id in GitProcessIds().Except(before))
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.GetProcessById(id);
+                process.WaitForExit(5000).Test().BeTrue();
+            }
+            catch (ArgumentException) { }
+        }
+    }
+
+    private static HashSet<int> GitProcessIds()
+    {
+        var processes = System.Diagnostics.Process.GetProcessesByName("git");
+        try { return [.. processes.Select(process => process.Id)]; }
+        finally { foreach (var process in processes) process.Dispose(); }
     }
 
     [Test]
@@ -1010,6 +1130,9 @@ public sealed class MergeEditorGitTests
     [TestCase("a\u2028b", false)]
     [TestCase("a\uFFFDb", false)]
     [TestCase("a\uD800b", false)]
+    [TestCase("a\tb", false)]
+    [TestCase("a\u0085b", false)]
+    [TestCase("a\u007Fb", false)]
     public void OnlyDisplaySafeNamesAreShown(string name, bool expected) => OperationMessages.IsDisplaySafe(name).Test().Be(expected);
 
     [Test]
@@ -1108,6 +1231,98 @@ public sealed class MergeEditorGitTests
         var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
 
         conflict.Test().BeNull();
+    }
+
+    [Test]
+    public async Task ReftableRevertIsDetected()
+    {
+        using var fixture = new GitFixture(refFormat: "reftable");
+        fixture.Write("Orders.cs", OrdersBase);
+        Commit(fixture, "chore: create the base");
+        fixture.Write("Orders.cs", OrdersIncoming);
+        Commit(fixture, IncomingSubject);
+        fixture.Write("Orders.cs", OrdersIncoming.Replace("_discount = 0.10m", "_discount = 0.15m", StringComparison.Ordinal));
+        Commit(fixture, "fix: raise the discount");
+        fixture.GitAllowingFailure("-c", "core.hooksPath=", "-c", "core.editor=true", "revert", "--no-edit", "HEAD~1");
+        var gitDirectory = fixture.Git("rev-parse", "--absolute-git-dir").Trim();
+        File.Exists(Path.Combine(gitDirectory, "REVERT_HEAD")).Test().BeFalse();
+        var calls = new List<string[]>();
+        var git = new GitInspector(arguments => { lock (calls) calls.Add([.. arguments]); return null; });
+
+        (await git.InspectAsync(fixture.Root)).Operation.Kind.Test().Be(RepositoryOperationKind.Revert);
+        var target = await Target(git, fixture);
+        lock (calls) calls.Clear();
+        var fingerprint = await new RepositoryMergeService(git).ReadConflictFingerprintAsync(target, "Orders.cs");
+
+        fingerprint!.OperationHead.Test().Be(fixture.Git("rev-parse", "REVERT_HEAD").Trim());
+        // The kind asks about both operation heads each time it is read; the revert's commit is then read with one call.
+        lock (calls)
+        {
+            calls.Count(call => call.Contains("show-ref") && call.Contains("--hash")).Test().Be(1);
+            calls.Count(call => call.Contains("show-ref") && call.Contains("--quiet") && call.Contains("REVERT_HEAD"))
+                .Test().Be(calls.Count(call => call.Contains("show-ref") && call.Contains("--quiet") && call.Contains("CHERRY_PICK_HEAD")));
+        }
+        fixture.Write("notes.txt", "unrelated\n");
+        await Reject(() => new RepositoryWriteService(git, git).SaveStashAsync(target, "work in progress"), "operation_in_progress");
+    }
+
+    [Test]
+    public async Task MergeMessageBeyond64KiBFallsBackToSession()
+    {
+        using var fixture = Playground();
+        var path = Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), "MERGE_MSG");
+        fixture.Git("add", "--", "Orders.cs");
+        var filler = string.Concat(Enumerable.Repeat("# a long note that pushes the hint further away\n", 1500));
+
+        // Within the part that is read, the message still tells that the merge stopped on conflicts.
+        File.WriteAllText(path, "Merge branch 'topic'\n\n# Conflicts:\n#\tOrders.cs\n" + filler);
+        (await new GitInspector().InspectAsync(fixture.Root)).Operation.HadConflicts.Test().Be(true);
+
+        // Past it, the message cannot tell, so the session's own memory decides.
+        File.WriteAllText(path, "Merge branch 'topic'\n\n" + filler + "# Conflicts:\n#\tOrders.cs\n");
+        (filler.Length > 64 * 1024).Test().BeTrue();
+        (await new GitInspector().InspectAsync(fixture.Root)).Operation.HadConflicts.Test().BeNull();
+    }
+
+    [Test]
+    public async Task MergeMessageLinkIsRefused()
+    {
+        using var fixture = Playground();
+        var gitDirectory = fixture.Git("rev-parse", "--absolute-git-dir").Trim();
+        var path = Path.Combine(gitDirectory, "MERGE_MSG");
+        var elsewhere = Path.Combine(fixture.Root, "message.txt");
+        File.Copy(path, elsewhere);
+        File.Delete(path);
+        try { File.CreateSymbolicLink(path, elsewhere); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Assert.Ignore("Symbolic links are unavailable here."); }
+        var git = new GitInspector();
+
+        // Neither the label nor the conflicts hint is read through the link.
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+        conflict!.Incoming.Label.Test().Be(fixture.Git("rev-parse", "--short", "topic").Trim());
+        conflict.Incoming.Reference.Test().BeNull();
+        fixture.Git("add", "--", "Orders.cs");
+        (await git.InspectAsync(fixture.Root)).Operation.HadConflicts.Test().BeNull();
+    }
+
+    [Test]
+    public async Task MergeMessageCutMidCharacterIsDisplaySafe()
+    {
+        using var fixture = Playground();
+        var path = Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), "MERGE_MSG");
+        // Only the first 1,024 bytes of the line are read, and the last of them is the first byte of a two-byte character.
+        var prefix = "Merge branch '";
+        var name = new string('a', 1023 - prefix.Length) + "éé'";
+        var bytes = Encoding.UTF8.GetBytes(prefix + name + "\n\n# Conflicts:\n#\tOrders.cs\n");
+        (bytes[1023] == 0xC3).Test().BeTrue();
+        File.WriteAllBytes(path, bytes);
+        var git = new GitInspector();
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs");
+
+        conflict!.Incoming.Label.Test().Be(fixture.Git("rev-parse", "--short", "topic").Trim());
+        OperationMessages.IsDisplaySafe(conflict.Incoming.Label).Test().BeTrue();
+        conflict.Incoming.Reference.Test().BeNull();
     }
 
     [Test]
@@ -1257,12 +1472,14 @@ public sealed class MergeEditorGitTests
         return new(worktree.WorktreeRoot!, worktree.Branch, worktree.CommitId);
     }
 
-    private static async Task Reject(Func<Task> action, string code)
+    private static async Task Reject(Func<Task> action, string code, string? message = null)
     {
-        string? actual = null;
+        InspectionException? actual = null;
         try { await action(); }
-        catch (InspectionException exception) { actual = exception.Code; }
-        actual.Test().Be(code);
+        catch (InspectionException exception) { actual = exception; }
+        actual?.Code.Test().Be(code);
+        actual.Test().NotBeNull();
+        if (message is not null) actual!.Message.Test().Be(message);
     }
 
     private sealed class NoConflictModels : IRepositoryReader
