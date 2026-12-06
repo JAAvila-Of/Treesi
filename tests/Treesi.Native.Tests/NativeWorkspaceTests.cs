@@ -122,8 +122,7 @@ public sealed class NativeWorkspaceTests
     {
         var original = File.ReadAllText(_repository!.SamplePath);
         var name = "Review " + Guid.NewGuid().ToString("N")[..8];
-        Element("WorkspacePickerButton").Click();
-        Element("NewWorkspaceGroupButton").Click();
+        NativeSteps.ClickThenWait(_driver!, "WorkspacePickerButton", new ByAccessibilityId("NewWorkspaceGroupButton")).Click();
         AppiumElement Editor() => _driver!.FindElements(By.Name("Edit workspace name; Enter saves and Escape cancels")).First(item => item.Displayed);
         Editor().Clear(); Editor().SendKeys(name + Keys.Enter);
         WaitUntil(() => Element("AddCurrentWorkspaceRepositoryButton").Enabled);
@@ -134,8 +133,7 @@ public sealed class NativeWorkspaceTests
         Editor().Clear(); Editor().SendKeys(name + " renamed" + Keys.Enter);
         Element("OpenWorkspaceRepositoryButton").Click();
         WaitUntil(() => Element("WorkspacePickerCaption").Text == name + " renamed" && Element("DiffSearch").Enabled);
-        Element("WorkspacePickerButton").Click();
-        _driver.FindElement(By.Name("Actions for workspace: " + name + " renamed")).Click();
+        NativeSteps.ClickThenWait(_driver, "WorkspacePickerButton", By.Name("Actions for workspace: " + name + " renamed")).Click();
         _driver.FindElements(By.Name("Delete workspace")).First(item => item.Displayed).Click();
         Element("NewWorkspaceGroupButton").SendKeys(Keys.Escape);
         WaitUntil(() => Element("WorkspacePickerButton").GetAttribute("HasKeyboardFocus").Equals("true", StringComparison.OrdinalIgnoreCase));
@@ -176,7 +174,7 @@ public sealed class NativeWorkspaceTests
         WaitUntil(() => Element("DiffSearch").Enabled && Element("RevisionEndpointsButton").Displayed);
         EnterText("DiffSearch", "historical"); Element("FindNextButton").Click();
         WaitUntil(() => Element("OperationStatus").Text == "Match selected in diff");
-        Element("RevisionEndpointsButton").Click(); Element("ReturnToWorkingButton").Click();
+        NativeSteps.ClickThenWait(_driver!, "RevisionEndpointsButton", new ByAccessibilityId("ReturnToWorkingButton")).Click();
         WaitUntil(() => Element("ComparisonSelector").Displayed && Element("DiffSearch").Enabled);
         EnterText("DiffSearch", "changed"); Element("FindNextButton").Click();
         WaitUntil(() => Element("OperationStatus").Text == "Match selected in diff");
@@ -204,7 +202,7 @@ public sealed class NativeWorkspaceTests
     public void NativeRecentsResumeTheSelectionAndForgetOnlyTheShortcut()
     {
         var group = "Recents " + Guid.NewGuid().ToString("N")[..8];
-        Element("WorkspacePickerButton").Click(); Element("NewWorkspaceGroupButton").Click();
+        NativeSteps.ClickThenWait(_driver!, "WorkspacePickerButton", new ByAccessibilityId("NewWorkspaceGroupButton")).Click();
         var editor = _driver!.FindElements(By.Name("Edit workspace name; Enter saves and Escape cancels")).First(item => item.Displayed);
         editor.Clear(); editor.SendKeys(group + Keys.Enter);
         Element("AddCurrentWorkspaceRepositoryButton").Click(); Element("OpenWorkspaceRepositoryButton").Click();
@@ -212,7 +210,7 @@ public sealed class NativeWorkspaceTests
         Element("NewRepositoryTabButton").Click();
         WaitUntil(() => Element("ResumeWorkspaceButton").Displayed && Element("ResumeWorkspaceButton").Enabled);
         Element("ResumeWorkspaceButton").Click();
-        NativeSteps.WaitForStartup(_driver!, NativeSteps.StartupTimeout);
+        // Resuming opens the repository in a tab of this window; there is no startup splash, so wait for its graph.
         WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
         OpenWorkingComparison();
         WaitUntil(() => Element("DiffSearch").Displayed && Element("DiffSearch").Enabled);
@@ -226,8 +224,7 @@ public sealed class NativeWorkspaceTests
         Element("OpenFolderButton").SendKeys(Keys.Escape);
         WaitUntil(() => Element("DiffSearch").Displayed);
         Element("FileTitle").Text.Test().Be("sample.txt");
-        Element("WorkspacePickerButton").Click();
-        _driver.FindElement(By.Name("Actions for workspace: " + group)).Click();
+        NativeSteps.ClickThenWait(_driver, "WorkspacePickerButton", By.Name("Actions for workspace: " + group)).Click();
         _driver.FindElements(By.Name("Delete workspace")).First(item => item.Displayed).Click();
         Element("NewWorkspaceGroupButton").SendKeys(Keys.Escape);
     }
@@ -258,10 +255,23 @@ public sealed class NativeWorkspaceTests
         WaitUntil(() => Element("OperationStatus").Text == "Change block 1 of 1");
         Element("DiffSearch").SendKeys("changed"); Element("FindNextButton").Click();
         WaitUntil(() => Element("OperationStatus").Text == "Match selected in diff");
-        Element("ReduceMotionToggle").Click();
+        ToggleReduceMotion();
         Element("UnifiedModeButton").Click();
+        WaitUntil(() => Element("UnifiedDiffText").Displayed);
         Element("FileTitle").Text.Test().Be("sample.txt");
+        ToggleReduceMotion();
+    }
+
+    // Reduce motion lives in Settings > General; Escape closes Settings so the workspace takes input again.
+    private void ToggleReduceMotion()
+    {
+        NativeSteps.ClickThenWait(_driver!, "SettingsButton", By.Name("General")).Click();
+        WaitUntil(() => Element("ReduceMotionToggle").Displayed);
+        var before = Element("ReduceMotionToggle").Selected;
         Element("ReduceMotionToggle").Click();
+        WaitUntil(() => Element("ReduceMotionToggle").Selected != before);
+        Element("ReduceMotionToggle").SendKeys(Keys.Escape);
+        WaitUntil(() => !_driver!.FindElements(new ByAccessibilityId("ReduceMotionToggle")).Any(item => item.Displayed));
     }
     private string ComboText(string id) => Element(id).Text + " " + Element(id).GetAttribute("Value");
     [Test]
@@ -284,7 +294,7 @@ public sealed class NativeWorkspaceTests
         WaitUntil(() => Element("RevisionEndpointsButton").Text.Contains("Empty tree", StringComparison.Ordinal) && Element("DiffSearch").Enabled);
         EnterText("DiffSearch", "original"); Element("FindNextButton").Click();
         WaitUntil(() => Element("OperationStatus").Text == "Match selected in diff");
-        Element("RevisionEndpointsButton").Click(); Element("CommitWorkingButton").Click();
+        NativeSteps.ClickThenWait(_driver, "RevisionEndpointsButton", new ByAccessibilityId("CommitWorkingButton")).Click();
         WaitUntil(() => Element("ComparisonSelector").Displayed && Element("DiffSearch").Enabled);
         Element("FileTitle").Text.Test().Be("sample.txt");
     }
@@ -295,7 +305,11 @@ public sealed class NativeWorkspaceTests
         Element("GraphViewButton").Click();
         WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains("2 commits", StringComparison.Ordinal));
         EnterText("GraphFindInput", "test: create isolated fixture"); Element("GraphFindInput").SendKeys(Keys.Enter);
-        Element("GraphCommits").SendKeys(Keys.Space);
+        // Enter selects the match but keeps focus in the find field, and the list itself takes no keyboard focus, so Space
+        // goes to the selected row, as it does when a person moves into the list.
+        AppiumElement? SelectedRow() => Element("GraphCommits").FindElements(By.ClassName("ListBoxItem")).FirstOrDefault(item => item.Selected);
+        WaitUntil(() => SelectedRow()?.GetAttribute("Name").StartsWith("test: create isolated fixture.", StringComparison.Ordinal) == true);
+        SelectedRow()!.SendKeys(Keys.Space);
         WaitUntil(() => Element("GraphCommitTitle").Text == "test: create isolated fixture");
         Element("ReviewGraphCommitButton").Click();
         WaitUntil(() => Element("RevisionEndpointsButton").Text.Contains("Empty tree", StringComparison.Ordinal) && Element("DiffSearch").Enabled);
@@ -310,18 +324,19 @@ public sealed class NativeWorkspaceTests
     public void NativeWorktreeDiscoveryOpensLinkedChangesAndReturnsToExistingTab()
     {
         var linked = _repository!.AddLinkedWorktree();
-        Element("WorkspacePickerButton").Click(); Element("DiscoverWorktreesButton").Click();
-        WaitUntil(() => Element("WorktreeNotice").Text.Contains("2 registered locations", StringComparison.Ordinal));
+        NativeSteps.ClickThenWait(_driver!, "WorkspacePickerButton", new ByAccessibilityId("DiscoverWorktreesButton")).Click();
+        WaitUntil(() => Element("WorktreeNotice").Text == "2 folders");
         Element("RelatedWorktrees").FindElements(By.Name("linked-review")).First(item => item.Displayed).Click();
         Element("OpenWorktreeButton").Click();
-        NativeSteps.WaitForStartup(_driver!, NativeSteps.StartupTimeout);
-        WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
+        // The linked worktree opens in a new tab of this window; there is no startup splash, so wait for its graph.
+        WaitUntil(() => Element("RepositoryName").Text == "linked-review" && Element("GraphCommits").Displayed
+            && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
         OpenWorkingComparison();
         WaitUntil(() => Element("DiffSearch").Displayed && Element("DiffSearch").Enabled && Element("FileTitle").Text == "sample.txt");
         EnterText("DiffSearch", "linked change"); Element("FindNextButton").Click();
         WaitUntil(() => Element("OperationStatus").Text == "Match selected in diff");
-        Element("WorkspacePickerButton").Click(); Element("DiscoverWorktreesButton").Click();
-        WaitUntil(() => Element("WorktreeNotice").Text.Contains("2 registered locations", StringComparison.Ordinal));
+        NativeSteps.ClickThenWait(_driver!, "WorkspacePickerButton", new ByAccessibilityId("DiscoverWorktreesButton")).Click();
+        WaitUntil(() => Element("WorktreeNotice").Text == "2 folders");
         Element("RelatedWorktrees").FindElements(By.Name(Path.GetFileName(_repository.Root))).First(item => item.Displayed).Click();
         Element("OpenWorktreeButton").Click();
         WaitUntil(() => Element("DiffSearch").Displayed && Element("DiffSearch").Enabled);

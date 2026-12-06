@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using NUnit.Framework;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Appium;
 using OpenQA.Selenium.Appium.Windows;
@@ -14,7 +15,7 @@ internal static class NativeSteps
     /// <summary>
     /// Waits until the startup splash has left and the main window accepts input. The splash covers the whole window and
     /// absorbs pointer input while it is shown, so controls found underneath it are not yet usable. Seeing the splash is
-    /// optional: a fast startup can remove it before the first poll.
+    /// optional: a fast startup can remove it before the first poll, and the test progress then says so.
     /// </summary>
     public static void WaitForStartup(WindowsDriver driver, TimeSpan timeout)
     {
@@ -33,7 +34,12 @@ internal static class NativeSteps
                 else
                 {
                     var compare = driver.FindElements(new ByAccessibilityId("CompareRevisionsButton"));
-                    if (compare.Count > 0 && compare[0].Enabled) return;
+                    if (compare.Count > 0 && compare[0].Enabled)
+                    {
+                        if (!splashSeen)
+                            TestContext.Progress.WriteLine($"Treesi was ready after {clock.Elapsed.TotalMilliseconds:0} ms without the startup splash being seen.");
+                        return;
+                    }
                     state = compare.Count == 0 ? "CompareRevisionsButton was not exposed" : "CompareRevisionsButton stayed disabled";
                 }
             }
@@ -41,6 +47,19 @@ internal static class NativeSteps
             Thread.Sleep(100);
         }
         throw new TimeoutException($"Treesi did not finish starting within {timeout.TotalSeconds:0} s: {state}; the startup splash was {(splashSeen ? "seen" : "never seen")}.");
+    }
+
+    /// <summary>
+    /// Clicks <paramref name="id"/> once it is usable, then waits for the surface it opens and returns the first displayed
+    /// match of <paramref name="waitFor"/>. A panel opened by a click is not in the tree yet when the click returns.
+    /// </summary>
+    public static AppiumElement ClickThenWait(WindowsDriver driver, string id, By waitFor)
+    {
+        WaitUntil(() => Visible(driver, id) && Element(driver, id).Enabled, id + " was not available");
+        Element(driver, id).Click();
+        AppiumElement? found = null;
+        WaitUntil(() => (found = driver.FindElements(waitFor).FirstOrDefault(item => item.Displayed)) is not null, $"{waitFor} did not appear after {id} was clicked");
+        return found!;
     }
 
     /// <summary>Opens the working-tree comparison from Compare, waiting for the effect of each step.</summary>

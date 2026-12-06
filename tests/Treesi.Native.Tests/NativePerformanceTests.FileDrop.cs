@@ -55,6 +55,10 @@ public sealed partial class NativePerformanceTests
             }
             await Task.Delay(300);
             DropMouse(4); pressed = false;
+            // A dropped file opens its repository the way a launch does: in the graph, with the dropped file chosen for the
+            // working comparison. The comparison was showing before the drop, so the graph shows that the drop arrived.
+            WaitUntil(() => Element(targetDriver, "GraphCommits").Displayed && Element(targetDriver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
+            OpenWorkingComparison(targetDriver);
             WaitUntil(() => Element(targetDriver, "FileTitle").Text == "new.txt");
             WaitUntil(() => Element(sourceDriver, "DragSourceStatus").Text == "Review requested");
             (await File.ReadAllTextAsync(path)).Test().Be(original);

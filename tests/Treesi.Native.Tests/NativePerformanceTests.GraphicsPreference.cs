@@ -44,8 +44,7 @@ public sealed partial class NativePerformanceTests
                     WaitUntil(() => Element(owner, "GraphCommits").Displayed && Element(owner, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
                     OpenWorkingComparison(owner);
                     WaitUntil(() => Element(owner, "FileTitle").Text == "sample.txt" && Element(owner, "SettingsButton").Displayed);
-                    Element(owner, "SettingsButton").Click();
-                    owner.FindElements(By.Name("General")).First(item => item.Displayed).Click();
+                    NativeSteps.ClickThenWait(owner, "SettingsButton", By.Name("General")).Click();
                     Element(owner, "ThemeSelector").Click();
                     WaitUntil(() => owner.FindElements(By.Name(theme)).Any(item => item.Displayed));
                     owner.FindElements(By.Name(theme)).First(item => item.Displayed).Click();

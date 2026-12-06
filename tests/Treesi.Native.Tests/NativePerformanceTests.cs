@@ -112,8 +112,7 @@ public sealed partial class NativePerformanceTests
             WaitUntil(() => Element(driver, "FileTitle").Text == "sample.txt" && Element(driver, "DiffSearch").Enabled
                 && Element(driver, "UnifiedDiffText").GetAttribute("Value").Contains("changed", StringComparison.Ordinal));
             var reviewObserved = elapsed.Elapsed.TotalMilliseconds;
-            Element(driver, "SettingsButton").Click();
-            driver.FindElements(OpenQA.Selenium.By.Name("General")).First(item => item.Displayed).Click();
+            NativeSteps.ClickThenWait(driver, "SettingsButton", OpenQA.Selenium.By.Name("General")).Click();
             var theme = (Element(driver, "ThemeSelector").Text + " " + Element(driver, "ThemeSelector").GetAttribute("Value")).Trim();
             Element(driver, "ThemeSelector").SendKeys(OpenQA.Selenium.Keys.Escape);
             // Restore the code focus after visiting Settings before observing idle.

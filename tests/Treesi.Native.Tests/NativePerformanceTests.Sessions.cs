@@ -49,8 +49,8 @@ public sealed partial class NativePerformanceTests
             for (var index = 1; index < roots.Length; index++)
             {
                 var root = roots[index];
-                Element(driver, "WorkspacePickerButton").Click(); Element(driver, "DiscoverWorktreesButton").Click();
-                WaitUntil(() => Element(driver, "WorktreeNotice").Text.StartsWith("8 registered locations", StringComparison.Ordinal));
+                NativeSteps.ClickThenWait(driver, "WorkspacePickerButton", new ByAccessibilityId("DiscoverWorktreesButton")).Click();
+                WaitUntil(() => Element(driver, "WorktreeNotice").Text.StartsWith("8 folders", StringComparison.Ordinal));
                 FocusNative(driver, "RefreshWorktreesButton");
                 SendNativeKeys(driver, new[] { 0x09, 0x09, 0x24 }.Concat(Enumerable.Repeat(0x28, index)).ToArray());
                 Element(driver, "OpenWorktreeButton").Click();
