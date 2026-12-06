@@ -97,7 +97,15 @@ public sealed class SingleInstanceChannelTests
         received.Joined().Test().Be(string.Join("|", sequential));
 
         var parallel = Enumerable.Range(0, 10).Select(index => Path.Combine(scope.Directory, "p" + index)).ToArray();
-        var results = await Task.WhenAll(parallel.Select(path => InstanceClient.TryForwardAsync(scope.Identity, new LaunchRequest(path), Budget)));
+        // Each client stands for a separate launching process. On Windows, NamedPipeClientStream.ConnectAsync waits for a
+        // busy pipe on a blocked thread-pool thread, so ten clients inside this one process can starve the owner's accept
+        // loop on a small runner and miss the budget. Spare pool threads for the clients, which separate processes would
+        // bring with them, keep this test about the channel.
+        ThreadPool.GetMinThreads(out var workers, out var completions);
+        ThreadPool.SetMinThreads(workers + 2 * parallel.Length, completions).Test().BeTrue();
+        bool[] results;
+        try { results = await Task.WhenAll(parallel.Select(path => InstanceClient.TryForwardAsync(scope.Identity, new LaunchRequest(path), Budget))); }
+        finally { ThreadPool.SetMinThreads(workers, completions); }
         results.All(static result => result).Test().BeTrue();
         var delivered = received.Snapshot().Skip(sequential.Length).ToArray();
         delivered.Length.Test().Be(10);
