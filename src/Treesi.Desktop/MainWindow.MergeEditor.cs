@@ -176,7 +176,6 @@ public sealed partial class MainWindow
             CurrentWriteTarget() is { } target ? (merge, target) : null;
 
     // One count request stays within what the merge service takes; files past it keep the plain conflict mark.
-    private const int ConflictTallyLimit = 2000;
     // Each conflicted file's count as the merge editor shows it, for the working tree at _conflictCountRoot, with the conflict
     // state the last count was read from; null while unknown.
     private readonly Dictionary<string, (int? Count, ConflictFingerprint? Fingerprint)> _conflictCounts = new(StringComparer.Ordinal);
@@ -185,6 +184,12 @@ public sealed partial class MainWindow
 
     /// <summary>The background count of the listed conflicts, for inspection; null or completed when none is running.</summary>
     internal Task? PendingConflictTally { get; private set; }
+
+    /// <summary>Counts replaced or cancelled while still running, for inspection; completed when none runs.</summary>
+    internal Task PendingCancelledTallies => Task.WhenAll(_cancelledTallies.ToArray());
+
+    // A replaced count may ignore its cancellation and keep running; it stays referenced until it ends.
+    private readonly List<Task> _cancelledTallies = [];
 
     // The counts belong to Recent changes' working tree, outside a revision comparison.
     private bool ListShowsConflictCounts => _recentVisible && _revisionComparison is null && SessionRootComparer.Equals(_conflictCountRoot, _snapshot?.Root);
@@ -214,7 +219,7 @@ public sealed partial class MainWindow
         foreach (var path in _conflictCounts.Keys.Where(path => !listed.Contains(path)).ToArray()) _conflictCounts.Remove(path);
         ShowConflictCounts();
         if (conflicted.Length == 0 || source is not var (merge, target) || !SessionRootComparer.Equals(target.Root, snapshot.Root)) return;
-        var paths = conflicted.Take(ConflictTallyLimit).ToArray();
+        var paths = conflicted.Take(RepositoryMergeService.MaxTallyPaths).ToArray();
         var cancellation = _conflictTally = new CancellationTokenSource(); var token = cancellation.Token;
         // The service checks the request and starts Git before its first await, which must not happen on the interface thread.
         var counting = Task.Run(() => merge.CountConflictsAsync(target, paths, token), token);
@@ -226,13 +231,17 @@ public sealed partial class MainWindow
     {
         _conflictTally?.Cancel();
         _conflictTally = null;
+        _cancelledTallies.RemoveAll(task => task.IsCompleted);
+        if (PendingConflictTally is { IsCompleted: false } running)
+            _cancelledTallies.Add(running.ContinueWith(static _ => { }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
         PendingConflictTally = null;
     }
 
     /// <summary>
     /// Shows the counts once they arrive, unless another count replaced this one meanwhile. A file with a draft taken on the
-    /// same conflict counts the draft's pending conflicts; any other file its merge model's. A file left uncounted (not
-    /// supported by the editor, or unreadable this time) shows the plain conflict mark. A count that Git cannot give or that
+    /// same conflict counts the draft's pending conflicts; any other file its merge model's. A file left out of the result
+    /// (not supported by the editor, or unreadable this time) keeps the count it had, and shows the plain conflict mark only
+    /// while none is known. A count that Git cannot give or that
     /// was replaced leaves the badges as they were; any other failure is a fault and is thrown.
     /// </summary>
     private async Task ApplyConflictTallyAsync(Task<IReadOnlyList<ConflictTally>> counting, CancellationTokenSource cancellation, string root,
@@ -255,8 +264,8 @@ public sealed partial class MainWindow
         foreach (var tally in tallies) counted[tally.Path] = tally;
         var drafts = MergeDrafts;
         foreach (var path in paths)
-            _conflictCounts[path] = !counted.TryGetValue(path, out var tally) ? (null, null)
-                : (drafts.TryGetDraft(root, path, out var draft) && draft.Model.Fingerprint == tally.Fingerprint && draft.History.Current is { } pending
+            if (counted.TryGetValue(path, out var tally))
+                _conflictCounts[path] = (drafts.TryGetDraft(root, path, out var draft) && draft.Model.Fingerprint == tally.Fingerprint && draft.History.Current is { } pending
                     ? pending.UnresolvedConflicts
                     : tally.Conflicts, tally.Fingerprint);
         ShowConflictCounts();

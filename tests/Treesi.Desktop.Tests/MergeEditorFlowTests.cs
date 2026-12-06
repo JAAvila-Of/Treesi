@@ -672,6 +672,7 @@ public sealed class MergeEditorFlowTests
         await window.PendingGraphColumn;
         await window.PendingConflictConfirmation;
         await (window.PendingConflictTally ?? Task.CompletedTask);
+        await window.PendingCancelledTallies;
         await window.PendingInspection;
         Frame(window);
     }
@@ -809,6 +810,132 @@ public sealed class MergeEditorFlowTests
             window.ShownConflictModel!.Path.Test().Be(ReadmePath);
             merge.Models.Test().BeGreaterThan(models);
             window.ShownConflictModel!.Fingerprint.Test().NotBe(ahead!.Fingerprint);
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AFileTheTallyCannotReadKeepsItsCount()
+    {
+        using var repo = TwoFilePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        FileStream? locked = null;
+        try
+        {
+            await OpenConflict(window, repo);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Badge(window, OrdersPath).Test().Be("3");
+            Badge(window, ReadmePath).Test().Be("1");
+            var readme = Path.Combine(repo.Root, ReadmePath);
+            var resolved = ResolveFirstBlock(File.ReadAllText(readme), "The readme, settled.\n");
+
+            // Git cannot read README.md this time: it keeps the count it had, while another file's count still updates.
+            locked = new FileStream(readme, FileMode.Open, FileAccess.Read, FileShare.None);
+            repo.Write(OrdersPath, ResolveFirstBlock(File.ReadAllText(Path.Combine(repo.Root, OrdersPath)), "        private readonly decimal _taxRate = 0.20m;\n"));
+            await Refresh(window);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Badge(window, OrdersPath).Test().Be("2");
+            Hint(window, ReadmePath).Test().Be("1 unresolved conflict");
+
+            // Once it can be read, the count is read again.
+            locked.Dispose(); locked = null;
+            File.WriteAllText(readme, resolved);
+            await Refresh(window);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Hint(window, ReadmePath).Test().Be("No conflicts left · apply it to mark the file resolved");
+        }
+        finally { locked?.Dispose(); await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AShownFileTheTallyCannotReadKeepsTheDraftCount()
+    {
+        using var repo = TwoFilePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        FileStream? locked = null;
+        try
+        {
+            await OpenConflict(window, repo);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var first = Conflicts(view)[0];
+            for (var step = 0; step < view.Session.Regions.Count && view.Target != first; step++) view.Navigate(1);
+            view.TakeCurrentRegion(MergeSide.Current).Test().BeTrue();
+            view.TakeCurrentRegion(MergeSide.Incoming).Test().BeTrue();
+            Badge(window, OrdersPath).Test().Be("2");
+
+            locked = new FileStream(Path.Combine(repo.Root, OrdersPath), FileMode.Open, FileAccess.Read, FileShare.None);
+            await Refresh(window);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Badge(window, OrdersPath).Test().Be("2");
+        }
+        finally { locked?.Dispose(); await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AnUnknownCountStillShowsBang()
+    {
+        using var repo = TwoFilePlayground();
+        var window = CreateWindow("dark", 1400, 800);
+        using var locked = new FileStream(Path.Combine(repo.Root, ReadmePath), FileMode.Open, FileAccess.Read, FileShare.None);
+        try
+        {
+            await OpenConflict(window, repo);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Badge(window, OrdersPath).Test().Be("3");
+            Badge(window, ReadmePath).Test().Be("!");
+            Hint(window, ReadmePath).Test().Be("Unmerged conflict");
+        }
+        finally { locked.Dispose(); await Settled(window); window.Close(); }
+    }
+
+    [Test]
+    public void ZeroHintDoesNotMentionADraft()
+    {
+        var row = new ChangedFileItem(new("src/Orders.cs", null, "U", "U"), IsRecent: true) { ConflictCount = 0 };
+        row.FirstBadge!.Hint.Test().Be("No conflicts left · apply it to mark the file resolved");
+    }
+
+    [AvaloniaTest]
+    public async Task AReplacedTallyCannotOverwriteANewerOne()
+    {
+        using var repo = TwoFilePlayground();
+        var merge = new CountingMerge(new Treesi.Git.GitInspector()) { FirstTallyHold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var window = CreateWindow("dark", 1400, 800, merge: merge);
+        try
+        {
+            // The first count has read Git, then waits and ignores being cancelled.
+            await OpenConflict(window, repo);
+            await merge.FirstTallyHeld.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            Badge(window, ReadmePath).Test().Be("!");
+
+            // A second count replaces it and lands with what the file holds now.
+            repo.Write(OrdersPath, ResolveFirstBlock(File.ReadAllText(Path.Combine(repo.Root, OrdersPath)), "        private readonly decimal _taxRate = 0.20m;\n"));
+            await Refresh(window);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            Badge(window, OrdersPath).Test().Be("2");
+
+            // The first one answers late with the old counts, which must not replace the newer ones.
+            merge.FirstTallyHold!.SetResult();
+            await merge.FirstTallyAnswered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await Settled(window);
+            Badge(window, OrdersPath).Test().Be("2");
+            Badge(window, ReadmePath).Test().Be("1");
+        }
+        finally { merge.FirstTallyHold!.TrySetResult(); await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task CountingStartsOffTheUiThread()
+    {
+        using var repo = TwoFilePlayground();
+        var merge = new CountingMerge(new Treesi.Git.GitInspector());
+        var window = CreateWindow("dark", 1400, 800, merge: merge);
+        try
+        {
+            await OpenConflict(window, repo);
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            merge.FirstTallyOnInterfaceThread.Test().Be(false);
         }
         finally { await Settled(window); window.Close(); }
     }
@@ -1047,12 +1174,34 @@ public sealed class MergeEditorFlowTests
             return git.ReadConflictFingerprintAsync(target, path, token);
         }
 
+        /// <summary>When set, the first count reads Git at once, then waits here, ignoring cancellation, before it answers.</summary>
+        public TaskCompletionSource? FirstTallyHold { get; set; }
+        public TaskCompletionSource FirstTallyHeld { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource FirstTallyAnswered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        /// <summary>Whether the interface thread was the caller of the first count; null before one.</summary>
+        public bool? FirstTallyOnInterfaceThread { get; private set; }
+        private int _tallies;
+
         /// <summary>When set, every count fails with it instead of asking Git.</summary>
         public Exception? TallyFailure { get; set; }
 
         // The list's count goes through Git's own pass, which is not a read of the model shown.
-        public Task<IReadOnlyList<ConflictTally>> CountConflictsAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token) =>
-            TallyFailure is { } failure ? Task.FromException<IReadOnlyList<ConflictTally>>(failure) : git.CountConflictsAsync(target, paths, token);
+        public Task<IReadOnlyList<ConflictTally>> CountConflictsAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token)
+        {
+            var first = Interlocked.Increment(ref _tallies) == 1;
+            if (first) FirstTallyOnInterfaceThread = Dispatcher.UIThread.CheckAccess();
+            if (TallyFailure is { } failure) return Task.FromException<IReadOnlyList<ConflictTally>>(failure);
+            return first && FirstTallyHold is { } hold ? HeldAsync(target, paths, token, hold) : git.CountConflictsAsync(target, paths, token);
+        }
+
+        private async Task<IReadOnlyList<ConflictTally>> HeldAsync(RepositoryWriteTarget target, IReadOnlyList<string> paths, CancellationToken token, TaskCompletionSource hold)
+        {
+            var counted = await git.CountConflictsAsync(target, paths, token);
+            FirstTallyHeld.TrySetResult();
+            await hold.Task;
+            FirstTallyAnswered.TrySetResult();
+            return counted;
+        }
 
         public Task<MergeDraft?> ReadMergeAsync(RepositoryWriteTarget target, CancellationToken token) => git.ReadMergeAsync(target, token);
         public Task StartMergeAsync(RepositoryWriteTarget target, MergeSource source, CancellationToken token) => git.StartMergeAsync(target, source, token);

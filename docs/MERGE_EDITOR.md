@@ -108,9 +108,9 @@ Only a merge is completed in Treesi, through **Review merge**. For the others, r
 
 During an operation the list groups files as **Conflicts (n)** and **Resolved or merged (n)**. Each conflicted file shows a badge with the number of conflicts the merge editor shows for it, so the two agree:
 
-- `!` until the count is known.
+- `!` until the count is known. A file Git cannot read during one count keeps the count it had until the next one.
 - `n` for the pending conflicts. It follows your draft while you edit, and without a draft it is the count of the file's model.
-- `0` when the draft has no conflicts left. The tooltip reads `No conflicts left in the draft · apply it to mark the file resolved`.
+- `0` when no conflicts are left, with or without a draft. The tooltip reads `No conflicts left · apply it to mark the file resolved`.
 
 Counting runs in the background and only while an operation is in progress. The banner still counts conflicted files, not conflicts. Whether an operation stopped on conflicts is read from the provider's own state when it can, so `No conflicts left` also appears after reopening Treesi; the session's memory is only the fallback.
 

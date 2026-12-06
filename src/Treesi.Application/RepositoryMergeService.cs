@@ -57,7 +57,7 @@ public interface IRepositoryMerge
 public sealed class RepositoryMergeService(IRepositoryMerge repository)
 {
     // A changed-file list can be long, but one count request must stay bounded.
-    private const int MaxTallyPaths = 2000;
+    public const int MaxTallyPaths = 2000;
 
     public Task<MergeDraft?> ReadAsync(RepositoryWriteTarget target, CancellationToken token = default)
     {

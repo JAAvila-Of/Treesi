@@ -104,7 +104,7 @@ public sealed record ChangedFileItem(FileChange Change, bool IsRevision = false,
     private string ConflictSummary => ConflictCount switch
     {
         null or < 0 => "Unmerged conflict",
-        0 => "No conflicts left in the draft · apply it to mark the file resolved",
+        0 => "No conflicts left · apply it to mark the file resolved",
         1 => "1 unresolved conflict",
         var count => count.Value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " unresolved conflicts"
     };
