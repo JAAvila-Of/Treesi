@@ -372,6 +372,62 @@ public sealed class WorktreeWriteTests
         finally { Delete(folder); }
     }
 
+    // Under a name longer than any file system allows. The system answers it at once with the same plain I/O error it gives
+    // for an offline share or a drive that is not ready, without waiting on a network. Git sorts it before the fixture's
+    // siblings.
+    private static readonly string TooLong = new('a', 300);
+
+    private static string Unreachable(string parent, string name) => Path.Combine(parent, TooLong, name);
+
+    [Test]
+    public async Task AWorktreeOnAnUnreachablePathDoesNotBlockTheOthers()
+    {
+        using var fixture = new GitFixture();
+        var away = Beside(fixture, "away"); var kept = Beside(fixture, "kept"); var fresh = Beside(fixture, "fresh");
+        try
+        {
+            await Writes().AddAsync(fixture.Root, new WorktreeAddition(away, "away", true));
+            await Writes().AddAsync(fixture.Root, new WorktreeAddition(kept, "kept", true));
+            // Git's record now places the first linked worktree somewhere the system cannot reach. Git lists it before kept.
+            var record = Directory.GetDirectories(Path.Combine(fixture.Root, ".git", "worktrees"))
+                .Select(folder => Path.Combine(folder, "gitdir")).Single(file => File.ReadAllText(file).Contains("-away", StringComparison.Ordinal));
+            var parent = Path.GetDirectoryName(fixture.GitRoot)!;
+            File.WriteAllText(record, Path.Combine(Unreachable(parent, "away"), ".git").Replace('\\', '/') + "\n");
+            var listed = (await Reads().ListAsync(fixture.Root)).Items;
+            listed.Count.Test().Be(3);
+            Same(listed[1].Root, Unreachable(parent, "away")).Test().BeTrue();
+
+            await Writes().AddAsync(fixture.Root, new WorktreeAddition(fresh, "fresh", true));
+            fixture.Git("-C", fresh, "symbolic-ref", "HEAD").Trim().Test().Be("refs/heads/fresh");
+            await Writes().SetLockAsync(fixture.Root, kept, true);
+            (await Reads().ListAsync(fixture.Root)).Items.Single(item => Same(item.Root, RealBeside(fixture, "kept"))).IsLocked.Test().BeTrue();
+            await Writes().SetLockAsync(fixture.Root, kept, false);
+            await Writes().RemoveAsync(fixture.Root, kept);
+            Directory.Exists(kept).Test().BeFalse();
+        }
+        finally { Delete(away, kept, fresh); }
+    }
+
+    [Test]
+    public async Task AnUnreachableChosenFolderIsRefusedClearly()
+    {
+        using var fixture = new GitFixture();
+        await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(Unreachable(Path.GetTempPath(), "lost"), "lost", true)), "invalid_worktree_path");
+        fixture.Git("branch", "--list").Trim().Test().Be("* main");
+    }
+
+    [Test]
+    public void ARegisteredRootThatCannotBeReachedIsKeptAsWritten()
+    {
+        var unreachable = Unreachable(Path.GetTempPath(), "away");
+        var expected = Path.Join(GitInspector.RealPath(Path.GetTempPath()), TooLong, "away");
+        GitInspector.RealPath(unreachable, tolerant: true).Test().Be(expected);
+        string? code = null;
+        try { GitInspector.RealPath(unreachable); }
+        catch (IOException) { code = "io"; }
+        code.Test().Be("io");
+    }
+
     [Test]
     public async Task ALoopOfLinksIsRefused()
     {

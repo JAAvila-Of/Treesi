@@ -18,13 +18,13 @@ public sealed partial class GitInspector : IWorktreeWriter
             if (OperatingSystem.IsWindows() && (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)))
                 throw new InspectionException("invalid_worktree_path", "Choose a folder path without a device prefix.");
             // Links above the folder are fine once resolved, as /var is on macOS: the checks and Git then see the same folder.
-            var real = RealPath(path);
+            var real = Reachable(() => RealPath(path));
             // Git would write through the link into its target, wherever that is. A dangling link counts too.
-            if (ReadLink(path) is not null) throw new InspectionException("unsupported_link", "Choose a folder that is not itself a link.");
+            if (Reachable(() => ReadLink(path)) is not null) throw new InspectionException("unsupported_link", "Choose a folder that is not itself a link.");
             path = real;
-            if (worktrees.Items.Any(item => Inside(path, item.Root)))
+            if (worktrees.Items.Any(item => Inside(path, Registered(item.Root))))
                 throw new InspectionException("invalid_worktree_path", "Choose a folder outside every worktree of this repository.");
-            if (File.Exists(path) || Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
+            if (Reachable(() => File.Exists(path) || Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any()))
                 throw new InspectionException("worktree_path_exists", "Choose a new or empty folder for the worktree.");
 
             var branch = addition.Branch;
@@ -84,11 +84,12 @@ public sealed partial class GitInspector : IWorktreeWriter
     // request comes from; locking it is fine.
     private static RepositoryWorktree Linked(RepositoryWorktrees worktrees, string root, string worktree, bool allowCurrent)
     {
-        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktree));
-        var index = worktrees.Items.ToList().FindIndex(item => Same(item.Root, path));
+        // The request names a registered worktree, so it is resolved as leniently as Git's own records.
+        var path = Registered(worktree);
+        var index = worktrees.Items.ToList().FindIndex(item => Same(Registered(item.Root), path));
         if (index < 0) throw new InspectionException("worktree_unavailable", "This worktree is no longer registered. Refresh the list.");
         if (index == 0 || worktrees.Items[index].IsBare) throw new InspectionException("main_worktree", "The main worktree holds the repository and cannot be changed here.");
-        if (!allowCurrent && Same(worktrees.Items[index].Root, root)) throw new InspectionException("current_worktree", "Open another worktree of this repository to change this one.");
+        if (!allowCurrent && Same(path, Registered(root))) throw new InspectionException("current_worktree", "Open another worktree of this repository to change this one.");
         return worktrees.Items[index];
     }
 
@@ -111,20 +112,35 @@ public sealed partial class GitInspector : IWorktreeWriter
         finally { _writeGate.Release(); }
     }
 
-    // Both sides are resolved, so a folder named through a link matches the path Git lists for it.
-    private static bool Same(string left, string right) => string.Equals(RealPath(left), RealPath(right), PathComparison);
+    // Both sides are already resolved, so a folder named through a link matches the path Git lists for it.
+    private static bool Same(string left, string right) => string.Equals(left, right, PathComparison);
 
-    // Whether path is folder itself or somewhere below it, also when either is named through a link.
+    // Whether path is folder itself or somewhere below it. Both sides are already resolved.
     private static bool Inside(string path, string folder) =>
-        (RealPath(path) + Path.DirectorySeparatorChar).StartsWith(RealPath(folder) + Path.DirectorySeparatorChar, PathComparison);
+        (path + Path.DirectorySeparatorChar).StartsWith(folder + Path.DirectorySeparatorChar, PathComparison);
+
+    // A worktree Git has registered may live on a share that is offline or a drive that is not there now. Git already
+    // spelled it canonically, so the unreachable part is kept as written and the other worktrees stay usable.
+    private static string Registered(string root) => RealPath(root, tolerant: true);
+
+    // The chosen folder must be reachable before Git is asked to write into it.
+    private static T Reachable<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (IOException)
+        {
+            throw new InspectionException("invalid_worktree_path", "This folder cannot be reached. Check that its drive or network share is available, or choose another folder.");
+        }
+    }
 
     // As many links in a row as Linux follows before it reports a loop.
     private const int MaxLinkHops = 40;
 
     // The full path with every link along it resolved from the root down, as Git prints it. A relative target counts from
     // the folder holding the link. The parts that do not exist yet, such as a new or a pruned worktree's folder, are kept
-    // as written.
-    internal static string RealPath(string path)
+    // as written. Tolerant treats a part the system cannot reach, and everything after it, the same way; otherwise that
+    // raises the system's IOException.
+    internal static string RealPath(string path, bool tolerant = false)
     {
         var full = Path.GetFullPath(path);
         var real = Path.GetPathRoot(full)!;
@@ -142,7 +158,14 @@ public sealed partial class GitInspector : IWorktreeWriter
                 continue;
             }
             var next = Path.Join(real, part);
-            if (missing || LinkTarget(next) is not { } target)
+            string? target;
+            try { target = missing ? null : LinkTarget(next); }
+            catch (IOException) when (tolerant)
+            {
+                missing = true;
+                target = null;
+            }
+            if (target is null)
             {
                 missing = missing || !Path.Exists(next);
                 real = next;
