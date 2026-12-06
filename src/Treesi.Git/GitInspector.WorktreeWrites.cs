@@ -14,10 +14,14 @@ public sealed partial class GitInspector : IWorktreeWriter
         WithWorktreeScopeAsync(repository, WorktreeAddHooks, cancellationToken, async (root, worktrees) =>
         {
             var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(addition.Path));
+            // A device path skips Windows' own path handling, so it would not mean what the checks below see.
+            if (OperatingSystem.IsWindows() && (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)))
+                throw new InspectionException("invalid_worktree_path", "Choose a folder path without a device prefix.");
+            // Links above the folder are fine once resolved, as /var is on macOS: the checks and Git then see the same folder.
+            var real = RealPath(path);
             // Git would write through the link into its target, wherever that is. A dangling link counts too.
             if (ReadLink(path) is not null) throw new InspectionException("unsupported_link", "Choose a folder that is not itself a link.");
-            // Links above the folder are fine once resolved, as /var is on macOS: the checks and Git then see the same folder.
-            path = RealPath(path);
+            path = real;
             if (worktrees.Items.Any(item => Inside(path, item.Root)))
                 throw new InspectionException("invalid_worktree_path", "Choose a folder outside every worktree of this repository.");
             if (File.Exists(path) || Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
@@ -130,7 +134,13 @@ public sealed partial class GitInspector : IWorktreeWriter
         for (var hops = 0; pending.TryPop(out var part);)
         {
             if (part == ".") continue;
-            if (part == "..") { real = Path.GetDirectoryName(real) ?? real; continue; }
+            if (part == "..")
+            {
+                // Stepping back out of a missing folder can land on one that exists again, whose links still count.
+                real = Path.GetDirectoryName(real) ?? real;
+                missing = !Path.Exists(real);
+                continue;
+            }
             var next = Path.Join(real, part);
             if (missing || LinkTarget(next) is not { } target)
             {
@@ -138,7 +148,7 @@ public sealed partial class GitInspector : IWorktreeWriter
                 real = next;
                 continue;
             }
-            if (++hops > MaxLinkHops) throw new InspectionException("unsupported_link", "Choose a folder that is not reached through a loop of links.");
+            if (++hops > MaxLinkHops) throw new InspectionException("unsupported_link", "A folder path goes through a loop of links.");
             // Windows joins a relative target to the link's folder as text, so a '..' in it never goes back through a link.
             if (OperatingSystem.IsWindows() || Path.IsPathRooted(target))
             {
@@ -169,10 +179,30 @@ public sealed partial class GitInspector : IWorktreeWriter
     }
 
     // The target of a symbolic link or junction, even a gone one; null for anything else. Other reparse points, such as
-    // cloud files, are plain folders.
+    // cloud files, are plain folders. A link that cannot be read is refused: the system may still follow it.
     private static string? ReadLink(string path)
     {
-        try { return new DirectoryInfo(path).LinkTarget; }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) { return null; }
+        var info = new DirectoryInfo(path);
+        try
+        {
+            if (info.LinkTarget is { } target) return target;
+            // Windows answers null rather than an error for a link it may not read; resolving it raises the error.
+            if (OperatingSystem.IsWindows() && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                info.ResolveLinkTarget(returnFinalTarget: false);
+            return null;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        catch (UnauthorizedAccessException) when (MayBeLink(path))
+        {
+            throw new InspectionException("unsupported_link", "A folder path goes through a link that cannot be read.");
+        }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    // Whether path is a reparse point, or might be one because even its attributes cannot be read.
+    private static bool MayBeLink(string path)
+    {
+        try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
     }
 }

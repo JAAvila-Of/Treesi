@@ -45,14 +45,20 @@ public sealed class WorktreeWriteTests
     private static void Link(string link, string target)
     {
         if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
-        var start = new ProcessStartInfo("cmd") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        foreach (var arg in new[] { "/c", "mklink", "/J", link, target }) start.ArgumentList.Add(arg);
+        Run("cmd", "/c", "mklink", "/J", link, target);
+        if (new DirectoryInfo(link).LinkTarget is null) throw new InvalidOperationException("Could not create a junction at " + link);
+    }
+
+    private static void Run(string program, params string[] args)
+    {
+        var start = new ProcessStartInfo(program) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEnd();
         process.WaitForExit();
         output.GetAwaiter().GetResult();
-        if (process.ExitCode != 0 || new DirectoryInfo(link).LinkTarget is null) throw new InvalidOperationException("Could not create a junction: " + error);
+        if (process.ExitCode != 0) throw new InvalidOperationException(program + " failed: " + error);
     }
 
     // Removes the links themselves, never what they point to.
@@ -296,5 +302,88 @@ public sealed class WorktreeWriteTests
         }
         // On Windows the last link points at the folder holding it, which a recursive cleanup would follow forever.
         finally { Unlink(back, hop, jump); }
+    }
+
+    [Test]
+    public async Task ALinkThatCannotBeReadIsRefused()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Ignore("Only Windows lets a caller go through a link whose target it may not read.");
+            return;
+        }
+        using var fixture = new GitFixture();
+        var hidden = Beside(fixture, "hidden");
+        var user = "*" + System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+        try
+        {
+            Link(hidden, fixture.Root);
+            Run("icacls", hidden, "/L", "/deny", user + ":(R)");
+            // The target cannot be read, yet the system still goes through the link into the main worktree.
+            Directory.Exists(Path.Combine(hidden, ".git")).Test().BeTrue();
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(Path.Combine(hidden, "nested"), "nested", true)), "unsupported_link");
+            Directory.Exists(Path.Combine(fixture.Root, "nested")).Test().BeFalse();
+            fixture.Git("branch", "--list").Trim().Test().Be("* main");
+        }
+        finally
+        {
+            if (Directory.Exists(hidden)) { Run("icacls", hidden, "/L", "/remove:d", user); Unlink(hidden); }
+        }
+    }
+
+    [Test]
+    public void SteppingBackOutOfAMissingFolderStillResolvesTheLinkAfterIt()
+    {
+        using var fixture = new GitFixture();
+        var folder = Beside(fixture, "links"); var main = Path.Combine(folder, "main"); var through = Path.Combine(folder, "through");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            Link(main, fixture.Root);
+            try { Directory.CreateSymbolicLink(through, Path.Combine("missing", "..", "main")); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Assert.Ignore("Creating symbolic links on Windows needs Developer Mode or administrator rights: " + error.Message);
+            }
+
+            GitInspector.RealPath(Path.Combine(through, "new")).Test().Be(Path.Combine(fixture.GitRoot, "new"));
+        }
+        finally { Unlink(through, main); Delete(folder); }
+    }
+
+    [Test]
+    public async Task DevicePathsAreRefused()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Ignore("Device paths exist only on Windows.");
+            return;
+        }
+        using var fixture = new GitFixture();
+        var folder = Beside(fixture, "device");
+        try
+        {
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(@"\\?\" + folder, "device", true)), "invalid_worktree_path");
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(@"\\.\" + folder, "device", true)), "invalid_worktree_path");
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(@"//?/" + folder, "device", true)), "invalid_worktree_path");
+            Directory.Exists(folder).Test().BeFalse();
+            fixture.Git("branch", "--list").Trim().Test().Be("* main");
+        }
+        finally { Delete(folder); }
+    }
+
+    [Test]
+    public async Task ALoopOfLinksIsRefused()
+    {
+        using var fixture = new GitFixture();
+        var first = Beside(fixture, "first"); var second = Beside(fixture, "second");
+        try
+        {
+            Link(first, second); Link(second, first);
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(Path.Combine(first, "new"), "new", true)), "unsupported_link");
+            await Reject(() => Writes().RemoveAsync(fixture.Root, Path.Combine(first, "new")), "unsupported_link");
+            fixture.Git("branch", "--list").Trim().Test().Be("* main");
+        }
+        finally { Unlink(first, second); }
     }
 }
