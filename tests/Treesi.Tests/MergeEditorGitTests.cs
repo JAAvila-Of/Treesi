@@ -1306,6 +1306,40 @@ public sealed class MergeEditorGitTests
     }
 
     [Test]
+    public async Task MergeHeadLinkIsRefused()
+    {
+        using var fixture = Playground();
+        LinkOperationFile(fixture, "MERGE_HEAD");
+        var git = new GitInspector();
+
+        // The head is not read through the link, even though the commit it names is the right one.
+        await Reject(async () => await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs"), "unsupported_merge");
+    }
+
+    [TestCase("cherry-pick", "CHERRY_PICK_HEAD")]
+    [TestCase("revert", "REVERT_HEAD")]
+    public async Task PickHeadLinkIsRefused(string operation, string head)
+    {
+        using var fixture = Operation(operation);
+        LinkOperationFile(fixture, head);
+        var git = new GitInspector();
+
+        // Without a head it may read, the pick names no incoming commit, so its conflict is not opened.
+        (await new RepositoryMergeService(git).ReadConflictModelAsync(await Target(git, fixture), "Orders.cs")).Test().BeNull();
+    }
+
+    // Replaces a file in the Git directory with a link to a copy of it in the working tree.
+    private static void LinkOperationFile(GitFixture fixture, string name)
+    {
+        var path = Path.Combine(fixture.Git("rev-parse", "--absolute-git-dir").Trim(), name);
+        var elsewhere = Path.Combine(fixture.Root, name + ".txt");
+        File.Copy(path, elsewhere);
+        File.Delete(path);
+        try { File.CreateSymbolicLink(path, elsewhere); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Assert.Ignore("Symbolic links are unavailable here."); }
+    }
+
+    [Test]
     public async Task MergeMessageCutMidCharacterIsDisplaySafe()
     {
         using var fixture = Playground();

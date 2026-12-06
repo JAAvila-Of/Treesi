@@ -123,16 +123,14 @@ public sealed partial class GitInspector : IRepositoryMerge
     // keeps the head in its ref store rather than in a file.
     private async Task<string?> ReadOperationHeadAsync(string root, string name, CancellationToken token, string? gitDirectory = null)
     {
-        if (name != "MERGE_HEAD")
-        {
-            gitDirectory ??= (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
-            if (UsesRefStore(gitDirectory))
-                return await ReadRefStoreHeadAsync(root, name, token) is not { } stored ? null
-                    : RevisionEndpoints.IsCommitId(stored) ? stored
-                    : throw new InspectionException("unsupported_merge", "This operation has unsupported metadata. Use your configured Git client.");
-        }
-        var result = await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", name], token);
-        var path = result.Output.TrimEnd('\r', '\n');
+        gitDirectory ??= (await RunAsync(root, ["rev-parse", "--absolute-git-dir"], token)).Output.TrimEnd('\r', '\n');
+        if (name != "MERGE_HEAD" && UsesRefStore(gitDirectory))
+            return await ReadRefStoreHeadAsync(root, name, token) is not { } stored ? null
+                : RevisionEndpoints.IsCommitId(stored) ? stored
+                : throw new InspectionException("unsupported_merge", "This operation has unsupported metadata. Use your configured Git client.");
+        // The head sits in the working tree's own Git directory. Git's absolute --git-path resolves links, which would
+        // leave the check below looking at the link's target instead of the link.
+        var path = Path.Combine(gitDirectory, name);
         if (!File.Exists(path)) return null;
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             throw new InspectionException("unsupported_merge", "This merge has unsupported metadata. Use your configured Git client.");
