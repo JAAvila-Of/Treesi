@@ -36,11 +36,14 @@ public sealed class WorktreeWorkspaceTests
             Discover(window); await window.PendingInspection;
             using var frame = window.CaptureRenderedFrame();
             var list = Get<ListBox>(window, "RelatedWorktrees");
-            var choice = list.Items.OfType<WorktreeChoice>().First();
-            var name = AutomationProperties.GetName(list.ContainerFromIndex(0)!) ?? "";
-            name.Test().Be($"{choice.Name} worktree, {choice.Location}");
-            name.Contains(nameof(WorktreeChoice), StringComparison.Ordinal).Test().BeFalse();
-            name.Contains("{", StringComparison.Ordinal).Test().BeFalse();
+            string Announced(string suffix) =>
+                AutomationProperties.GetName(list.ContainerFromItem(list.Items.OfType<WorktreeChoice>().Single(item => item.Worktree.Root == Root + suffix))!) ?? "";
+            // The branch and the state are read too, so a person hears which worktree is which without the visual columns.
+            Announced("").Test().Be($"treesi worktree, main, Main, This tab, {Root}");
+            Announced("-feature").Test().Be($"treesi-feature worktree, feature/review, Not open, Locked, {Root}-feature");
+            Announced("-missing").Test().Be($"treesi-missing worktree, Detached HEAD, Not open, Folder missing, {Root}-missing");
+            Announced("").Contains(nameof(WorktreeChoice), StringComparison.Ordinal).Test().BeFalse();
+            Announced("").Contains("{", StringComparison.Ordinal).Test().BeFalse();
         }
         finally { window.Close(); }
     }

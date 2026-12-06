@@ -6,11 +6,13 @@ namespace Treesi.Desktop.Workspaces;
 public sealed record WorktreeChoice(RepositoryWorktree Worktree, bool IsCurrent, bool IsOpen, bool IsMain = false)
 {
     public string Name => Clean(Path.GetFileName(Path.TrimEndingDirectorySeparator(Worktree.Root)) is { Length: > 0 } name ? name : Worktree.Root);
-    /// <summary>What assistive technology reads for the row; without it the list announces the record's type and members.</summary>
-    public string AccessibleName => $"{Name} worktree, {Location}";
+    /// <summary>What assistive technology reads for the row; without it the list announces the record's type and members.
+    /// It carries the branch and the state the row shows, so worktrees are told apart without the visual columns.</summary>
+    public string AccessibleName => $"{Name} worktree, {Branch}, {string.Join(", ", States)}, {Location}";
     public string Location => Clean(Worktree.Root);
     public string Branch => Worktree.IsBare ? "Bare repository" : Worktree.IsDetached ? "Detached HEAD" : Worktree.Branch is { } name ? Clean(name[11..]) : "Unborn branch";
-    public string State => string.Join(" · ", new[] { IsMain ? "Main" : null, IsCurrent ? "This tab" : IsOpen ? "Open tab" : "Not open", Worktree.IsLocked ? "Locked" : null, Worktree.IsPrunable ? "Folder missing" : null, Worktree.CommitId is null && !Worktree.IsBare ? "Unborn" : null }.Where(item => item is not null));
+    public string State => string.Join(" · ", States);
+    private IEnumerable<string> States => new[] { IsMain ? "Main" : null, IsCurrent ? "This tab" : IsOpen ? "Open tab" : "Not open", Worktree.IsLocked ? "Locked" : null, Worktree.IsPrunable ? "Folder missing" : null, Worktree.CommitId is null && !Worktree.IsBare ? "Unborn" : null }.OfType<string>();
     public bool CanOpen => !Worktree.IsBare && !Worktree.IsPrunable;
 
     /// <summary>Why the worktree cannot be removed from here, or null when it can.</summary>
