@@ -51,8 +51,12 @@ internal sealed class AuthenticatedGitServer : IAsyncDisposable
         Interlocked.Increment(ref _authorizedRequests);
         var start = new ProcessStartInfo("git", "http-backend")
         {
-            WorkingDirectory = root, CreateNoWindow = true, UseShellExecute = false,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+            WorkingDirectory = root,
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
         foreach (var key in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(key);

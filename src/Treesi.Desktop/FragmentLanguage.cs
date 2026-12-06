@@ -24,8 +24,11 @@ internal sealed record FragmentSyntax(
     private const string JavaScriptWords =
         "async await break case catch class const continue debugger default delete do else export extends false finally for function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while with yield";
     private static readonly FragmentSyntax JavaScript = new(FragmentComments.CStyle, Words(JavaScriptWords), Backticks: true);
-    private static readonly FragmentSyntax TypeScript = JavaScript with { Keywords = Words(JavaScriptWords +
-        " abstract any as asserts boolean declare enum implements infer interface is keyof module namespace never number object private protected public readonly satisfies string symbol type unknown") };
+    private static readonly FragmentSyntax TypeScript = JavaScript with
+    {
+        Keywords = Words(JavaScriptWords +
+        " abstract any as asserts boolean declare enum implements infer interface is keyof module namespace never number object private protected public readonly satisfies string symbol type unknown")
+    };
     private static readonly FragmentSyntax Python = new(FragmentComments.Hash, Words(
         "False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try type while with yield"), TripleQuotes: true);
     private static readonly FragmentSyntax Rust = new(FragmentComments.NestedCStyle, Words(
