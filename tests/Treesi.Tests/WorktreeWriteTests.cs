@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using JAAvila.FluentOperations;
 using NUnit.Framework;
@@ -33,9 +34,34 @@ public sealed class WorktreeWriteTests
         actual.Test().Be(code);
     }
 
+    // The same folder beside the fixture as Git spells it, for comparing with the paths Git lists.
+    private static string RealBeside(GitFixture fixture, string name) => fixture.GitRoot + "-" + name;
+
     private static bool Same(string left, string right) =>
         string.Equals(Path.GetFullPath(left).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(right).TrimEnd(Path.DirectorySeparatorChar),
             OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    // A junction on Windows, which needs no privilege, and a symbolic link elsewhere.
+    private static void Link(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
+        var start = new ProcessStartInfo("cmd") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in new[] { "/c", "mklink", "/J", link, target }) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        output.GetAwaiter().GetResult();
+        if (process.ExitCode != 0 || new DirectoryInfo(link).LinkTarget is null) throw new InvalidOperationException("Could not create a junction: " + error);
+    }
+
+    // Removes the links themselves, never what they point to.
+    private static void Unlink(params string[] links)
+    {
+        foreach (var link in links)
+            if (!OperatingSystem.IsWindows()) File.Delete(link);
+            else if (Directory.Exists(link)) Directory.Delete(link);
+    }
 
     [Test]
     public async Task AddingAWorktreeWritesOnlyIntoTheNewFolder()
@@ -57,7 +83,7 @@ public sealed class WorktreeWriteTests
             await Writes().AddAsync(fixture.Root, new WorktreeAddition(topic, "topic", CreateBranch: false));
             var list = await Reads().ListAsync(fixture.Root);
             list.Items.Count.Test().Be(3);
-            list.Items.Single(item => Same(item.Root, topic)).Branch.Test().Be("refs/heads/topic");
+            list.Items.Single(item => Same(item.Root, RealBeside(fixture, "topic"))).Branch.Test().Be("refs/heads/topic");
 
             File.ReadAllText(Path.Combine(fixture.Root, "work.txt")).Test().Be("in progress\n");
             SHA256.HashData(File.ReadAllBytes(Path.Combine(fixture.Root, ".git", "index"))).SequenceEqual(index).Test().BeTrue();
@@ -128,11 +154,11 @@ public sealed class WorktreeWriteTests
         {
             await Writes().AddAsync(fixture.Root, new WorktreeAddition(linked, "linked", true));
             await Writes().SetLockAsync(fixture.Root, linked, true);
-            (await Reads().ListAsync(fixture.Root)).Items.Single(item => Same(item.Root, linked)).IsLocked.Test().BeTrue();
+            (await Reads().ListAsync(fixture.Root)).Items.Single(item => Same(item.Root, RealBeside(fixture, "linked"))).IsLocked.Test().BeTrue();
             await Reject(() => Writes().RemoveAsync(fixture.Root, linked), "worktree_locked");
             Directory.Exists(linked).Test().BeTrue();
             await Writes().SetLockAsync(fixture.Root, linked, false);
-            (await Reads().ListAsync(fixture.Root)).Items.Single(item => Same(item.Root, linked)).IsLocked.Test().BeFalse();
+            (await Reads().ListAsync(fixture.Root)).Items.Single(item => Same(item.Root, RealBeside(fixture, "linked"))).IsLocked.Test().BeFalse();
             await Writes().RemoveAsync(fixture.Root, linked);
             Directory.Exists(linked).Test().BeFalse();
         }
@@ -149,15 +175,126 @@ public sealed class WorktreeWriteTests
             await Writes().AddAsync(fixture.Root, new WorktreeAddition(gone, "gone", true));
             await Writes().AddAsync(fixture.Root, new WorktreeAddition(kept, "kept", true));
             Delete(gone);
-            (await Reads().ListAsync(fixture.Root)).Items.Single(item => Same(item.Root, gone)).IsPrunable.Test().BeTrue();
+            (await Reads().ListAsync(fixture.Root)).Items.Single(item => Same(item.Root, RealBeside(fixture, "gone"))).IsPrunable.Test().BeTrue();
             await Reject(() => Writes().RemoveAsync(fixture.Root, gone), "worktree_missing");
 
             await Writes().PruneAsync(fixture.Root);
             var list = await Reads().ListAsync(fixture.Root);
             list.Items.Count.Test().Be(2);
-            list.Items.Any(item => Same(item.Root, kept)).Test().BeTrue();
+            list.Items.Any(item => Same(item.Root, RealBeside(fixture, "kept"))).Test().BeTrue();
             fixture.Git("rev-parse", "--verify", "refs/heads/gone").Trim().Length.Test().BePositive();
         }
         finally { Delete(gone, kept); }
+    }
+
+    [Test]
+    public async Task AddingAWorktreeWorksThroughALinkedParent()
+    {
+        using var fixture = new GitFixture();
+        // The repository and the chosen folder's parent are both reached through a link, as everything under /var is on macOS.
+        var repository = Beside(fixture, "via-repo"); var parent = Beside(fixture, "parent"); var viaParent = Beside(fixture, "via-parent");
+        Directory.CreateDirectory(parent);
+        try
+        {
+            Link(repository, fixture.Root); Link(viaParent, parent);
+            var folder = Path.Combine(viaParent, "linked"); var gone = Path.Combine(viaParent, "gone");
+            var realFolder = Path.Combine(RealBeside(fixture, "parent"), "linked"); var realGone = Path.Combine(RealBeside(fixture, "parent"), "gone");
+
+            await Writes().AddAsync(repository, new WorktreeAddition(folder, "linked", true));
+            fixture.Git("-C", realFolder, "symbolic-ref", "HEAD").Trim().Test().Be("refs/heads/linked");
+            (await Reads().ListAsync(repository)).Items.Count(item => Same(item.Root, realFolder)).Test().Be(1);
+
+            // Each later request names the worktree through the link too.
+            await Writes().SetLockAsync(repository, folder, true);
+            (await Reads().ListAsync(repository)).Items.Single(item => Same(item.Root, realFolder)).IsLocked.Test().BeTrue();
+            await Reject(() => Writes().RemoveAsync(repository, folder), "worktree_locked");
+            await Writes().SetLockAsync(repository, folder, false);
+            (await Reads().ListAsync(repository)).Items.Single(item => Same(item.Root, realFolder)).IsLocked.Test().BeFalse();
+            await Reject(() => Writes().RemoveAsync(repository, repository), "main_worktree");
+            await Writes().RemoveAsync(repository, folder);
+            Directory.Exists(realFolder).Test().BeFalse();
+
+            await Writes().AddAsync(repository, new WorktreeAddition(gone, "gone", true));
+            Delete(realGone);
+            await Reject(() => Writes().RemoveAsync(repository, gone), "worktree_missing");
+            await Writes().PruneAsync(repository);
+            (await Reads().ListAsync(repository)).Items.Count.Test().Be(1);
+        }
+        finally { Unlink(repository, viaParent); Delete(parent); }
+    }
+
+    [Test]
+    public async Task AFolderInsideAWorktreeReachedThroughALinkIsStillRefused()
+    {
+        using var fixture = new GitFixture();
+        var linked = Beside(fixture, "linked"); var toMain = Beside(fixture, "to-main"); var toLinked = Beside(fixture, "to-linked");
+        try
+        {
+            await Writes().AddAsync(fixture.Root, new WorktreeAddition(linked, "linked", true));
+            Link(toMain, fixture.Root); Link(toLinked, linked);
+            // Spelled through a link, these folders are still inside the main worktree and inside the linked one.
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(Path.Combine(toMain, "nested"), "nested", true)), "invalid_worktree_path");
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(Path.Combine(toLinked, "deep", "nested"), "nested", true)), "invalid_worktree_path");
+            Directory.Exists(Path.Combine(fixture.Root, "nested")).Test().BeFalse();
+            Directory.Exists(Path.Combine(linked, "deep")).Test().BeFalse();
+            fixture.GitAllowingFailure("show-ref", "--verify", "refs/heads/nested").Test().NotContain("refs/heads/nested");
+        }
+        finally { Unlink(toMain, toLinked); Delete(linked); }
+    }
+
+    [Test]
+    public async Task AChosenFolderThatIsItselfALinkIsRefused()
+    {
+        using var fixture = new GitFixture();
+        var inside = Path.Combine(fixture.Root, "empty"); var outside = Beside(fixture, "empty"); var missing = Beside(fixture, "missing");
+        var intoMain = Beside(fixture, "into-main"); var elsewhere = Beside(fixture, "elsewhere"); var dangling = Beside(fixture, "dangling");
+        Directory.CreateDirectory(inside); Directory.CreateDirectory(outside);
+        try
+        {
+            Link(intoMain, inside); Link(elsewhere, outside); Link(dangling, missing);
+            // Git would write through the link into its target: an empty folder inside the main worktree, anywhere else, or one it would create.
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(intoMain, "into-main", true)), "unsupported_link");
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(elsewhere, "elsewhere", true)), "unsupported_link");
+            await Reject(() => Writes().AddAsync(fixture.Root, new WorktreeAddition(dangling, "dangling", true)), "unsupported_link");
+            Directory.EnumerateFileSystemEntries(inside).Any().Test().BeFalse();
+            Directory.EnumerateFileSystemEntries(outside).Any().Test().BeFalse();
+            Path.Exists(missing).Test().BeFalse();
+            (await Reads().ListAsync(fixture.Root)).Items.Count.Test().Be(1);
+            fixture.Git("branch", "--list").Trim().Test().Be("* main");
+        }
+        finally { Unlink(intoMain, elsewhere, dangling); Delete(outside, missing); }
+    }
+
+    [Test]
+    public void RelativeLinksResolveFromTheFolderHoldingThem()
+    {
+        using var fixture = new GitFixture();
+        var deep = Path.Combine(fixture.Root, "real", "deep");
+        var jump = Path.Combine(fixture.Root, "jump"); var hop = Path.Combine(deep, "hop"); var back = Path.Combine(fixture.Root, "back");
+        Directory.CreateDirectory(Path.Combine(deep, "end"));
+        try
+        {
+            try
+            {
+                // A relative target, a target that goes through another link, and a '..' right after a link.
+                Directory.CreateSymbolicLink(jump, Path.Combine("real", "deep", "end"));
+                Directory.CreateSymbolicLink(hop, Path.Combine("..", "..", "jump"));
+                Directory.CreateSymbolicLink(back, Path.Combine("jump", ".."));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Assert.Ignore("Creating symbolic links on Windows needs Developer Mode or administrator rights: " + error.Message);
+            }
+
+            GitInspector.RealPath(Path.Combine(hop, "new", "leaf")).Test().Be(Path.Combine(fixture.GitRoot, "real", "deep", "end", "new", "leaf"));
+            // Unix steps back from the link's target, while Windows joins the target to the link's folder as text. The
+            // system itself finds the marker there.
+            var stepped = OperatingSystem.IsWindows() ? fixture.GitRoot : Path.Combine(fixture.GitRoot, "real", "deep");
+            File.WriteAllText(Path.Combine(stepped, "here.txt"), "");
+            File.Exists(Path.Combine(back, "here.txt")).Test().BeTrue();
+            GitInspector.RealPath(Path.Combine(back, "new")).Test().Be(Path.Combine(stepped, "new"));
+        }
+        // On Windows the last link points at the folder holding it, which a recursive cleanup would follow forever.
+        finally { Unlink(back, hop, jump); }
     }
 }

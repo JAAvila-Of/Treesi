@@ -62,7 +62,7 @@ public sealed class WorktreeManagementTests
     public async Task TheHeaderOpensWorktreesWhereOneIsAddedLockedAndRemoved(string theme)
     {
         using var repo = new GitFixture();
-        var suggested = repo.Root + "-feature-login";
+        var suggested = repo.GitRoot + "-feature-login";
         var window = CreateWindow(theme, 1200, 760);
         try
         {
@@ -230,7 +230,7 @@ public sealed class WorktreeManagementTests
     {
         using var repo = new GitFixture();
         repo.Git("branch", "topic");
-        var folder = repo.Root + "-topic";
+        var folder = repo.GitRoot + "-topic";
         var window = CreateWindow("dark", 1200, 760);
         try
         {

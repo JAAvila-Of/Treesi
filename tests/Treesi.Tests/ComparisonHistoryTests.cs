@@ -34,7 +34,7 @@ public sealed class ComparisonHistoryTests
         next.Items.Single().CommitId.Test().Be(first); next.NextOffset.Test().BeNull();
         var reverse = new RevisionEndpoints(endpoints.Root, endpoints.TargetName, endpoints.TargetCommitId, endpoints.BaseName, endpoints.BaseCommitId, endpoints.TargetCommitId, RevisionComparisonMode.Direct);
         (await history.ReadAsync(new(reverse))).Items.Single().CommitId.Test().Be(main);
-        var root = new RevisionEndpoints(fixture.Root, initial, initial, initial, initial, initial, RevisionComparisonMode.Direct, true);
+        var root = new RevisionEndpoints(endpoints.Root, initial, initial, initial, initial, initial, RevisionComparisonMode.Direct, true);
         (await history.ReadAsync(new(root))).Items.Single().CommitId.Test().Be(initial);
         fixture.Git("rev-parse", "feature").Trim().Test().NotBe(second);
     }

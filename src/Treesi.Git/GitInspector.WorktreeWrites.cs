@@ -14,13 +14,14 @@ public sealed partial class GitInspector : IWorktreeWriter
         WithWorktreeScopeAsync(repository, WorktreeAddHooks, cancellationToken, async (root, worktrees) =>
         {
             var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(addition.Path));
+            // Git would write through the link into its target, wherever that is. A dangling link counts too.
+            if (ReadLink(path) is not null) throw new InspectionException("unsupported_link", "Choose a folder that is not itself a link.");
+            // Links above the folder are fine once resolved, as /var is on macOS: the checks and Git then see the same folder.
+            path = RealPath(path);
             if (worktrees.Items.Any(item => Inside(path, item.Root)))
                 throw new InspectionException("invalid_worktree_path", "Choose a folder outside every worktree of this repository.");
             if (File.Exists(path) || Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
                 throw new InspectionException("worktree_path_exists", "Choose a new or empty folder for the worktree.");
-            for (var parent = Path.GetDirectoryName(path); parent is not null; parent = Path.GetDirectoryName(parent))
-                if (Directory.Exists(parent) && (File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0)
-                    throw new InspectionException("unsupported_link", "Choose a folder that is not reached through a link.");
 
             var branch = addition.Branch;
             if (branch.StartsWith('-') || branch == "HEAD" ||
@@ -106,11 +107,72 @@ public sealed partial class GitInspector : IWorktreeWriter
         finally { _writeGate.Release(); }
     }
 
-    private static bool Same(string left, string right) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)), PathComparison);
+    // Both sides are resolved, so a folder named through a link matches the path Git lists for it.
+    private static bool Same(string left, string right) => string.Equals(RealPath(left), RealPath(right), PathComparison);
 
-    // Whether path is folder itself or somewhere below it.
+    // Whether path is folder itself or somewhere below it, also when either is named through a link.
     private static bool Inside(string path, string folder) =>
-        (Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar)
-            .StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)) + Path.DirectorySeparatorChar, PathComparison);
+        (RealPath(path) + Path.DirectorySeparatorChar).StartsWith(RealPath(folder) + Path.DirectorySeparatorChar, PathComparison);
+
+    // As many links in a row as Linux follows before it reports a loop.
+    private const int MaxLinkHops = 40;
+
+    // The full path with every link along it resolved from the root down, as Git prints it. A relative target counts from
+    // the folder holding the link. The parts that do not exist yet, such as a new or a pruned worktree's folder, are kept
+    // as written.
+    internal static string RealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var real = Path.GetPathRoot(full)!;
+        var pending = new Stack<string>();
+        PushParts(pending, full[real.Length..]);
+        var missing = false;
+        for (var hops = 0; pending.TryPop(out var part);)
+        {
+            if (part == ".") continue;
+            if (part == "..") { real = Path.GetDirectoryName(real) ?? real; continue; }
+            var next = Path.Join(real, part);
+            if (missing || LinkTarget(next) is not { } target)
+            {
+                missing = missing || !Path.Exists(next);
+                real = next;
+                continue;
+            }
+            if (++hops > MaxLinkHops) throw new InspectionException("unsupported_link", "Choose a folder that is not reached through a loop of links.");
+            // Windows joins a relative target to the link's folder as text, so a '..' in it never goes back through a link.
+            if (OperatingSystem.IsWindows() || Path.IsPathRooted(target))
+            {
+                var absolute = OperatingSystem.IsWindows() ? Path.GetFullPath(target, real) : target;
+                real = Path.GetPathRoot(absolute)!;
+                target = absolute[real.Length..];
+            }
+            PushParts(pending, target);
+        }
+        return Path.TrimEndingDirectorySeparator(real);
+    }
+
+    private static void PushParts(Stack<string> pending, string relative)
+    {
+        var parts = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        for (var index = parts.Length - 1; index >= 0; index--) pending.Push(parts[index]);
+    }
+
+    // The target to follow, or null where there is none. On Windows a volume mounted in a folder has no drive path Git
+    // would print, so that folder is kept as written.
+    private static string? LinkTarget(string path)
+    {
+        var target = ReadLink(path);
+        if (target is null || !OperatingSystem.IsWindows() || !target.StartsWith(@"\\?\", StringComparison.Ordinal)) return target;
+        var device = target[4..];
+        if (device.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + device[4..];
+        return device.Length >= 3 && char.IsAsciiLetter(device[0]) && device[1] == ':' && device[2] == '\\' ? device : null;
+    }
+
+    // The target of a symbolic link or junction, even a gone one; null for anything else. Other reparse points, such as
+    // cloud files, are plain folders.
+    private static string? ReadLink(string path)
+    {
+        try { return new DirectoryInfo(path).LinkTarget; }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) { return null; }
+    }
 }

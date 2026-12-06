@@ -5,7 +5,11 @@ namespace Treesi.Tests;
 
 internal sealed class GitFixture : IDisposable
 {
+    // Kept as spelled: on macOS the temporary folder sits under the /var link, which covers paths reached through a link.
     public string Root { get; } = Path.Combine(Path.GetTempPath(), "treesi-tests-" + Guid.NewGuid().ToString("N"));
+
+    // The root as Git prints it, with every link along the way resolved.
+    public string GitRoot => Path.GetFullPath(Git("rev-parse", "--show-toplevel").TrimEnd('\r', '\n'));
 
     public GitFixture(bool sha256 = false, bool initialCommit = true, string? refFormat = null)
     {
