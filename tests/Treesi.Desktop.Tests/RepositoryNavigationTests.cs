@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -49,6 +50,43 @@ public sealed class RepositoryNavigationTests
             ModalTestActions.Dismiss(window); Get<Control>(window, "HomeSurface").IsVisible.Test().BeFalse();
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task EmptyStateIsOneNamedAutomationRegionOnlyWhileNoRepositoryIsOpen()
+    {
+        var store = new Store(); var window = Create(store);
+        try
+        {
+            window.Show(); Frame(window);
+            var empty = Get<Control>(window, "RepositoryEmptyState");
+            var peer = ControlAutomationPeer.CreatePeerForElement(empty);
+            peer.GetAutomationId().Test().Be("RepositoryEmptyState");
+            peer.GetName().Test().Be("No repository open");
+            peer.IsControlElement().Test().BeTrue();
+            // Native UI tests search the control view, so the empty state must be reachable there, with its actions inside it.
+            ControlView(window).Count(item => item.GetAutomationId() == "RepositoryEmptyState").Test().Be(1);
+            ControlView(window).Any(item => item.GetAutomationId() == "CreateFirstWorkspaceButton").Test().BeTrue();
+            await window.OpenRepositoryAsync(Root); Frame(window);
+            empty.IsVisible.Test().BeFalse();
+            ControlView(window).Any(item => item.GetAutomationId() == "RepositoryEmptyState").Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    private static List<AutomationPeer> ControlView(Window window)
+    {
+        var found = new List<AutomationPeer>();
+        void Walk(AutomationPeer peer)
+        {
+            foreach (var child in peer.GetChildren())
+            {
+                if (child.IsControlElement()) found.Add(child);
+                Walk(child);
+            }
+        }
+        Walk(ControlAutomationPeer.CreatePeerForElement(window));
+        return found;
     }
 
     [AvaloniaTest]

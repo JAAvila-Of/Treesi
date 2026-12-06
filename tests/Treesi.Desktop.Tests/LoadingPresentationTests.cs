@@ -74,6 +74,8 @@ public sealed class LoadingPresentationTests
             AutomationProperties.GetAccessibilityView(splash).Test().Be(AccessibilityView.Content);
             // Native UI tests search the control view, so the splash must be reachable there while it covers the window.
             ControlView(window).Count(item => item.GetAutomationId() == "StartupSplash").Test().Be(1);
+            // Screen readers announce the splash once, by its name; the mark and the wordmark inside it stay out of that view.
+            ControlView(window).Count(item => item is ControlAutomationPeer { Owner: var owner } && (owner == splash || splash.IsVisualAncestorOf(owner))).Test().Be(1);
             inspector.Delayed.SetResult(new(Root, null, [])); await window.PendingStartup.WaitAsync(TimeSpan.FromSeconds(5));
             splash.IsVisible.Test().BeFalse();
             ControlView(window).Any(item => item.GetAutomationId() == "StartupSplash").Test().BeFalse();
