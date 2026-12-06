@@ -61,15 +61,17 @@ On macOS, Cmd replaces Ctrl for undo, redo and find.
 
 ## Find
 
-While the merge editor is open, Ctrl+F focuses the search field, whose placeholder reads `Find in merge…`. F3 and Shift+F3 go to the next and previous match. The search covers **Current**, **Result** and **Incoming**, and wraps around at either end. It starts in the pane you used last, the Result by default, and moves on to the other panes after the last match in that one. A match inside a folded side unfolds it. The status line reads `Match selected in merge` or `Text not found in the merge`. A match selected in the Result defers live refreshes like any other selection.
+While the merge editor is open, Ctrl+F focuses the search field, whose placeholder reads `Find in merge…`. F3 and Shift+F3 go to the next and previous match. The search covers **Current**, **Result** and **Incoming**, and wraps around at either end. It starts in the pane you used last, the Result by default, and moves on to the other panes after the last match in that one. A match inside a folded side unfolds it. The status line reads `Match selected in merge` or `Text not found in the merge`. A match that Find selects in the Result does not hold back live refresh. A selection you make with the mouse or keyboard still does.
 
 ## The wand
 
-A conflict is simple when a word-level three-way merge of the region has no overlapping or touching edits. For example, one side changed `0.19m` and the other changed text elsewhere on the same line. The wand applies that merge to every simple conflict and marks each as resolved automatically; a click on the mark reverts it. It never decides a conflict where both sides edit the same words, and it skips regions larger than 4,000 tokens. In markers-only mode, a block written without a base section, as Git's default style writes it, has no known base, so the wand leaves it alone. With no simple conflicts left, the button is disabled and its tooltip says so. The check and the resolution run in the background, so the window stays responsive on large files; while the check runs the tooltip reads `Checking for simple conflicts…`.
+A conflict is simple when a word-level three-way merge of the region has no overlapping or touching edits. For example, one side changed `0.19m` and the other changed text elsewhere on the same line. The wand applies that merge to every simple conflict and marks each as resolved automatically; a click on the mark reverts it. It never decides a conflict where both sides edit the same words, and it skips regions larger than 4,000 tokens. In markers-only mode, a block written without a base section, as Git's default style writes it, has no known base, so the wand leaves it alone. With no simple conflicts left, the button is disabled and its tooltip says so. The check and the resolution run in the background, so the window stays responsive on large files; the button keeps its previous state and tooltip while a check runs, and shows `Checking for simple conflicts…` only when a check takes longer than 300 ms.
 
 ## Empty conflicts and line joins
 
 An empty pending conflict stays pending until you take or discard its sides, or type into it. Joining the lines around it, with Backspace or Delete or any edit that spans several regions, does not resolve it.
+
+Pressing Enter just before a decided conflict behaves as in any editor: a new line appears, the conflict stays pending, and the result is always what the editor shows. Delete or Backspace on that line break joins the lines like a normal edit.
 
 ## Checks on the result
 
@@ -102,7 +104,7 @@ Treesi normally models the three versions exactly. It falls back to **markers-on
 
 The editor works for merge, rebase, cherry-pick and revert, and labels the sides to match. In a rebase, Current is the commit being rebased onto, together with the commits already replayed on it, and Incoming is the commit being replayed from your branch. For a revert, Incoming reads as the revert of the commit.
 
-Only a merge is completed in Treesi, through **Review merge**. For the others, resolving every file shows `All conflicts resolved` with the provider's continue command, such as `git rebase --continue`, and a button to copy it. A stop that had no conflicts in Treesi's view, such as a rebase paused at an `edit` or `break`, reads `No conflicts left` with the same command. Treesi never runs it; continue, skip and abort stay in your terminal. Cherry-pick, revert and rebase are also detected in reftable repositories, where their state is not kept in files. Treesi refuses its own writes while any such operation is in progress. Labels taken from the operation's state are shown only when they are plain, safe text; otherwise the short commit ID is shown.
+Only a merge is completed in Treesi, through **Review merge**. For the others, resolving every file shows `All conflicts resolved` with the provider's continue command, such as `git rebase --continue`, and a button to copy it. A stop that had no conflicts in Treesi's view, such as a rebase paused at an `edit` or `break`, reads `No conflicts left` with the same command. Treesi never runs it; continue, skip and abort stay in your terminal. Cherry-pick, revert and rebase are also detected in reftable repositories, where their state is not kept in files; this needs Git 2.45 or later, which reftable itself requires. Treesi refuses its own writes while any such operation is in progress. A current branch whose name is not valid UTF-8 never blocks opening a conflict, counting conflicts or applying: merge labels show the short commit ID, and branch and worktree lists show the name with its unusual bytes escaped. Labels taken from the operation's state are shown only when they are plain, safe text; otherwise the short commit ID is shown.
 
 ## File list
 
@@ -116,7 +118,7 @@ Counting runs in the background and only while an operation is in progress. The 
 
 The change-block counter in diffs counts runs of changed lines rather than hunks, so a file shown with full context no longer counts as one block. When a hunk holds several runs, the stage action reads **Stage N blocks**.
 
-Treesi reads a file's three versions with one Git process. If the working file is locked or cannot be read, the editor falls back to the previous comparison instead of reporting an error.
+Treesi reads a file's three versions with one Git process. If the working file is locked or cannot be read, the editor falls back to the previous comparison instead of reporting an error. During live refresh, a locked conflicted file that is shown keeps the editor and your draft, the status reads `Live · the file is in use by another program`, and the editor refreshes on the next change.
 
 While a conflict is open, Treesi reads the next conflicted file in the list in the background, so stepping to it with F7 or after Apply opens it without waiting for Git. Right after it opens, Treesi checks that the file has not changed since then; if it has, the editor reloads it the way any outside change does, and Apply always checks again before writing.
 
