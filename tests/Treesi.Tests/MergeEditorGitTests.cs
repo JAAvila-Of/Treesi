@@ -516,10 +516,10 @@ public sealed class MergeEditorGitTests
         (await merge.CountConflictsAsync(target, ["Orders.cs"])).Single().Conflicts.Test().Be(3);
     }
 
+    [Platform(Include = "Win")]
     [Test]
     public async Task TalliesRetryAWorkingFileHeldOpen()
     {
-        Assume.That(OperatingSystem.IsWindows());
         using var fixture = Playground();
         var git = new GitInspector();
         var merge = new RepositoryMergeService(git);
@@ -764,10 +764,10 @@ public sealed class MergeEditorGitTests
         (await new RepositoryMergeService(git).CountConflictsAsync(target, ["New.cs"])).Single().Conflicts.Test().Be(1);
     }
 
+    [Platform(Include = "Win")]
     [Test]
     public async Task LockedWorkingFileFallsBackToTheComparison()
     {
-        Assume.That(OperatingSystem.IsWindows());
         using var fixture = Playground();
         var git = new GitInspector();
         var target = await Target(git, fixture);
@@ -778,10 +778,10 @@ public sealed class MergeEditorGitTests
         (await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None))!.Model.Mode.Test().Be(MergeSourceMode.Exact);
     }
 
+    [Platform(Include = "Win")]
     [Test]
     public async Task ALockedWorkingFileHasAnUnreadableFingerprint()
     {
-        if (!OperatingSystem.IsWindows()) Assert.Ignore("Only Windows refuses to read a file another program holds without sharing.");
         using var fixture = Playground();
         var git = new GitInspector();
         var merge = new RepositoryMergeService(git);

@@ -739,10 +739,10 @@ public sealed class MergeEditorFlowTests
         finally { await Settled(window); window.Close(); }
     }
 
+    [Platform(Include = "Win")]
     [AvaloniaTest]
     public async Task LiveRefreshKeepsTheEditorWhileTheFileIsLocked()
     {
-        if (!OperatingSystem.IsWindows()) Assert.Ignore("Only Windows refuses to read a file another program holds without sharing.");
         using var repo = Playground();
         var merge = new CountingMerge(new Treesi.Git.GitInspector());
         var window = CreateWindow("dark", 1400, 800, merge: merge);
@@ -860,6 +860,7 @@ public sealed class MergeEditorFlowTests
         finally { await Settled(window); window.Close(); }
     }
 
+    [Platform(Include = "Win")]
     [AvaloniaTest]
     public async Task AFileTheTallyCannotReadKeepsItsCount()
     {
@@ -893,6 +894,7 @@ public sealed class MergeEditorFlowTests
         finally { locked?.Dispose(); await Settled(window); window.Close(); }
     }
 
+    [Platform(Include = "Win")]
     [AvaloniaTest]
     public async Task AShownFileTheTallyCannotReadKeepsTheDraftCount()
     {
@@ -918,6 +920,7 @@ public sealed class MergeEditorFlowTests
         finally { locked?.Dispose(); await Settled(window); window.Close(); }
     }
 
+    [Platform(Include = "Win")]
     [AvaloniaTest]
     public async Task AnUnknownCountStillShowsBang()
     {
