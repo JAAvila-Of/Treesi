@@ -276,7 +276,13 @@ public sealed class NativeWorkspaceTests
     public void NativeHistoryReviewsLocalAndInitialCommitsAndReturnsToWorkingChanges()
     {
         Element("GraphViewButton").Click();
-        WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal)); Element("GraphCommits").SendKeys(Keys.Enter);
+        WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
+        // Launching with the file starts in its comparison, so the graph first loads after it is shown, while keyboard focus
+        // waits in the graph's start field, and the list itself takes no keyboard focus. Enter goes to the selected row, the
+        // local commit at HEAD, as it does when a person moves into the list.
+        AppiumElement? SelectedRow() => Element("GraphCommits").FindElements(By.ClassName("ListBoxItem")).FirstOrDefault(item => item.Selected);
+        WaitUntil(() => SelectedRow()?.GetAttribute("Name").StartsWith("test: create historical change.", StringComparison.Ordinal) == true);
+        SelectedRow()!.SendKeys(Keys.Enter);
         WaitUntil(() => Element("RevisionEndpointsButton").Displayed); Element("RevisionEndpointsButton").Click();
         WaitUntil(() => Element("HistoryButton").Displayed); Element("HistoryButton").Click();
         WaitUntil(() => _driver!.FindElements(By.Name("test: create historical change")).Any(item => item.Displayed));
