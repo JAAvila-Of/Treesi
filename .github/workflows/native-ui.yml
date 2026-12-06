@@ -14,12 +14,13 @@ concurrency:
 
 jobs:
   native-windows:
-    # Branch dispatches run the tests only; provenance and the installer artifact stay main-only below.
+    # Branch dispatches run the tests only. This job holds no write permission; provenance is the main-only job below.
     if: github.repository == 'JAAvila-Of/Treesi' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
-      id-token: write
-      attestations: write
+    outputs:
+      installer-name: ${{ steps.candidate.outputs.installer-name }}
+      installer-sha256: ${{ steps.candidate.outputs.installer-sha256 }}
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -53,6 +54,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "TREESI_NATIVE_DRAG_SOURCE=$env:RUNNER_TEMP/treesi-drag-source/Treesi.RenderingLab.exe" >> $env:GITHUB_ENV
       - name: Extract the portable candidate and compile native tests
+        id: candidate
         shell: pwsh
         run: |
           ./tools/Build-Portable.ps1 -Runtime win-x64 -WorkDirectory "$env:RUNNER_TEMP/treesi-portable"
@@ -73,6 +75,9 @@ jobs:
           $installer = @(Get-ChildItem "$env:RUNNER_TEMP/treesi-installer/output" -Filter '*-setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected one installer.' }
           "TREESI_NATIVE_INSTALLER=$($installer[0].FullName)" >> $env:GITHUB_ENV
+          $hash = (Get-FileHash -LiteralPath $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "installer-name=$($installer[0].Name)" >> $env:GITHUB_OUTPUT
+          "installer-sha256=$hash" >> $env:GITHUB_OUTPUT
       - name: Verify per-user installation and bounded removal in this VM
         shell: pwsh
         run: |
@@ -114,14 +119,54 @@ jobs:
           finally {
             if (-not $server.HasExited) { $server.Kill($true) }
           }
-      - name: Attest the installer tested in this VM
+      # The provenance job attests exactly this tested installer; branch runs never hand it on.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref == 'refs/heads/main'
+        with:
+          name: installer-candidate-windows-x64
+          path: ${{ runner.temp }}/treesi-installer/output
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: native-windows-results
+          path: ${{ runner.temp }}/treesi-native-results
+          retention-days: 3
+          if-no-files-found: warn
+
+  provenance:
+    # Only main attests, verifies and publishes the installer, and only this job may write attestations.
+    needs: native-windows
+    if: github.repository == 'JAAvila-Of/Treesi' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-candidate-windows-x64
+          path: ${{ runner.temp }}/treesi-installer/output
+      - name: Require the installer tested in the VM
+        shell: pwsh
+        env:
+          TESTED_NAME: ${{ needs.native-windows.outputs.installer-name }}
+          TESTED_SHA256: ${{ needs.native-windows.outputs.installer-sha256 }}
+        run: |
+          $installer = @(Get-ChildItem "$env:RUNNER_TEMP/treesi-installer/output" -Filter '*-setup.exe')
+          if ($installer.Count -ne 1 -or $installer[0].Name -cne $env:TESTED_NAME) { throw 'Expected the one installer the tests used.' }
+          $hash = (Get-FileHash -LiteralPath $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($env:TESTED_SHA256 -notmatch '^[0-9a-f]{64}$' -or $hash -cne $env:TESTED_SHA256) { throw 'The installer differs from the one tested in the VM.' }
+          "TREESI_NATIVE_INSTALLER=$($installer[0].FullName)" >> $env:GITHUB_ENV
+      - name: Attest the installer tested in the VM
         id: installer-provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ env.TREESI_NATIVE_INSTALLER }}
       - name: Verify installer source and builder before publishing
-        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,16 +179,8 @@ jobs:
           $verified | Set-Content "$env:RUNNER_TEMP/treesi-installer/output/provenance-verification.json"
           Copy-Item -LiteralPath $env:ATTESTATION_BUNDLE -Destination "$env:TREESI_NATIVE_INSTALLER.sigstore.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref == 'refs/heads/main'
         with:
           name: installer-windows-x64
           path: ${{ runner.temp }}/treesi-installer/output
           retention-days: 1
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: native-windows-results
-          path: ${{ runner.temp }}/treesi-native-results
-          retention-days: 3
-          if-no-files-found: warn
