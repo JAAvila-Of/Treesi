@@ -158,16 +158,18 @@ public sealed partial class GitInspector : IWorktreeWriter
                 continue;
             }
             var next = Path.Join(real, part);
-            string? target;
-            try { target = missing ? null : LinkTarget(next); }
-            catch (IOException) when (tolerant)
+            string? target = null;
+            if (!missing)
             {
-                missing = true;
-                target = null;
+                try
+                {
+                    target = LinkTarget(next);
+                    if (target is null) missing = !Exists(next);
+                }
+                catch (IOException) when (tolerant) { missing = true; }
             }
             if (target is null)
             {
-                missing = missing || !Path.Exists(next);
                 real = next;
                 continue;
             }
@@ -182,6 +184,20 @@ public sealed partial class GitInspector : IWorktreeWriter
             PushParts(pending, target);
         }
         return Path.TrimEndingDirectorySeparator(real);
+    }
+
+    // Whether a part that is not a link is there. Not being there, or sitting in a folder that may not be searched, is an
+    // answer. Any other failure to look raises the system's IOException on every system: a name longer than the file system
+    // allows, a share that is offline or a drive that is not ready. Unix reads no link for such a part and Path.Exists hides
+    // the error, so only this read reports it there.
+    private static bool Exists(string path)
+    {
+        try
+        {
+            File.GetAttributes(path);
+            return true;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) { return false; }
     }
 
     private static void PushParts(Stack<string> pending, string relative)

@@ -372,9 +372,9 @@ public sealed class WorktreeWriteTests
         finally { Delete(folder); }
     }
 
-    // Under a name longer than any file system allows. The system answers it at once with the same plain I/O error it gives
-    // for an offline share or a drive that is not ready, without waiting on a network. Git sorts it before the fixture's
-    // siblings.
+    // Under a name longer than any file system allows (255). Every system refuses to look it up at once, without waiting on a
+    // network: Windows with an invalid-name error and Unix with ENAMETOOLONG, both plain I/O errors, as for an offline share
+    // or a drive that is not ready. Neither says the folder is simply not there. Git sorts it before the fixture's siblings.
     private static readonly string TooLong = new('a', 300);
 
     private static string Unreachable(string parent, string name) => Path.Combine(parent, TooLong, name);
