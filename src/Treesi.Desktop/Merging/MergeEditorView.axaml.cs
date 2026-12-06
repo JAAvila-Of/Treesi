@@ -153,9 +153,10 @@ public sealed partial class MergeEditorView : UserControl
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(history);
         var session = history.Current ?? throw new ArgumentException("The history has no session to show.", nameof(history));
+        // Another file starts Find over in the Result; the same file shown again, as a live refresh does, keeps its place.
+        if (Model?.Path != model.Path) ResetFind();
         Model = model;
         _session = session;
-        ResetFind();
         _layout = MergeLayout.Create(session);
         _language = FragmentLexer.Detect(model.Path);
         ShowHeaders(model);

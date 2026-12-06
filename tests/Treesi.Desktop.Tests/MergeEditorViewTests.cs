@@ -631,12 +631,33 @@ public sealed class MergeEditorViewTests
             view.Find("Total(", backwards: false).Test().BeTrue();
             view.Find("Total(", backwards: false).Test().BeTrue();
             Selected(view.IncomingSide).Test().Be("Total(");
-            view.Show(view.Model!, view.Session);
+            view.Show(view.Model! with { Path = "src/Other.cs" }, view.Session);
             view.Result.TextArea.ClearSelection();
             view.IncomingSide.TextArea.ClearSelection();
             view.Find("Total(", backwards: false).Test().BeTrue();
             Selected(view.Result).Test().Be("Total(");
             view.IncomingSide.SelectionLength.Test().Be(0);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task TheSameConflictShownAgainKeepsFindsPlace()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            Selected(view.IncomingSide).Test().Be("Total(");
+            // A live refresh shows the same file again: Find goes on from the Incoming side, not from the Result.
+            view.Show(view.Model!, view.Session);
+            view.Result.TextArea.ClearSelection();
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            view.Result.SelectionLength.Test().Be(0);
         }
         finally { window.Close(); }
     }
