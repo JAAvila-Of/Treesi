@@ -68,7 +68,8 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
     /// <summary>
     /// Runs Git and hands its standard output to <paramref name="consume"/> as it arrives, so a reader that needs only part
     /// of a large output never holds all of it. When the consumer returns before the output ends, Git is stopped and the
-    /// result reports <c>Stopped</c>.
+    /// result reports <c>Stopped</c> with an exit code of 0: Git's own exit code is discarded, because stopping it decides
+    /// that code. A consumer that reads to the end gets Git's real exit code. A substituted run follows the same contract.
     /// </summary>
     public async Task<(int ExitCode, bool Stopped)> RunStreamingAsync(string directory, IEnumerable<string> arguments,
         Func<Stream, CancellationToken, Task> consume, CancellationToken cancellationToken, string? input = null)
@@ -78,9 +79,9 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
             var list = arguments.ToArray();
             if (substitute(list) is { } substituted)
             {
-                using var stream = new MemoryStream(Encoding.UTF8.GetBytes(substituted.Output));
+                using var stream = new OutputStream(new MemoryStream(Encoding.UTF8.GetBytes(substituted.Output)));
                 await consume(stream, cancellationToken).ConfigureAwait(false);
-                return (substituted.ExitCode, false);
+                return stream.Ended ? (substituted.ExitCode, false) : (0, true);
             }
             arguments = list;
         }
