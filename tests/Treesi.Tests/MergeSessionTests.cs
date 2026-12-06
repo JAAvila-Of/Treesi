@@ -447,4 +447,22 @@ public sealed class MergeSessionTests
         // Losing the break again brings the leading one back.
         string.Equals(session.Edit(0, 0, "a").Result, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
     }
+
+    [Test]
+    public void AToggledConflictRedecidesTheOneAfterItBecauseItsTextChangedWhatPrecedes()
+    {
+        var model = new MergeModel([
+            Unchanged("a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "z\n", "z\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n")], MergeSourceMode.Exact);
+        var resolved = MergeSession.Start(model).ResolveSimple();
+        resolved.Regions[1].Status.Test().Be(MergeRegionStatus.AutoResolved);
+        // The line before the first conflict loses its break, then the second conflict is taken after the first one's text.
+        var taken = resolved.Edit(0, 0, "a").Take(2, MergeSide.Current);
+        string.Equals(taken.Result, "az\nx\n", StringComparison.Ordinal).Test().BeTrue();
+        // Back to pending, the first conflict shows its empty base, so the second one must start its own line again.
+        var session = taken.Toggle(1);
+        Statuses(session).Test().Be("Edited,Pending,Pending");
+        string.Equals(session.Result, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+    }
 }

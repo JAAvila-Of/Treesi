@@ -121,7 +121,10 @@ public sealed class MergeSession
         return state.Status == MergeRegionStatus.Applied && Touches(state.Region.Kind, side) ? Replace(region, Reverted(state.Region)) : this;
     }
 
-    /// <summary>The ✓ click: an applied change reverts, a reverted one re-applies and an auto-resolved conflict goes back to pending.</summary>
+    /// <summary>
+    /// The ✓ click: an applied change reverts, a reverted one re-applies and an auto-resolved conflict goes back to
+    /// pending, which can change the text before the conflict after it, so that one is decided again.
+    /// </summary>
     public MergeSession Toggle(int region)
     {
         var state = At(region);
