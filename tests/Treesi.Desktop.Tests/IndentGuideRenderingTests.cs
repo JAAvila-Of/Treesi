@@ -59,7 +59,7 @@ public sealed class IndentGuideRenderingTests
             var view = diffEditor.TextArea.TextView;
             var row = diffEditor.IndentGuides.Segments(view).Where(segment => segment.Row == 2).ToArray();
             row.Select(segment => segment.Level).ToArray().Test().BeSequenceEqualTo([0]);
-            Near(row[0].X, view.WideSpaceWidth, 1).Test().BeTrue();
+            Near(row[0].X, view.GetVisualPosition(new TextViewPosition(2, 2), VisualYPosition.LineTop).X, 1).Test().BeTrue();
         }
         finally { diffWindow.Close(); }
     }
@@ -84,8 +84,8 @@ public sealed class IndentGuideRenderingTests
             var segments = editor.IndentGuides.Segments(view);
             var deep = segments.Where(segment => segment.Row == 3).ToArray();
             deep.Select(segment => segment.Level).ToArray().Test().BeSequenceEqualTo([0, 1]);
-            Near(deep[0].X, 1 * view.WideSpaceWidth, 1).Test().BeTrue();
-            Near(deep[1].X, 5 * view.WideSpaceWidth, 1).Test().BeTrue();
+            Near(deep[0].X, view.GetVisualPosition(new TextViewPosition(3, 2), VisualYPosition.LineTop).X, 1).Test().BeTrue();
+            Near(deep[1].X, view.GetVisualPosition(new TextViewPosition(3, 6), VisualYPosition.LineTop).X, 1).Test().BeTrue();
             var separator = DiffSourceMap.UnifiedDocument(spaces).Separators!.Single();
             editor.Document.GetText(editor.Document.GetLineByNumber(separator)).Contains("unchanged", StringComparison.Ordinal).Test().BeTrue();
             segments.Any(segment => segment.Row == separator).Test().BeFalse();

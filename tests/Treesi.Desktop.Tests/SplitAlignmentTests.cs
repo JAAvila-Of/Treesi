@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -78,7 +79,7 @@ public sealed class SplitAlignmentTests
         try
         {
             var (before, after) = Editors(window);
-            var left = Track(before); var right = Track(after);
+            var left = Track(before, out var leftTimes); var right = Track(after, out var rightTimes);
             // Two quick presses: the first jump is replaced, so only the second may select or highlight anything.
             Click(window, "NextBlockButton"); Click(window, "NextBlockButton");
             await SettleMotionAsync(window);
@@ -86,14 +87,17 @@ public sealed class SplitAlignmentTests
             before.SelectedText.Test().Be("-deleted 1");
             after.SelectedText.Test().Be(" unchanged after 1");
             Near(Top(window, before, DeletedLeft), Top(window, after, DeletedInsertionRight), 1).Test().BeTrue();
-            foreach (var path in new[] { left, right })
+            foreach (var (path, times) in new[] { (left, leftTimes), (right, rightTimes) })
             {
                 // Each side travels forward in several steps, never snapping back or leaping most of the way at once.
                 Steady(path).Test().BeTrue();
                 var distance = path[^1] - path[0];
                 (distance > 0).Test().BeTrue();
                 (path.Count(offset => offset > path[0] + 1 && offset < path[^1] - 1) >= 3).Test().BeTrue();
-                path.Zip(path.Skip(1)).All(step => step.Second - step.First <= distance * .6).Test().BeTrue();
+                // The motion follows the wall clock, so a frame the host drops (a slow runner) lands as one big step.
+                // Only a step that took at least 40 ms to arrive may be large; a leap between normal frames is a real defect.
+                path.Zip(path.Skip(1)).Select((step, index) => (Jump: step.Second - step.First, Gap: times[index + 1] - times[index]))
+                    .All(step => step.Jump <= distance * .6 || step.Gap >= Stopwatch.Frequency / 25).Test().BeTrue();
             }
         }
         finally { window.Close(); }
@@ -111,11 +115,16 @@ public sealed class SplitAlignmentTests
 
     private static bool Steady(List<double> path) => path.Zip(path.Skip(1)).All(step => step.Second >= step.First - .5);
 
-    private static List<double> Track(TextEditor editor)
+    private static List<double> Track(TextEditor editor, out List<long> times)
     {
         var scroller = editor.FindDescendantOfType<ScrollViewer>()!;
         var path = new List<double> { scroller.Offset.Y };
-        scroller.PropertyChanged += (_, change) => { if (change.Property == ScrollViewer.OffsetProperty) path.Add(scroller.Offset.Y); };
+        var stamps = times = [Stopwatch.GetTimestamp()];
+        scroller.PropertyChanged += (_, change) =>
+        {
+            if (change.Property != ScrollViewer.OffsetProperty) return;
+            path.Add(scroller.Offset.Y); stamps.Add(Stopwatch.GetTimestamp());
+        };
         return path;
     }
 

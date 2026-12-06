@@ -918,6 +918,8 @@ public sealed class ConflictAccessTests
     private static async Task Open(MainWindow window, GitFixture repo)
     {
         window.Show();
+        // Let the window's activation run now, before any snapshot exists, so it cannot land mid-test and add an operation read.
+        Dispatcher.UIThread.RunJobs();
         Get<CheckBox>(window, "ReduceMotionToggle").IsChecked = true;
         await window.OpenRepositoryAsync(repo.Root);
         await window.PendingOperationCheck;
