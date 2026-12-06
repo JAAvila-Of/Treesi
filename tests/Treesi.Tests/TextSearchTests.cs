@@ -56,6 +56,22 @@ public sealed class TextSearchTests
     }
 
     [Test]
+    public async Task ReadingGitsWholeOutputAlwaysYieldsItsExitCode()
+    {
+        // On Linux and macOS the end of Git's output can arrive before its exit is seen. A reader that took everything
+        // must still get the exit code, or an invalid pattern reads as a search cut short with no matches.
+        using var fixture = Repository();
+        var git = new GitProcess("git", TimeSpan.FromSeconds(15));
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            var (exit, stopped) = await git.RunStreamingAsync(fixture.Root, ["grep", "-E", "-e", "total(", "--"],
+                (stream, token) => stream.CopyToAsync(Stream.Null, token), CancellationToken.None);
+            stopped.Test().BeFalse();
+            exit.Test().Be(128);
+        }
+    }
+
+    [Test]
     public async Task TheWorkingCopyIncludesUncommittedAndUntrackedTextButCommittedDoesNot()
     {
         using var fixture = Repository();

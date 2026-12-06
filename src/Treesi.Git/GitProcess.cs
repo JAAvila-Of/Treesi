@@ -94,10 +94,13 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
             var error = ReadAsync(process.StandardError.BaseStream, 64 * 1024, process, deadline.Token);
             // The input is small and Git reads it before answering, so writing it first cannot block on a full output pipe.
             await WriteInputAsync(process, input, deadline.Token).ConfigureAwait(false);
-            await consume(process.StandardOutput.BaseStream, deadline.Token).ConfigureAwait(false);
-            if (!process.HasExited)
+            var output = new OutputStream(process.StandardOutput.BaseStream);
+            await consume(output, deadline.Token).ConfigureAwait(false);
+            // Whether the reader stopped is decided by the output alone: on Linux and macOS its end can arrive before
+            // Git's exit is seen, and asking whether Git has exited then would report a finished run as stopped.
+            if (!output.Ended)
             {
-                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
                 try { await error.ConfigureAwait(false); } catch (Exception failure) when (failure is IOException or InspectionException or OperationCanceledException) { }
                 return (0, true);
             }
@@ -116,6 +119,34 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
         {
             try { if (process.Id > 0 && !process.HasExited) process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
+        }
+    }
+
+    /// <summary>Git's standard output as handed to a streaming reader, noting whether a read reached its end.</summary>
+    private sealed class OutputStream(Stream inner) : Stream
+    {
+        public bool Ended { get; private set; }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => Note(inner.Read(buffer, offset, count), count);
+        public override int Read(Span<byte> buffer) => Note(inner.Read(buffer), buffer.Length);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Note(await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false), buffer.Length);
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        // An empty read asks for nothing, so its zero is not the end.
+        private int Note(int read, int requested)
+        {
+            if (read == 0 && requested > 0) Ended = true;
+            return read;
         }
     }
 
