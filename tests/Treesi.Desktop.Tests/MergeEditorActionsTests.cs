@@ -198,13 +198,16 @@ public sealed class MergeEditorActionsTests
             var wand = Part<Button>(view, "ResolveSimpleButton");
             var gate = new TaskCompletionSource();
             MergeEditorView.SimpleWorkGate = () => gate.Task;
+            MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(50);
             try
             {
                 view.Show(view.Model!, MergeSession.Start(view.Model!.Model));
+                // The check holds, but the wand only gives up its state once the check turns out to be slow.
+                view.PendingSimpleCheck.IsCompleted.Test().BeFalse();
+                await WaitUntil(() => ToolTip.GetTip(wand) is Checking);
                 wand.IsEnabled.Test().BeFalse();
-                ToolTip.GetTip(wand).Test().Be("Checking for simple conflicts…");
             }
-            finally { MergeEditorView.SimpleWorkGate = null; gate.SetResult(); }
+            finally { MergeEditorView.SimpleWorkGate = null; MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(300); gate.SetResult(); }
             await view.PendingSimpleCheck;
             wand.IsEnabled.Test().BeTrue();
             ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
@@ -246,6 +249,7 @@ public sealed class MergeEditorActionsTests
         var model = new MergeModel([new MergeRegion(MergeRegionKind.Conflict, big + "\n", Words(100, "ours") + "\n", Words(1500, "theirs") + "\n")], MergeSourceMode.Exact);
         var gate = new TaskCompletionSource();
         MergeEditorView.SimpleWorkGate = () => gate.Task;
+        MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(50);
         Window? window = null;
         try
         {
@@ -255,14 +259,27 @@ public sealed class MergeEditorActionsTests
             Part<TextBlock>(view, "MergeCounter").Text.Test().Be("0 changes · 1 conflict");
             // Counting on the interface thread would settle the wand before the held background work.
             var wand = Part<Button>(view, "ResolveSimpleButton");
+            await WaitUntil(() => ToolTip.GetTip(wand) is Checking);
             wand.IsEnabled.Test().BeFalse();
-            ToolTip.GetTip(wand).Test().Be("Checking for simple conflicts…");
             MergeEditorView.SimpleWorkGate = null; gate.SetResult();
             await view.PendingSimpleCheck;
             // Both sides changed different words, so the conflict is simple once the check lands.
             wand.IsEnabled.Test().BeTrue();
         }
-        finally { MergeEditorView.SimpleWorkGate = null; gate.TrySetResult(); window?.Close(); }
+        finally { MergeEditorView.SimpleWorkGate = null; MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(300); gate.TrySetResult(); window?.Close(); }
+    }
+
+    private const string Checking = "Checking for simple conflicts…";
+
+    // The one wait of this suite: lets the dispatcher run its timers until the condition holds.
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        for (var waited = 0; !condition() && waited < 5000; waited += 10)
+        {
+            await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+        }
+        condition().Test().BeTrue();
     }
 
     // Hands out one gate per background run, in the order the runs start.
@@ -277,12 +294,12 @@ public sealed class MergeEditorActionsTests
         };
 
         // A run cancelled before it starts never asks for a gate, so tests wait for the one they mean to hold.
-        public async Task Started(int count) =>
-            (await Task.Run(() => SpinWait.SpinUntil(() => { lock (_gates) return _gates.Count >= count; }, 5000))).Test().BeTrue();
+        public Task<bool> Started(int count) =>
+            Task.Run(() => SpinWait.SpinUntil(() => { lock (_gates) return _gates.Count >= count; }, 5000));
 
         public async Task Release(int index)
         {
-            await Started(index + 1);
+            (await Started(index + 1)).Test().BeTrue();
             lock (_gates) _gates[index].SetResult();
         }
 
@@ -331,7 +348,7 @@ public sealed class MergeEditorActionsTests
             var wand = Part<Button>(view, "ResolveSimpleButton");
             view.Show(view.Model!, MergeSession.Start(view.Model!.Model));
             var stale = view.PendingSimpleCheck;
-            await gates.Started(1);
+            (await gates.Started(1)).Test().BeTrue();
             Type(window, view, view.Session.Spans[Conflicts(view)[0]].Start + 4, "x");
             var current = view.PendingSimpleCheck;
             // The shown session's result lands first; the late result of the earlier one must not take its place.
@@ -363,7 +380,7 @@ public sealed class MergeEditorActionsTests
             var model = view.Model!;
             view.Show(model, MergeSession.Start(model.Model));
             var stale = view.PendingSimpleCheck;
-            await gates.Started(1);
+            (await gates.Started(1)).Test().BeTrue();
             view.Clear();
             view.Show(model, MergeSession.Start(model.Model));
             var current = view.PendingSimpleCheck;
@@ -377,6 +394,153 @@ public sealed class MergeEditorActionsTests
             ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
         }
         finally { gates?.ReleaseAll(); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AQuickCheckKeepsTheWandState()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            await view.PendingSimpleCheck;
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            var tips = TipsOf(wand);
+            MergeEditorView.SimpleWorkGate = () => Task.CompletedTask;
+            view.Show(view.Model!, MergeSession.Start(view.Model!.Model));
+            wand.IsEnabled.Test().BeTrue();
+            await view.PendingSimpleCheck;
+            // A check that is over before the delay never shows; the timer must not fire for it later either.
+            await Task.Delay(150);
+            Dispatcher.UIThread.RunJobs();
+            tips.Contains(Checking).Test().BeFalse();
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+        }
+        finally { MergeEditorView.SimpleWorkGate = null; MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(300); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task ASlowCheckShowsChecking()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(50);
+        Gates? gates = null;
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            await view.PendingSimpleCheck;
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            gates = new Gates();
+            view.Show(view.Model!, MergeSession.Start(view.Model!.Model));
+            (await gates.Started(1)).Test().BeTrue();
+            await WaitUntil(() => ToolTip.GetTip(wand) is Checking);
+            wand.IsEnabled.Test().BeFalse();
+            await gates.Release(0);
+            await view.PendingSimpleCheck;
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+        }
+        finally { gates?.ReleaseAll(); MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(300); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task TypingDoesNotFlickerTheWand()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            await view.PendingSimpleCheck;
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            var tips = TipsOf(wand);
+            var enabled = new List<bool>();
+            wand.PropertyChanged += (_, e) => { if (e.Property == InputElement.IsEnabledProperty) enabled.Add((bool)e.NewValue!); };
+            MergeEditorView.SimpleWorkGate = () => Task.CompletedTask;
+            var at = view.Session.Spans[Conflicts(view)[0]].Start + 4;
+            for (var edit = 0; edit < 5; edit++)
+            {
+                Type(window, view, at + edit, "x");
+                await view.PendingSimpleCheck;
+            }
+            await Task.Delay(150);
+            Dispatcher.UIThread.RunJobs();
+            tips.Contains(Checking).Test().BeFalse();
+            enabled.Contains(false).Test().BeFalse();
+        }
+        finally { MergeEditorView.SimpleWorkGate = null; MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(300); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AReplacedSlowCheckDoesNotLeaveCheckingBehind()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("light", 1400, 800);
+        MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(50);
+        Gates? gates = null;
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            await view.PendingSimpleCheck;
+            var wand = Part<Button>(view, "ResolveSimpleButton");
+            gates = new Gates();
+            view.Show(view.Model!, MergeSession.Start(view.Model!.Model));
+            var slow = view.PendingSimpleCheck;
+            (await gates.Started(1)).Test().BeTrue();
+            await WaitUntil(() => ToolTip.GetTip(wand) is Checking);
+            // A quick check replaces the slow one: its result, not the slow one's wait, is what stays.
+            Type(window, view, view.Session.Spans[Conflicts(view)[0]].Start + 4, "x");
+            await gates.Release(1);
+            await view.PendingSimpleCheck;
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+            await gates.Release(0);
+            await slow;
+            await Task.Delay(150);
+            Dispatcher.UIThread.RunJobs();
+            wand.IsEnabled.Test().BeTrue();
+            ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
+        }
+        finally { gates?.ReleaseAll(); MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(300); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task AFaultAfterTheBackgroundAwaitReachesTheUiThread()
+    {
+        var gates = new Gates();
+        Exception? seen = null;
+        void Catch(object? sender, DispatcherUnhandledExceptionEventArgs e) { seen = e.Exception; e.Handled = true; }
+        Dispatcher.UIThread.UnhandledException += Catch;
+        try
+        {
+            var task = MergeEditorView.Surface(Task.Run(async () =>
+            {
+                await MergeEditorView.SimpleWorkGate!();
+                throw new InvalidOperationException("after the await");
+            }));
+            (await gates.Started(1)).Test().BeTrue();
+            await gates.Release(0);
+            try { await task; } catch (InvalidOperationException) { }
+            await WaitUntil(() => { Dispatcher.UIThread.RunJobs(); return seen is not null; });
+            (seen is InvalidOperationException { Message: "after the await" }).Test().BeTrue();
+        }
+        finally { gates.ReleaseAll(); Dispatcher.UIThread.UnhandledException -= Catch; }
+    }
+
+    private static List<object?> TipsOf(Button wand)
+    {
+        var tips = new List<object?>();
+        wand.PropertyChanged += (_, e) => { if (e.Property == ToolTip.TipProperty) tips.Add(e.NewValue); };
+        return tips;
     }
 
     [AvaloniaTest]

@@ -630,6 +630,9 @@ public sealed partial class MergeEditorView
     /// <summary>Test seam: awaited first by the background word-merge work, so a test can hold it back.</summary>
     internal static Func<Task>? SimpleWorkGate { get; set; }
 
+    /// <summary>Test seam: how long a check may run before the wand says it is checking.</summary>
+    internal static TimeSpan CheckingDelay { get; set; } = TimeSpan.FromMilliseconds(300);
+
     /// <summary>The simple-conflict check running in the background, for inspection; completed when idle.</summary>
     internal Task PendingSimpleCheck { get; private set; } = Task.CompletedTask;
 
@@ -639,13 +642,21 @@ public sealed partial class MergeEditorView
     private MergeSession? _simpleSession;
     private int _simpleCount;
     private CancellationTokenSource? _simpleChecking;
+    private DispatcherTimer? _checkingTimer;
+    private bool _checkingShown;
 
     // The word merges are cached per region, so counting in the background also warms the cache for the wand's click.
     private void StartSimpleCheck()
     {
         _simpleChecking?.Cancel();
         _simpleChecking = null;
+        // The wand keeps its state while a check runs; a replaced check starts its own wait for the delay.
+        _checkingTimer?.Stop();
+        _checkingShown = false;
         if (Model is null) { PendingSimpleCheck = Task.CompletedTask; return; }
+        _checkingTimer ??= CreateCheckingTimer();
+        _checkingTimer.Interval = CheckingDelay;
+        _checkingTimer.Start();
         var session = _session;
         var cancellation = _simpleChecking = new CancellationTokenSource();
         var token = cancellation.Token;
@@ -673,6 +684,20 @@ public sealed partial class MergeEditorView
             _simpleCount = count;
             UpdateToolbar();
         }
+    }
+
+    // One-shot: only a check still running when the delay passes takes the wand over.
+    private DispatcherTimer CreateCheckingTimer()
+    {
+        var timer = new DispatcherTimer();
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (Model is null || ReferenceEquals(_simpleSession, _session)) return;
+            _checkingShown = true;
+            UpdateToolbar();
+        };
+        return timer;
     }
 
     /// <summary>
@@ -719,12 +744,20 @@ public sealed partial class MergeEditorView
         ReapplyCurrentButton.IsEnabled = shown && session.CanReapply(MergeSide.Current);
         ReapplyBothButton.IsEnabled = shown && session.CanReapply(null);
         ReapplyIncomingButton.IsEnabled = shown && session.CanReapply(MergeSide.Incoming);
-        // The count runs a word merge per conflict, so it is never computed here: until the background check for this
-        // session lands, the wand waits.
+        // The count runs a word merge per conflict, so it is never computed here. Until the background check for this
+        // session lands the wand keeps its previous state, and only a slow check (the timer) makes it say so.
         var checking = shown && !ReferenceEquals(_simpleSession, session);
-        var simple = shown && !checking && _simpleCount > 0;
-        ResolveSimpleButton.IsEnabled = simple;
-        ToolTip.SetTip(ResolveSimpleButton, checking ? "Checking for simple conflicts…" : simple ? "Resolve simple conflicts" : "No simple conflicts left");
+        if (!checking)
+        {
+            _checkingTimer?.Stop();
+            _checkingShown = false;
+        }
+        if (!checking || _checkingShown)
+        {
+            var simple = shown && !checking && _simpleCount > 0;
+            ResolveSimpleButton.IsEnabled = simple;
+            ToolTip.SetTip(ResolveSimpleButton, checking ? "Checking for simple conflicts…" : simple ? "Resolve simple conflicts" : "No simple conflicts left");
+        }
         AcceptCurrentButton.IsEnabled = AcceptIncomingButton.IsEnabled = AcceptCurrentItem.IsEnabled = AcceptIncomingItem.IsEnabled = shown && _canAccept;
         ApplyMergeButton.IsEnabled = CanApplyNow;
         ToolTip.SetTip(ApplyMergeButton, !shown ? null
