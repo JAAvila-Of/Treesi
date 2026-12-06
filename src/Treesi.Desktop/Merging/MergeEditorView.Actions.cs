@@ -349,6 +349,7 @@ public sealed partial class MergeEditorView
     // A hand edit replaces the regions it touched with one edited region holding their new text.
     private void OnResultChanged(object? sender, DocumentChangeEventArgs args)
     {
+        ForgetFindSelection();
         if (_settingResult || Model is null || _session.Regions.Count == 0) return;
         var spans = _session.Spans;
         // A conflict without rows takes text typed at its place only at a line start; elsewhere the text belongs to the

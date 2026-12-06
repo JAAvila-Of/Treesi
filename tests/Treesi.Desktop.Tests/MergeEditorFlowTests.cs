@@ -267,6 +267,7 @@ public sealed class MergeEditorFlowTests
             var view = Get<MergeEditorView>(window, "MergeEditor");
             view.Find("Total(", backwards: false).Test().BeTrue();
             view.Result.SelectionLength.Test().BeGreaterThan(0);
+            view.HasUserSelection.Test().BeFalse();
 
             var working = File.ReadAllText(Path.Combine(repo.Root, OrdersPath));
             repo.Write(OrdersPath, ResolveFirstBlock(working, "        private readonly decimal _taxRate = 0.20m;\n"));
@@ -305,6 +306,39 @@ public sealed class MergeEditorFlowTests
             await Refresh(window);
             await Settled(window);
             view.Model!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task FindResumesARefreshAUserSelectionHeldBack()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var search = Get<TextBox>(window, "DiffSearch");
+            search.Text = "Total(";
+            view.Result.TextArea.Focus();
+            Frame(window);
+            await Press(window, Key.Right, RawInputModifiers.Shift);
+            view.HasUserSelection.Test().BeTrue();
+
+            var working = File.ReadAllText(Path.Combine(repo.Root, OrdersPath));
+            repo.Write(OrdersPath, ResolveFirstBlock(working, "        private readonly decimal _taxRate = 0.20m;\n"));
+            await Refresh(window);
+            view.Model!.Model.Mode.Test().Be(MergeSourceMode.Exact);
+
+            // F3 replaces the person's selection with a match, which holds nothing back, so the deferred refresh runs.
+            search.Focus();
+            await Press(window, Key.F3);
+            view.Result.SelectedText.Test().Be("Total(");
+            view.HasUserSelection.Test().BeFalse();
+            await Settled(window);
+            view.Model!.Model.Mode.Test().Be(MergeSourceMode.MarkersOnly);
+            view.Result.Text.Contains("_taxRate = 0.20m;", StringComparison.Ordinal).Test().BeTrue();
         }
         finally { await Settled(window); window.Close(); }
     }

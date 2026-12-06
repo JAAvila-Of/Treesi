@@ -665,6 +665,27 @@ public sealed class MergeEditorViewTests
     }
 
     [AvaloniaTest]
+    public async Task AnEditForgetsTheSelectionFindMade()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Find("Total(", backwards: false).Test().BeTrue();
+            var (start, length) = (view.Result.SelectionStart, view.Result.SelectionLength);
+            view.HasUserSelection.Test().BeFalse();
+
+            // After the text changes, the same stretch selected again is the person's, not what Find left.
+            view.Result.Document.Insert(view.Result.Document.TextLength, "// tail\n");
+            view.Result.Select(start, length);
+            view.HasUserSelection.Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task FindLeavesTheResultUnchanged()
     {
         using var repo = Playground();

@@ -28,6 +28,9 @@ public sealed partial class MergeEditorView
         _findResultSelection = null;
     }
 
+    // Once the Result's text changes, the offsets Find selected no longer name its match.
+    private void ForgetFindSelection() => _findResultSelection = null;
+
     private void TrackFindPane()
     {
         for (var index = 0; index < 3; index++)
@@ -82,6 +85,8 @@ public sealed partial class MergeEditorView
             focused?.Focus();
             unfolded = true;
         }
+        // Selecting raises SelectionChanged at once, and its handlers must already see the match as Find's.
+        if (index == 1) _findResultSelection = (start, length);
         editor.Select(start, length);
         _findPane = index;
         if (index == 1) _findResultSelection = (editor.SelectionStart, editor.SelectionLength);
