@@ -38,6 +38,8 @@ public interface IRepositoryMerge
     /// <summary>
     /// Reads only the state a conflicted file's model would carry, or null when a side is missing or not a regular file. Much
     /// cheaper than <see cref="ReadConflictModelAsync"/>, so a refresh can tell whether the model it shows is still current.
+    /// A provider may return <see cref="ConflictFingerprint.Unreadable"/> when the working file cannot be read this time,
+    /// such as while another program holds it open; that state matches no model, and a later read may give the real one.
     /// </summary>
     async Task<ConflictFingerprint?> ReadConflictFingerprintAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
         (await ReadConflictModelAsync(target, path, token))?.Fingerprint;
