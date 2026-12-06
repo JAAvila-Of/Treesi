@@ -31,7 +31,7 @@ public sealed class NativeWorkspaceTests
         options.AddAdditionalAppiumOption("appArguments", $"\"{_repository.SamplePath}\"");
         options.AddAdditionalAppiumOption("shouldCloseApp", true);
         _driver = new WindowsDriver(new Uri("http://127.0.0.1:4723"), options, TimeSpan.FromSeconds(60));
-        WaitUntil(() => !_driver!.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+        NativeSteps.WaitForStartup(_driver!, NativeSteps.StartupTimeout);
         WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
         Element("GraphStartInput").GetAttribute("Value").Contains("refs/heads/", StringComparison.Ordinal).Test().BeTrue();
         OpenWorkingComparison();
@@ -164,13 +164,14 @@ public sealed class NativeWorkspaceTests
     [Test]
     public void NativeLocalRevisionComparisonUsesCommittedDataAndCanReturnToWorkingChanges()
     {
-        Element("CompareRevisionsButton").Click();
-        var type = Element("ComparisonTypeSelector"); type.Click(); type.Clear(); type.SendKeys("Any revision" + Keys.ArrowDown + Keys.Enter);
+        WaitUntil(() => Element("CompareRevisionsButton").Enabled); Element("CompareRevisionsButton").Click();
+        WaitUntil(() => _driver!.FindElements(new ByAccessibilityId("ComparisonTypeSelector")).Any(item => item.Displayed));
+        NativeSteps.ChoosePickerValue(_driver!, "ComparisonTypeSelector", "Any revision");
         Element("BrowseRevisionReferencesButton").Click();
         WaitUntil(() => Element("UseReferenceAsBaseButton").Enabled);
         Element("BackToRevisionDraftButton").Click();
-        var from = Element("BaseRevisionInput"); from.Clear(); from.SendKeys("HEAD~1");
-        var to = Element("TargetRevisionInput"); to.Clear(); to.SendKeys("HEAD");
+        NativeSteps.ChoosePickerValue(_driver!, "BaseRevisionInput", "HEAD~1");
+        NativeSteps.ChoosePickerValue(_driver!, "TargetRevisionInput", "HEAD");
         Element("ApplyRevisionButton").Click();
         WaitUntil(() => Element("DiffSearch").Enabled && Element("RevisionEndpointsButton").Displayed);
         EnterText("DiffSearch", "historical"); Element("FindNextButton").Click();
@@ -211,7 +212,7 @@ public sealed class NativeWorkspaceTests
         Element("NewRepositoryTabButton").Click();
         WaitUntil(() => Element("ResumeWorkspaceButton").Displayed && Element("ResumeWorkspaceButton").Enabled);
         Element("ResumeWorkspaceButton").Click();
-        WaitUntil(() => !_driver!.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+        NativeSteps.WaitForStartup(_driver!, NativeSteps.StartupTimeout);
         WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
         OpenWorkingComparison();
         WaitUntil(() => Element("DiffSearch").Displayed && Element("DiffSearch").Enabled);
@@ -313,7 +314,7 @@ public sealed class NativeWorkspaceTests
         WaitUntil(() => Element("WorktreeNotice").Text.Contains("2 registered locations", StringComparison.Ordinal));
         Element("RelatedWorktrees").FindElements(By.Name("linked-review")).First(item => item.Displayed).Click();
         Element("OpenWorktreeButton").Click();
-        WaitUntil(() => !_driver!.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+        NativeSteps.WaitForStartup(_driver!, NativeSteps.StartupTimeout);
         WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
         OpenWorkingComparison();
         WaitUntil(() => Element("DiffSearch").Displayed && Element("DiffSearch").Enabled && Element("FileTitle").Text == "sample.txt");
@@ -396,12 +397,7 @@ public sealed class NativeWorkspaceTests
         WaitUntil(() => Element("DiffOptionsButton").GetAttribute("HasKeyboardFocus").Equals("true", StringComparison.OrdinalIgnoreCase));
     }
 
-    private void OpenWorkingComparison()
-    {
-        Element("CompareRevisionsButton").Click();
-        var picker = Element("ComparisonTypeSelector"); picker.Click(); picker.Clear(); picker.SendKeys("Working tree" + Keys.ArrowDown + Keys.Enter);
-        WaitUntil(() => Element("ChangesViewButton").Displayed); Element("ChangesViewButton").Click();
-    }
+    private void OpenWorkingComparison() => NativeSteps.OpenWorkingComparison(_driver!);
 
     private void EnterText(string id, string value)
     {

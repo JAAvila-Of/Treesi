@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -54,6 +56,46 @@ public sealed class LoadingPresentationTests
         }
         finally { window.Close(); }
     }
+
+    [AvaloniaTest]
+    public async Task StartupSplashIsOneNamedAutomationElementOnlyWhileItIsShown()
+    {
+        var inspector = new Inspector { Delayed = new() };
+        var window = new MainWindow(inspector, Root, new ThemeController(Avalonia.Application.Current!, new Themes("dark")), showStartupSplash: true);
+        try
+        {
+            window.Show(); Frame(window);
+            var splash = Get<Control>(window, "StartupSplash");
+            var peer = ControlAutomationPeer.CreatePeerForElement(splash);
+            peer.GetAutomationId().Test().Be("StartupSplash");
+            peer.GetName().Test().Be("Starting Treesi");
+            peer.IsControlElement().Test().BeTrue();
+            peer.IsContentElement().Test().BeTrue();
+            AutomationProperties.GetAccessibilityView(splash).Test().Be(AccessibilityView.Content);
+            // Native UI tests search the control view, so the splash must be reachable there while it covers the window.
+            ControlView(window).Count(item => item.GetAutomationId() == "StartupSplash").Test().Be(1);
+            inspector.Delayed.SetResult(new(Root, null, [])); await window.PendingStartup.WaitAsync(TimeSpan.FromSeconds(5));
+            splash.IsVisible.Test().BeFalse();
+            ControlView(window).Any(item => item.GetAutomationId() == "StartupSplash").Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    private static List<AutomationPeer> ControlView(Window window)
+    {
+        var found = new List<AutomationPeer>();
+        void Walk(AutomationPeer peer)
+        {
+            foreach (var child in peer.GetChildren())
+            {
+                if (child.IsControlElement()) found.Add(child);
+                Walk(child);
+            }
+        }
+        Walk(ControlAutomationPeer.CreatePeerForElement(window));
+        return found;
+    }
+
     private static readonly string Root = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "loading-fixture");
     private static T Get<T>(Window window, string name) where T : Control => window.FindControl<T>(name)!;
     private static void Click(Window window, string name) => Get<Button>(window, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

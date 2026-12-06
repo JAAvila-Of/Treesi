@@ -40,7 +40,7 @@ public sealed partial class NativePerformanceTests
                 {
                     await WaitForWindowAsync(process); var handle = process.MainWindowHandle;
                     owner = AttachGraphicsWindow(handle);
-                    WaitUntil(() => !owner.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+                    NativeSteps.WaitForStartup(owner, NativeSteps.StartupTimeout);
                     WaitUntil(() => Element(owner, "GraphCommits").Displayed && Element(owner, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
                     OpenWorkingComparison(owner);
                     WaitUntil(() => Element(owner, "FileTitle").Text == "sample.txt" && Element(owner, "SettingsButton").Displayed);

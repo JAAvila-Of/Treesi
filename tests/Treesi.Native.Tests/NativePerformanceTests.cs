@@ -106,7 +106,7 @@ public sealed partial class NativePerformanceTests
             var attach = Stopwatch.StartNew();
             driver = new WindowsDriver(new Uri("http://127.0.0.1:4723"), options, TimeSpan.FromSeconds(60));
             var attachMs = attach.Elapsed.TotalMilliseconds;
-            WaitUntil(() => !driver.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+            NativeSteps.WaitForStartup(driver, NativeSteps.StartupTimeout);
             WaitUntil(() => Element(driver, "GraphCommits").Displayed && Element(driver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
             OpenWorkingComparison(driver);
             WaitUntil(() => Element(driver, "FileTitle").Text == "sample.txt" && Element(driver, "DiffSearch").Enabled
@@ -187,12 +187,7 @@ public sealed partial class NativePerformanceTests
         throw new TimeoutException("The owned application window was not observed.");
     }
 
-    private static void OpenWorkingComparison(WindowsDriver driver)
-    {
-        Element(driver, "CompareRevisionsButton").Click();
-        var picker = Element(driver, "ComparisonTypeSelector"); picker.Click(); picker.Clear(); picker.SendKeys("Working tree" + Keys.ArrowDown + Keys.Enter);
-        WaitUntil(() => Element(driver, "ChangesViewButton").Displayed); Element(driver, "ChangesViewButton").Click();
-    }
+    private static void OpenWorkingComparison(WindowsDriver driver) => NativeSteps.OpenWorkingComparison(driver);
 
     private static AppiumElement Element(WindowsDriver driver, string id) => driver.FindElement(new ByAccessibilityId(id));
     private static void WaitUntil(Func<bool> predicate)

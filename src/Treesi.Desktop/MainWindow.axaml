@@ -1113,7 +1113,7 @@
     </Border>
     <Border x:Name="ModalOutside" Grid.RowSpan="5" ZIndex="90" Background="#16000000" IsVisible="False" />
     <Canvas x:Name="ModalLayer" Grid.RowSpan="5" ZIndex="100" />
-    <Grid x:Name="StartupSplash" Grid.RowSpan="5" ZIndex="200" IsVisible="False" Background="{DynamicResource Surface.Window}" AutomationProperties.Name="Starting Treesi">
+    <Grid x:Name="StartupSplash" Grid.RowSpan="5" ZIndex="200" IsVisible="False" Background="{DynamicResource Surface.Window}" AutomationProperties.AutomationId="StartupSplash" AutomationProperties.Name="Starting Treesi" AutomationProperties.AccessibilityView="Content">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10">
         <appearance:JellyfishMark x:Name="StartupJellyfish" Width="210" Height="243" HorizontalAlignment="Center" />
         <TextBlock x:Name="StartupWordmark" Text="Treesi" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" />

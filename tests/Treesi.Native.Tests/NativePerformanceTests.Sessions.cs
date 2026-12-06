@@ -42,7 +42,7 @@ public sealed partial class NativePerformanceTests
             options.AddAdditionalAppiumOption("shouldCloseApp", false);
             options.AddAdditionalAppiumOption("newCommandTimeout", 300);
             driver = new WindowsDriver(new Uri("http://127.0.0.1:4723"), options, TimeSpan.FromSeconds(60));
-            WaitUntil(() => !driver.FindElements(new OpenQA.Selenium.Appium.ByAccessibilityId("StartupSplash")).Any(item => item.Displayed));
+            NativeSteps.WaitForStartup(driver, NativeSteps.StartupTimeout);
             WaitUntil(() => Element(driver, "GraphCommits").Displayed && Element(driver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
             LoadGraph1000(driver);
             phases.Add(new("one-tab-graph", 1, await ObserveIdleAsync(process)));
