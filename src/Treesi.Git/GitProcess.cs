@@ -29,6 +29,9 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
     /// <summary>Test seam: a non-null result replaces running Git with these arguments, as an older or failing Git would answer.</summary>
     internal Func<IReadOnlyList<string>, GitResult?>? Substitute { get; set; }
 
+    /// <summary>Test seam: told the id of every Git process this runner starts, as soon as it has started.</summary>
+    internal Action<int>? Started { get; set; }
+
     public async Task<GitResult> RunAsync(string directory, IEnumerable<string> arguments,
         CancellationToken cancellationToken, string? input = null, GitNetworkOptions? network = null)
     {
@@ -69,6 +72,7 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!process.Start()) throw new InspectionException("git_unavailable", "Git could not be started.");
+            Started?.Invoke(process.Id);
             var output = ReadAsync(process.StandardOutput.BaseStream, OutputLimit, process, deadline.Token);
             var error = ReadAsync(process.StandardError.BaseStream, 64 * 1024, process, deadline.Token);
             await Task.WhenAll(output, error, WriteInputAsync(process, input, deadline.Token), process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
@@ -123,6 +127,7 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!process.Start()) throw new InspectionException("git_unavailable", "Git could not be started.");
+            Started?.Invoke(process.Id);
             var error = ReadAsync(process.StandardError.BaseStream, 64 * 1024, process, deadline.Token);
             // stderr is only drained, never reported, and a consumer or input that fails leaves this method before it is
             // awaited; its own failure (too much text, Git stopped) must not surface later as an unobserved exception.

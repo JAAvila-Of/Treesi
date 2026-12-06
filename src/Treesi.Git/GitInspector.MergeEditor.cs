@@ -14,6 +14,9 @@ public sealed partial class GitInspector
 
     internal GitInspector(Func<IReadOnlyList<string>, GitResult?> substitute) : this() => _git.Substitute = substitute;
 
+    /// <summary>Test seam: told the id of every Git process this inspector starts.</summary>
+    internal Action<int>? ProcessStarted { get => _git.Started; set => _git.Started = value; }
+
     public Task<ConflictModel?> ReadConflictModelAsync(RepositoryWriteTarget target, string path, CancellationToken token) =>
         WithWriteScopeAsync(target, [], token, (root, gitDirectory) => ReadConflictModelCoreAsync(root, path, token, gitDirectory, target),
             WriteOperationScope.Resolution);

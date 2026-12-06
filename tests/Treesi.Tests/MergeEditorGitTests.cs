@@ -803,7 +803,7 @@ public sealed class MergeEditorGitTests
         var git = new GitInspector();
         var missing = new string('1', 40);
 
-        await NoGitLeftAfter(() => Reject(() => git.ReadBlobsAsync(fixture.Root, [missing], CancellationToken.None), "git_failed"));
+        await NoGitLeftAfter(git, () => Reject(() => git.ReadBlobsAsync(fixture.Root, [missing], CancellationToken.None), "git_failed"));
     }
 
     [Test]
@@ -815,7 +815,7 @@ public sealed class MergeEditorGitTests
         var tree = fixture.Git("rev-parse", "HEAD^{tree}").Trim();
 
         // The blob before it is read in full; the tree after it fails the read.
-        await NoGitLeftAfter(() => Reject(() => git.ReadBlobsAsync(fixture.Root, [blob, tree], CancellationToken.None), "git_failed"));
+        await NoGitLeftAfter(git, () => Reject(() => git.ReadBlobsAsync(fixture.Root, [blob, tree], CancellationToken.None), "git_failed"));
     }
 
     [Test]
@@ -829,7 +829,7 @@ public sealed class MergeEditorGitTests
         var git = new GitInspector();
 
         // Git is still writing the object when its header is refused, so it has to be stopped.
-        await NoGitLeftAfter(() => Reject(() => git.ReadBlobsAsync(fixture.Root, [id], CancellationToken.None), "output_limit"));
+        await NoGitLeftAfter(git, () => Reject(() => git.ReadBlobsAsync(fixture.Root, [id], CancellationToken.None), "output_limit"));
     }
 
     [Test]
@@ -842,28 +842,26 @@ public sealed class MergeEditorGitTests
         await Reject(() => git.ReadBlobsAsync(fixture.Root, [id], CancellationToken.None), "git_failed");
     }
 
-    // The Git processes started while the action ran have all ended once it returns, give or take a moment for a stopped
-    // one to finish dying.
-    private static async Task NoGitLeftAfter(Func<Task> action)
+    // The Git processes the inspector started while the action ran have all ended once it returns, give or take a moment
+    // for a stopped one to finish dying. Each is held from the moment it starts, so its id cannot pass to another process;
+    // one that ended before it could be held is already gone. Other Git processes on the machine are not looked at.
+    private static async Task NoGitLeftAfter(GitInspector git, Func<Task> action)
     {
-        var before = GitProcessIds();
-        await action();
-        foreach (var id in GitProcessIds().Except(before))
+        var started = new System.Collections.Concurrent.ConcurrentQueue<System.Diagnostics.Process?>();
+        git.ProcessStarted = id =>
         {
-            try
-            {
-                using var process = System.Diagnostics.Process.GetProcessById(id);
-                process.WaitForExit(5000).Test().BeTrue();
-            }
-            catch (ArgumentException) { }
+            try { started.Enqueue(System.Diagnostics.Process.GetProcessById(id)); }
+            catch (ArgumentException) { started.Enqueue(null); }
+        };
+        try { await action(); }
+        finally { git.ProcessStarted = null; }
+        // The read itself ran Git; otherwise there would be nothing to check.
+        started.IsEmpty.Test().BeFalse();
+        foreach (var process in started)
+        {
+            if (process is null) continue;
+            using (process) process.WaitForExit(5000).Test().BeTrue();
         }
-    }
-
-    private static HashSet<int> GitProcessIds()
-    {
-        var processes = System.Diagnostics.Process.GetProcessesByName("git");
-        try { return [.. processes.Select(process => process.Id)]; }
-        finally { foreach (var process in processes) process.Dispose(); }
     }
 
     [Test]
