@@ -72,7 +72,8 @@ public sealed partial class MainWindow
             if (path is null || !LaunchPathRules.IsAcceptable(path) || item!.Path.IsUnc)
             { ShowLocationNotice("Only local file-system files and folders can be opened by dropping."); return; }
             args.DragEffects = DragDropEffects.Copy;
-            PendingInspection = OpenRepositoryAsync(path);
+            // A dropped file shows its comparison directly; a dropped folder starts in the graph like any other opening.
+            PendingInspection = item is IStorageFolder ? OpenRepositoryAsync(path) : OpenWorkingRepositoryAsync(path);
         }
         catch (Exception error) when (IsDropProviderError(error))
         { ShowLocationNotice("The dropped item is no longer available. Try again or use Open file."); }

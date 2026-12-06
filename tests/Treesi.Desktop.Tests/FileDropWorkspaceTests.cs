@@ -85,6 +85,27 @@ public sealed class FileDropWorkspaceTests
     }
 
     [AvaloniaTest]
+    public async Task DroppingAFileShowsItsComparisonWhileDroppingAFolderShowsTheGraph()
+    {
+        using var fixture = new Fixture(); var window = fixture.Window(graphs: new Graphs());
+        try
+        {
+            window.Show();
+            using var file = await fixture.Transfer(window, fixture.First);
+            Drop(window, file); await window.PendingInspection;
+            Get<Control>(window, "GraphFrame").IsVisible.Test().BeFalse();
+            Get<Control>(window, "WorkspaceFrame").IsVisible.Test().BeTrue();
+            Get<TextBlock>(window, "FileTitle").Text.Test().Be(Path.GetFileName(fixture.First));
+            Get<TextEditor>(window, "DiffEditor").Text.Contains("+new", StringComparison.Ordinal).Test().BeTrue();
+            using var folder = await fixture.Transfer(window, fixture.Root, folder: true);
+            Drop(window, folder, "DiffEditor"); await window.PendingInspection;
+            Get<Control>(window, "GraphFrame").IsVisible.Test().BeTrue();
+            Get<Control>(window, "WorkspaceFrame").IsVisible.Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task MultipleItemsTextAndMoveOnlyDoNotOpenRepositories()
     {
         using var fixture = new Fixture(); var window = fixture.Window();
@@ -179,13 +200,20 @@ public sealed class FileDropWorkspaceTests
         public string Second => Path.Combine(Root, "another.cs");
         public Inspector Inspector { get; }
         public Fixture() { Directory.CreateDirectory(Root); File.WriteAllText(First, "original"); File.WriteAllText(Second, "original"); Inspector = new(Root); }
-        public MainWindow Window(string theme = "dark") => new(Inspector, null, new ThemeController(Avalonia.Application.Current!, new Themes(theme))) { Width = 900, Height = 560 };
+        public MainWindow Window(string theme = "dark", IGraphService? graphs = null) => new(Inspector, null, new ThemeController(Avalonia.Application.Current!, new Themes(theme)), graphs: graphs) { Width = 900, Height = 560 };
         public async Task<DataTransfer> Transfer(MainWindow window, string path, bool folder = false)
         {
             IStorageItem? item = folder ? await window.StorageProvider.TryGetFolderFromPathAsync(path) : await window.StorageProvider.TryGetFileFromPathAsync(path);
             item.Test().NotBeNull(); var data = new DataTransfer(); data.Add(DataTransferItem.CreateFile(item!)); return data;
         }
         public void Dispose() { File.Delete(First); File.Delete(Second); Directory.Delete(Root); }
+    }
+
+    private sealed class Graphs : IGraphService
+    {
+        public Task<CommitGraphPage> ReadAsync(string repository, GraphQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new CommitGraphPage(new(repository, [new string('1', 40)], [new("refs/heads/main", new string('1', 40), "branch")], query.Reference),
+                [new GraphCommit(new string('1', 40), [], "feat: example", "Treesi Example", "2026-01-10T12:00:00Z")], query.Limit, false, false));
     }
 
     private sealed class Inspector(string root) : IInspectionService
