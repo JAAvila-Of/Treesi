@@ -18,7 +18,7 @@ public sealed partial class MergeEditorView
 {
     private MergeHistory _history = new();
     private int? _anchorRegion, _target;
-    private bool _navigating, _canAccept, _canApply = true, _outsideChange, _reconcilePending;
+    private bool _navigating, _canAccept, _canApply = true, _outsideChange;
     private int _toolbarLevel;
     private double _labelsWidth, _acceptWidth;
     private IReadOnlyList<MergeWarning> _warnings = [];
@@ -153,7 +153,6 @@ public sealed partial class MergeEditorView
         ResultRuler.Attach(ResultEditor);
         // Undo belongs to the merge, not to the editor, wherever the focus is in the view or its toolbar.
         AddHandler(KeyDownEvent, OnHistoryKey, RoutingStrategies.Tunnel);
-        AddHandler(KeyDownEvent, OnResultEnter, RoutingStrategies.Tunnel);
         MergeToolbar.AddHandler(KeyDownEvent, OnHistoryKey, RoutingStrategies.Tunnel);
         MergeToolbar.SizeChanged += (_, _) => FitToolbar();
         UpdateToolbar();
@@ -283,18 +282,6 @@ public sealed partial class MergeEditorView
         _session = next;
         _layout = MergeLayout.Create(next);
         var changedAt = typed ? ResultEditor.CaretOffset : ReplaceResult(next.Result);
-        // Typing can change what a decided conflict after the text needs, such as its leading line break. The editor
-        // cannot change its own text inside a change, so the result the session holds replaces it right after, once
-        // the whole operation (a paste, an auto-indent) is done. Changes made meanwhile are part of that operation.
-        if (typed && !_reconcilePending && ResultEditor.Document.TextLength != next.Result.Length)
-        {
-            _reconcilePending = true;
-            Dispatcher.UIThread.Post(() =>
-            {
-                _reconcilePending = false;
-                if (Model is not null) ReplaceResult(_session.Result);
-            }, DispatcherPriority.Send);
-        }
         ShowSession();
         StartSimpleCheck();
         if (regionsChanged) _anchorRegion = TargetRegion = null;
@@ -345,32 +332,10 @@ public sealed partial class MergeEditorView
         return before >= 0 && regions[before].Text[^1] != LineFeed;
     }
 
-    // Enter at the end of an unterminated line just before a decided conflict ends that line with the break the session
-    // had added for it, so the result does not change. The editor would insert a second break (and an indent) that the
-    // session then has to take back, so the break is made in the session alone and the caret moves past it.
-    private void OnResultEnter(object? sender, KeyEventArgs args)
-    {
-        if (args.Key != Key.Enter || (args.KeyModifiers & ~KeyModifiers.Shift) != 0 || Model is null || _reconcilePending ||
-            !ResultEditor.TextArea.IsFocused || ResultEditor.IsReadOnly || !ResultEditor.TextArea.Selection.IsEmpty) return;
-        var caret = ResultEditor.CaretOffset;
-        var spans = _session.Spans;
-        var next = Enumerable.Range(0, spans.Count).FirstOrDefault(index => spans[index].Length > 0 && spans[index].Start == caret, -1);
-        if (next < 0 || !StartsAfterAddedBreak(next)) return;
-        var previous = next - 1;
-        while (_session.Regions[previous].Text.Length == 0) previous--;
-        var lineBreak = _session.Regions[next].Text.StartsWith("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var edited = _session.Edit(previous, previous, _session.Regions[previous].Text + lineBreak);
-        _history.Type(edited, previous);
-        ResultEditor.CaretOffset = edited.Spans[next].Start;
-        Present(edited, typed: true);
-        ResultEditor.TextArea.Caret.BringCaretToView();
-        args.Handled = true;
-    }
-
     // A hand edit replaces the regions it touched with one edited region holding their new text.
     private void OnResultChanged(object? sender, DocumentChangeEventArgs args)
     {
-        if (_settingResult || _reconcilePending || Model is null || _session.Regions.Count == 0) return;
+        if (_settingResult || Model is null || _session.Regions.Count == 0) return;
         var spans = _session.Spans;
         // A conflict without rows takes text typed at its place only at a line start; elsewhere the text belongs to the
         // line it was typed on, so the conflict keeps starting a line.
@@ -379,13 +344,17 @@ public sealed partial class MergeEditorView
             index => atLineStart && _session.Regions[index].Status == MergeRegionStatus.Pending);
         // Text added to the end of a line that has no break belongs to that line, not to the conflict that starts
         // there only with the break the session added.
-        if (!atLineStart && args.RemovalLength == 0 && first == last && spans[first].Start == args.Offset)
+        if (!atLineStart && args.RemovalLength == 0 && first == last && spans[first].Start == args.Offset && StartsAfterAddedBreak(first))
         {
             var before = first - 1;
             while (before >= 0 && spans[before].Length == 0) before--;
             if (before >= 0) first = last = before;
         }
         var (start, end) = Whole(ResultEditor.Document, spans, ref first, ref last, args.InsertionLength - args.RemovalLength, StartsAfterAddedBreak);
+        // The break the session added to end an unterminated line is that line's: it moves into the edited text, so
+        // the line, what was typed on it or after it, and its break stay together and the conflict starts a line again.
+        if (last + 1 < spans.Count && StartsAfterAddedBreak(last + 1))
+            end += _session.Regions[last + 1].Text.StartsWith("\r\n", StringComparison.Ordinal) ? 2 : 1;
         var next = _session.Edit(first, last, ResultEditor.Document.GetText(start, end - start));
         _history.Type(next, first);
         Present(next, typed: true);

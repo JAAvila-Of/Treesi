@@ -1391,83 +1391,88 @@ public sealed class MergeEditorActionsTests
     private static string Join(List<double> values) =>
         string.Join(", ", values.Select(value => value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)));
 
-    // A line without a final break right before a conflict taken from the current side.
-    private static (Window Window, MergeEditorView View) BeforeADecidedConflict(string line)
+    // A line without a final break right before a conflict taken from the current side, and what follows it.
+    private static (Window Window, MergeEditorView View) BeforeADecidedConflict(string line, string after = "")
     {
-        var model = new MergeModel([
-            new MergeRegion(MergeRegionKind.Unchanged, line, line, line),
-            new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n")], MergeSourceMode.Exact);
-        var (window, view) = Standalone(model);
+        var regions = new List<MergeRegion>
+        {
+            new(MergeRegionKind.Unchanged, line, line, line),
+            new(MergeRegionKind.Conflict, "", "x\n", "i\n")
+        };
+        if (after.Length > 0) regions.Add(new MergeRegion(MergeRegionKind.Unchanged, after, after, after));
+        var (window, view) = Standalone(new MergeModel(regions, MergeSourceMode.Exact));
         view.Navigate(1);
         view.TakeCurrentRegion(MergeSide.Current).Test().BeTrue();
-        string.Equals(view.Result.Text, line + "\nx\n", StringComparison.Ordinal).Test().BeTrue();
+        string.Equals(view.Result.Text, line + "\nx\n" + after, StringComparison.Ordinal).Test().BeTrue();
+        // The conflict starts with the break that ends the line before it, which adds no row of its own.
+        view.Layout.Result.Sum(run => run.Count).Test().Be(MergeLayout.Lines(view.Result.Text));
         return (window, view);
     }
 
-    private static void StillPendingAfter(MergeEditorView view, string text, bool wholeLines = true)
+    private static void StillPendingAfter(MergeEditorView view, string text)
     {
         string.Equals(view.Result.Text, text, StringComparison.Ordinal).Test().BeTrue();
         string.Equals(view.Session.Result, view.Result.Text, StringComparison.Ordinal).Test().BeTrue();
         view.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Pending);
         view.Session.Regions[1].Taken.SequenceEqual([MergeSide.Current]).Test().BeTrue();
+        string.Equals(view.Session.Regions[1].Text, "x\n", StringComparison.Ordinal).Test().BeTrue();
         view.Session.UnresolvedConflicts.Test().Be(1);
-        if (wholeLines) RegionsAreWholeLines(view);
+        RegionsAreWholeLines(view);
     }
 
     [AvaloniaTest]
-    public void EnterAfterAnUnterminatedLineBeforeADecidedConflictLeavesNoBlankLine()
+    public void EnterAtTheEndOfAnUnterminatedLineBeforeADecidedConflictAddsALine()
     {
         var (window, view) = BeforeADecidedConflict("a");
         try
         {
             Focus(window, view, 1);
             Chord(window, Key.Enter, RawInputModifiers.None);
-            StillPendingAfter(view, "a\nx\n");
-            view.Result.Text.Contains("\n\n", StringComparison.Ordinal).Test().BeFalse();
+            StillPendingAfter(view, "a\n\nx\n");
+            view.Result.CaretOffset.Test().Be(2);
         }
         finally { window.Close(); }
     }
 
     [AvaloniaTest]
-    public void EnterAfterAnIndentedUnterminatedLineBeforeADecidedConflictKeepsItPending()
+    public void EnterAtTheEndOfAnIndentedUnterminatedLineBeforeADecidedConflictCarriesTheIndent()
     {
         var (window, view) = BeforeADecidedConflict("    a");
         try
         {
             Focus(window, view, 5);
             Chord(window, Key.Enter, RawInputModifiers.None);
-            StillPendingAfter(view, "    a\nx\n");
-            view.Result.Text.EndsWith('\n').Test().BeTrue();
+            StillPendingAfter(view, "    a\n    \nx\n");
+            view.Result.CaretOffset.Test().Be(10);
         }
         finally { window.Close(); }
     }
 
     [AvaloniaTest]
-    public void EnterBeforeADecidedConflictKeepsTheCaretAndUndoes()
+    public void UndoingAndRedoingEnterBeforeADecidedConflictKeepsTheCaretNearTheLine()
     {
         var (window, view) = BeforeADecidedConflict("a");
         try
         {
             Focus(window, view, 1);
             Chord(window, Key.Enter, RawInputModifiers.None);
-            view.Result.CaretOffset.Test().Be(view.Session.Spans[1].Start);
-            view.Result.SelectionLength.Test().Be(0);
-            view.Target.Test().Be(1);
 
             Chord(window, Key.Z, RawInputModifiers.Control);
             string.Equals(view.Result.Text, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+            string.Equals(view.Session.Result, view.Result.Text, StringComparison.Ordinal).Test().BeTrue();
             view.Session.Regions[0].Status.Test().Be(MergeRegionStatus.Unchanged);
             view.Session.Regions[1].Taken.SequenceEqual([MergeSide.Current]).Test().BeTrue();
+            (view.Result.CaretOffset <= 2).Test().BeTrue();
 
             Chord(window, Key.Z, RawInputModifiers.Control | RawInputModifiers.Shift);
-            string.Equals(view.Session.Result, view.Result.Text, StringComparison.Ordinal).Test().BeTrue();
-            string.Equals(view.Result.Text, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+            StillPendingAfter(view, "a\n\nx\n");
+            (view.Result.CaretOffset <= 2).Test().BeTrue();
         }
         finally { window.Close(); }
     }
 
     [AvaloniaTest]
-    public void PastingLinesAtTheEndOfAnUnterminatedLineBeforeADecidedConflict()
+    public void PastingALineAtTheEndOfAnUnterminatedLineBeforeADecidedConflict()
     {
         var (window, view) = BeforeADecidedConflict("a");
         try
@@ -1475,10 +1480,34 @@ public sealed class MergeEditorActionsTests
             Focus(window, view, 1);
             view.Result.TextArea.PerformTextInput("b\n");
             Frame(window);
-            StillPendingAfter(view, "ab\nx\n");
-            view.Result.CaretOffset.Test().Be(view.Session.Spans[1].Start);
+            StillPendingAfter(view, "ab\n\nx\n");
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void SeveralChangesInOneOperationAroundADecidedConflictAreAllKept()
+    {
+        foreach (var ascending in new[] { true, false })
+        {
+            var (window, view) = BeforeADecidedConflict("a", "tail\n");
+            try
+            {
+                Focus(window, view, 1);
+                using (view.Result.Document.RunUpdate())
+                {
+                    if (ascending) { view.Result.Document.Insert(1, "Z"); view.Result.Document.Insert(5, "T"); }
+                    else { view.Result.Document.Insert(4, "T"); view.Result.Document.Insert(1, "Z"); }
+                }
+                Frame(window);
+                string.Equals(view.Result.Text, "aZ\nx\nTtail\n", StringComparison.Ordinal).Test().BeTrue();
+                string.Equals(view.Session.Result, view.Result.Text, StringComparison.Ordinal).Test().BeTrue();
+                view.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Pending);
+                view.Session.UnresolvedConflicts.Test().Be(1);
+                RegionsAreWholeLines(view);
+            }
+            finally { window.Close(); }
+        }
     }
 
     [AvaloniaTest]
@@ -1491,13 +1520,11 @@ public sealed class MergeEditorActionsTests
             view.Target.Test().Be(1);
             window.KeyTextInput("b");
             Frame(window);
-            // The conflict's own span starts with the break the session added, so it does not start at a line.
-            StillPendingAfter(view, "ab\nx\n", wholeLines: false);
+            StillPendingAfter(view, "ab\nx\n");
             view.Target.Test().Be(1);
         }
         finally { window.Close(); }
     }
-
 
     // A merge editor in a window of its own, showing a model built in memory.
     private static (Window Window, MergeEditorView View) Standalone(MergeModel model)

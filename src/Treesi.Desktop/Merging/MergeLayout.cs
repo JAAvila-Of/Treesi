@@ -34,7 +34,7 @@ public sealed class MergeLayout
     {
         ArgumentNullException.ThrowIfNull(session);
         var states = session.Regions;
-        return new(Runs(states.Select(state => state.Region.Current)), Runs(states.Select(state => state.Text)),
+        return new(Runs(states.Select(state => state.Region.Current)), ResultRuns(states.Select(state => state.Text)),
             Runs(states.Select(state => state.Region.Incoming)), states.Select(Linked).ToArray());
     }
 
@@ -69,6 +69,24 @@ public sealed class MergeLayout
     /// </summary>
     internal static bool Linked(MergeRegionState state) =>
         state.Region.Kind != MergeRegionKind.Unchanged || state.Status == MergeRegionStatus.Edited;
+
+    // The result's rows. A decided conflict after an unterminated line starts with the break that ends that line, so it
+    // adds no row of its own for it: the line it ends is already counted by the region before.
+    private static MergeRows[] ResultRuns(IEnumerable<string> texts)
+    {
+        var runs = new List<MergeRows>();
+        var row = 1;
+        var unterminated = false;
+        foreach (var text in texts)
+        {
+            var count = CachedLines(text);
+            if (unterminated && text.Length > 0 && text[0] is '\n' or '\r') count--;
+            runs.Add(new MergeRows(row, count));
+            row += count;
+            if (text.Length > 0) unterminated = text[^1] is not ('\n' or '\r');
+        }
+        return [.. runs];
+    }
 
     private static MergeRows[] Runs(IEnumerable<string> texts)
     {
