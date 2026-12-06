@@ -174,6 +174,7 @@ public sealed class RepositoryNavigationTests
         public string? Path;
         public int Calls;
         public Task<string?> PickAsync(string title) { Calls++; return Task.FromResult(Path); }
+        public Task<string?> PickFileAsync(string title) => Task.FromResult<string?>(null);
     }
     [AvaloniaTest, TestCase("dark"), TestCase("light")]
     public async Task SplitArrowIsIndependentAndTemporaryActionChoosesAFolderWithoutTheChooser(string theme)

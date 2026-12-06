@@ -32,9 +32,7 @@ public sealed class NativeWorkspaceTests
         options.AddAdditionalAppiumOption("shouldCloseApp", true);
         _driver = new WindowsDriver(new Uri("http://127.0.0.1:4723"), options, TimeSpan.FromSeconds(60));
         NativeSteps.WaitForStartup(_driver!, NativeSteps.StartupTimeout);
-        WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
-        Element("GraphStartInput").GetAttribute("Value").Contains("refs/heads/", StringComparison.Ordinal).Test().BeTrue();
-        OpenWorkingComparison();
+        // Launching with a file opens that file's comparison directly.
         WaitUntil(() => Element("FileTitle").Text == "sample.txt" && Element("DiffSearch").Enabled);
     }
 
@@ -304,6 +302,8 @@ public sealed class NativeWorkspaceTests
     {
         Element("GraphViewButton").Click();
         WaitUntil(() => Element("GraphCommits").Displayed && Element("GraphNotice").Text.Contains("2 commits", StringComparison.Ordinal));
+        // The graph starts at the checked-out branch.
+        Element("GraphStartInput").GetAttribute("Value").Contains("refs/heads/", StringComparison.Ordinal).Test().BeTrue();
         EnterText("GraphFindInput", "test: create isolated fixture"); Element("GraphFindInput").SendKeys(Keys.Enter);
         // Enter selects the match but keeps focus in the find field, and the list itself takes no keyboard focus, so Space
         // goes to the selected row, as it does when a person moves into the list.

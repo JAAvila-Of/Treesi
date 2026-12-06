@@ -3,7 +3,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml;
-using Avalonia.Platform.Storage;
 using AvaloniaEdit;
 using Treesi.Application;
 using Treesi.Desktop.Appearance;
@@ -216,8 +215,7 @@ public sealed partial class MainWindow : Window
     {
         if (file)
         {
-            var selection = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open a file inside a Git repository", AllowMultiple = false });
-            if (selection.FirstOrDefault()?.TryGetLocalPath() is { } path) await OpenRepositoryAsync(path);
+            if (await _repositoryFolders.PickFileAsync("Open a file inside a Git repository") is { } path && !_closed) await OpenWorkingRepositoryAsync(path);
         }
         else
         {

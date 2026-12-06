@@ -251,7 +251,11 @@ public sealed class LoadingPresentationTests
         public IReadOnlyList<WorkspaceEntry> Load() => Entries;
         public bool Save(IReadOnlyList<WorkspaceEntry> entries) { Saves++; Entries = entries; return true; }
     }
-    private sealed class Picker : IRepositoryFolderPicker { public Task<string?> PickAsync(string title) => Task.FromResult<string?>(Root); }
+    private sealed class Picker : IRepositoryFolderPicker
+    {
+        public Task<string?> PickAsync(string title) => Task.FromResult<string?>(Root);
+        public Task<string?> PickFileAsync(string title) => Task.FromResult<string?>(null);
+    }
     private sealed class Catalog(Guid id) : IWorkspaceCatalogStore
     {
         public WorkspaceCatalogLoad Load() => new(new([new(id, "Studio", [])], id));

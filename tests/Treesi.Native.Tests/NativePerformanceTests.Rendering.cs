@@ -75,8 +75,7 @@ public sealed partial class NativePerformanceTests
             options.AddAdditionalAppiumOption("newCommandTimeout", 300);
             driver = new WindowsDriver(new Uri("http://127.0.0.1:4723"), options, TimeSpan.FromSeconds(60));
             NativeSteps.WaitForStartup(driver, NativeSteps.StartupTimeout);
-            WaitUntil(() => Element(driver, "GraphCommits").Displayed && Element(driver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
-            OpenWorkingComparison(driver);
+            // Launching with a file opens that file's comparison directly.
             WaitUntil(() => Element(driver, "DiffSearch").Enabled && Element(driver, "FileTitle").Text == "sample.txt");
             foreach (var theme in new[] { "Light", "Dark" })
             {

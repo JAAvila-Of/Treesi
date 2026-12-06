@@ -32,7 +32,7 @@ Package versions are centralized in `Directory.Packages.props`, shared compiler 
 dotnet run --project src/Treesi.Desktop --configuration Release -- /path/to/repository
 ```
 
-The path is optional and may point to a file inside a working tree. Use Open repository or Open file, select a comparison, and choose a changed file. The prototype supports working tree versus index, index versus HEAD, and working tree versus HEAD. Additions and removals describe the current working/index side relative to its base.
+The path is optional and may point to a file inside a working tree. A folder opens in the graph; a file, whether given here, chosen with Open file or dropped, opens straight into its comparison. Use Open repository, select a comparison, and choose a changed file. The prototype supports working tree versus index, index versus HEAD, and working tree versus HEAD. Additions and removals describe the current working/index side relative to its base.
 
 You can also drop a single local file or folder onto the workspace to open its review. Hover does not inspect repositories, and the original item stays in place. Multiple items and non-file links are refused; close an open draft panel first. Failed openings preserve the current comparison. See [file-drop behavior and verification](docs/FILE_DROP.md).
 

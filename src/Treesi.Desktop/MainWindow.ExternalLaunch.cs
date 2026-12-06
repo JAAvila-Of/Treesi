@@ -37,7 +37,7 @@ public sealed partial class MainWindow
     // The start-up path comes from outside the process too, so it follows the same rules as a forwarded request.
     private Task OpenLaunchPathAsync(string path)
     {
-        if (LaunchPathRules.IsAcceptable(path)) return OpenRepositoryAsync(path);
+        if (LaunchPathRules.IsAcceptable(path)) return NamesFile(path) ? OpenWorkingRepositoryAsync(path) : OpenRepositoryAsync(path);
         ShowLocationNotice(UnacceptableLocationNotice);
         return Task.CompletedTask;
     }
@@ -90,9 +90,12 @@ public sealed partial class MainWindow
             SelectRepositoryTab(tab); ActivateRepositoryTab(tab);
             return;
         }
-        PendingInspection = OpenWorkspaceAsync(path, null, temporary: null);
+        PendingInspection = OpenWorkspaceAsync(path, null, temporary: null, showGraph: !NamesFile(path));
         await PendingInspection;
     }
+
+    // A specific file opens straight into its comparison, as a dropped file does; a folder starts in the graph.
+    private static bool NamesFile(string path) => File.Exists(path);
 
     private async Task WaitForOpeningAsync()
     {

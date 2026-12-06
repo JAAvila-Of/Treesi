@@ -41,8 +41,7 @@ public sealed partial class NativePerformanceTests
                     await WaitForWindowAsync(process); var handle = process.MainWindowHandle;
                     owner = AttachGraphicsWindow(handle);
                     NativeSteps.WaitForStartup(owner, NativeSteps.StartupTimeout);
-                    WaitUntil(() => Element(owner, "GraphCommits").Displayed && Element(owner, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
-                    OpenWorkingComparison(owner);
+                    // Launching with a file opens that file's comparison directly.
                     WaitUntil(() => Element(owner, "FileTitle").Text == "sample.txt" && Element(owner, "SettingsButton").Displayed);
                     NativeSteps.ClickThenWait(owner, "SettingsButton", By.Name("General")).Click();
                     Element(owner, "ThemeSelector").Click();

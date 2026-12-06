@@ -31,7 +31,8 @@ public sealed partial class NativePerformanceTests
         var nativeProfiles = new List<JsonElement>();
         PresentProbe? presentProbe = null; string? failure = null;
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(executable)! };
-        start.ArgumentList.Add(fixture.SamplePath);
+        // Launched with the folder, so the first tab starts in the graph like the worktree tabs opened after it.
+        start.ArgumentList.Add(fixture.Root);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("The owned application did not start.");
         WindowsDriver? driver = null;
         try

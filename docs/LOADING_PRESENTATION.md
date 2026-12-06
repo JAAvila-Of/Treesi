@@ -4,7 +4,7 @@ Treesi uses one native vector jellyfish for startup and repository loading. Its 
 
 ## Startup
 
-The desktop composition root enables the splash inside the main window. It displays on the first available window frame while the optional startup repository is inspected and its initial graph is read. It remains fully visible for at least 1.5 seconds. Preparation runs during that interval; if it takes longer, the splash waits for readiness without adding another minimum hold afterward. The jellyfish then swims upward and the background fades to reveal the application over 560 ms. Without a startup repository, it reveals the optional workspace invitation. Failed inspection reveals the existing recovery panel instead of leaving the splash open. Window close cancels both the minimum hold and departure and releases animation resources. Repository loaders have no minimum duration.
+The desktop composition root enables the splash inside the main window. It displays on the first available window frame while the optional startup repository is inspected and its initial graph, or the comparison of a startup file, is read. It remains fully visible for at least 1.5 seconds. Preparation runs during that interval; if it takes longer, the splash waits for readiness without adding another minimum hold afterward. The jellyfish then swims upward and the background fades to reveal the application over 560 ms. Without a startup repository, it reveals the optional workspace invitation. Failed inspection reveals the existing recovery panel instead of leaving the splash open. Window close cancels both the minimum hold and departure and releases animation resources. Repository loaders have no minimum duration.
 
 ## Repository loader
 

@@ -32,8 +32,7 @@ public sealed partial class NativePerformanceTests
             await WaitForWindowAsync(target);
             targetDriver = AttachGraphicsWindow(target.MainWindowHandle);
             NativeSteps.WaitForStartup(targetDriver, NativeSteps.StartupTimeout);
-            WaitUntil(() => Element(targetDriver, "GraphCommits").Displayed && Element(targetDriver, "GraphNotice").Text.Contains(" commits", StringComparison.Ordinal));
-            OpenWorkingComparison(targetDriver);
+            // Launching with a file opens that file's comparison directly, so the drop below shows by changing the file.
             WaitUntil(() => Element(targetDriver, "FileTitle").Text == "sample.txt");
             source = StartDropProcess(launcher, "drag-source", path);
             await WaitForWindowAsync(source);
