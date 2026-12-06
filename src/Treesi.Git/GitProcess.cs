@@ -5,7 +5,13 @@ using Treesi.Domain;
 
 namespace Treesi.Git;
 
-internal sealed record GitResult(int ExitCode, string Output);
+internal sealed record GitResult(int ExitCode, string Output)
+{
+    /// <summary>A substituted answer given as the bytes Git printed, which a run reads the way it reads Git's own output.</summary>
+    internal byte[]? Bytes { get; private init; }
+
+    internal static GitResult FromBytes(int exitCode, byte[] output) => new(exitCode, "") { Bytes = output };
+}
 internal sealed class GitNetworkOptions(string protocol, string? authorization)
 {
     public string Protocol { get; } = protocol;
@@ -29,9 +35,31 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
         if (Substitute is { } substitute)
         {
             var list = arguments.ToArray();
-            if (substitute(list) is { } substituted) return substituted;
+            if (substitute(list) is { } substituted) return substituted.Bytes is { } bytes ? new(substituted.ExitCode, Decode(bytes)) : substituted;
             arguments = list;
         }
+        var (exitCode, output) = await RunProcessAsync(directory, arguments, cancellationToken, input, network).ConfigureAwait(false);
+        return new(exitCode, Decode(output));
+    }
+
+    /// <summary>
+    /// Runs Git and returns its standard output as the bytes Git printed, for output that names what Git accepts in any
+    /// encoding, such as a branch.
+    /// </summary>
+    public async Task<(int ExitCode, byte[] Output)> RunBytesAsync(string directory, IEnumerable<string> arguments, CancellationToken cancellationToken)
+    {
+        if (Substitute is { } substitute)
+        {
+            var list = arguments.ToArray();
+            if (substitute(list) is { } substituted) return (substituted.ExitCode, substituted.Bytes ?? Encoding.UTF8.GetBytes(substituted.Output));
+            arguments = list;
+        }
+        return await RunProcessAsync(directory, arguments, cancellationToken, null, null).ConfigureAwait(false);
+    }
+
+    private async Task<(int ExitCode, byte[] Output)> RunProcessAsync(string directory, IEnumerable<string> arguments,
+        CancellationToken cancellationToken, string? input, GitNetworkOptions? network)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
         var start = CreateStart(directory, arguments, network);
@@ -44,15 +72,11 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
             var output = ReadAsync(process.StandardOutput.BaseStream, OutputLimit, process, deadline.Token);
             var error = ReadAsync(process.StandardError.BaseStream, 64 * 1024, process, deadline.Token);
             await Task.WhenAll(output, error, WriteInputAsync(process, input, deadline.Token), process.WaitForExitAsync(deadline.Token)).ConfigureAwait(false);
-            return new(process.ExitCode, StrictUtf8.GetString(await output.ConfigureAwait(false)));
+            return (process.ExitCode, await output.ConfigureAwait(false));
         }
         catch (Win32Exception)
         {
             throw new InspectionException("git_unavailable", "Git was not found. Install Git and make it available on PATH.");
-        }
-        catch (DecoderFallbackException)
-        {
-            throw new InspectionException("unsupported_encoding", "Git returned data that is not valid UTF-8.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -63,6 +87,13 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
             try { if (process.Id > 0 && !process.HasExited) process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
         }
+    }
+
+    /// <summary>Git's output as text; output that is not UTF-8 is refused.</summary>
+    internal static string Decode(ReadOnlySpan<byte> output)
+    {
+        try { return StrictUtf8.GetString(output); }
+        catch (DecoderFallbackException) { throw new InspectionException("unsupported_encoding", "Git returned data that is not valid UTF-8."); }
     }
 
     /// <summary>
@@ -79,7 +110,7 @@ internal sealed class GitProcess(string executable, TimeSpan timeout, string? us
             var list = arguments.ToArray();
             if (substitute(list) is { } substituted)
             {
-                using var stream = new OutputStream(new MemoryStream(Encoding.UTF8.GetBytes(substituted.Output)));
+                using var stream = new OutputStream(new MemoryStream(substituted.Bytes ?? Encoding.UTF8.GetBytes(substituted.Output)));
                 await consume(stream, cancellationToken).ConfigureAwait(false);
                 return stream.Ended ? (substituted.ExitCode, false) : (0, true);
             }

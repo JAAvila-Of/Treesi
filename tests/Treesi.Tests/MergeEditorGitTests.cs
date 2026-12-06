@@ -1344,11 +1344,11 @@ public sealed class MergeEditorGitTests
     public async Task CurrentBranchThatIsNotUtf8FallsBackToTheShortId()
     {
         using var fixture = Playground();
-        // The branch name the label is read from comes back as bytes that are not UTF-8, which the process output refuses
-        // as text. The write scope's own check of the branch runs first and is left alone.
+        // Only the branch name the label is read from comes back as bytes that are not UTF-8. The write scope's own check of
+        // the branch runs first and is left alone.
         var reads = -1;
         var git = new GitInspector(arguments => arguments.Contains("symbolic-ref") && reads >= 0 && Interlocked.Increment(ref reads) > 1
-            ? throw new InspectionException("unsupported_encoding", "Git returned data that is not valid UTF-8.") : null);
+            ? GitResult.FromBytes(0, [.. "refs/heads/ma"u8, 0xFF, .. "in\n"u8]) : null);
         var target = await Target(git, fixture);
         reads = 0;
 
@@ -1358,6 +1358,68 @@ public sealed class MergeEditorGitTests
         conflict!.Current.Label.Test().Be(fixture.Git("rev-parse", "--short", "HEAD").Trim());
         conflict.Current.Reference.Test().BeNull();
         conflict.Model.ConflictCount.Test().Be(3);
+    }
+
+    [Test]
+    public async Task ANonUtf8BranchCanOpenAConflict()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector(NonUtf8Branch(fixture, () => LatinBranch));
+        var target = await Target(git, fixture);
+
+        var conflict = await new RepositoryMergeService(git).ReadConflictModelAsync(target, "Orders.cs");
+
+        // The worktree keeps its branch: it does not read as detached, which a branch check would tell apart.
+        target.Branch.Test().NotBeNull();
+        conflict!.Model.ConflictCount.Test().Be(3);
+        conflict.Current.Label.Test().Be(fixture.Git("rev-parse", "--short", "HEAD").Trim());
+        conflict.Current.Reference.Test().BeNull();
+    }
+
+    [Test]
+    public async Task ANonUtf8BranchCanBeCounted()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector(NonUtf8Branch(fixture, () => LatinBranch));
+        var target = await Target(git, fixture);
+
+        var tallies = await new RepositoryMergeService(git).CountConflictsAsync(target, ["Orders.cs"]);
+
+        tallies.Single().Conflicts.Test().Be(3);
+    }
+
+    [Test]
+    public async Task ANonUtf8BranchAllowsApply()
+    {
+        using var fixture = Playground();
+        var git = new GitInspector(NonUtf8Branch(fixture, () => LatinBranch));
+        var target = await Target(git, fixture);
+        var conflict = await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None);
+
+        await git.ApplyResolutionAsync(target, conflict!, OrdersCurrent, CancellationToken.None);
+
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), OrdersCurrent).Test().BeTrue();
+        Equal(fixture.Git("cat-file", "-p", ":0:Orders.cs"), OrdersCurrent).Test().BeTrue();
+    }
+
+    [Test]
+    public async Task AMovedHeadStillRefusesTheWrite()
+    {
+        using var fixture = Playground();
+        var name = LatinBranch;
+        var git = new GitInspector(NonUtf8Branch(fixture, () => name));
+        var target = await Target(git, fixture);
+        var conflict = await git.ReadConflictModelAsync(target, "Orders.cs", CancellationToken.None);
+        var before = fixture.Git("ls-files", "-s", "--", "Orders.cs");
+
+        // HEAD moves to another branch at the same commit whose name differs only in a byte that is not UTF-8, so the two
+        // names read the same once decoded with replacement characters.
+        name = [.. "refs/heads/ma"u8, 0xFE, .. "in"u8];
+
+        await Reject(() => git.ApplyResolutionAsync(target, conflict!, OrdersCurrent, CancellationToken.None), "repository_changed");
+        await Reject(() => new RepositoryMergeService(git).CountConflictsAsync(target, ["Orders.cs"]), "repository_changed");
+        Equal(File.ReadAllText(Path.Combine(fixture.Root, "Orders.cs")), OrdersCurrent).Test().BeFalse();
+        fixture.Git("ls-files", "-s", "--", "Orders.cs").Test().Be(before);
     }
 
     [TestCase(null)]
@@ -1471,6 +1533,26 @@ public sealed class MergeEditorGitTests
         var worktree = (await git.CatalogAsync(fixture.Root)).Targets.Single(item => item.WorktreeRoot is not null);
         return new(worktree.WorktreeRoot!, worktree.Branch, worktree.CommitId);
     }
+
+    // A branch name in Latin-1 (`maÿin`), as Git keeps a name created where names are not UTF-8.
+    private static readonly byte[] LatinBranch = [.. "refs/heads/ma"u8, 0xFF, .. "in"u8];
+
+    // Windows cannot create a branch whose name is not UTF-8, so every read that names the checked-out branch `main` answers
+    // with Git's real output, the name swapped for these bytes.
+    private static Func<IReadOnlyList<string>, GitResult?> NonUtf8Branch(GitFixture fixture, Func<byte[]> name) => arguments =>
+    {
+        if (!arguments.Contains("symbolic-ref") && !arguments.Contains("--symbolic-full-name") && !arguments.Contains("worktree") &&
+            !arguments.Contains("for-each-ref")) return null;
+        var output = Encoding.UTF8.GetBytes(fixture.Git([.. arguments]));
+        var main = "refs/heads/main"u8.ToArray();
+        var swapped = new List<byte>(output.Length);
+        for (var index = 0; index < output.Length;)
+        {
+            if (output.AsSpan(index).StartsWith(main)) { swapped.AddRange(name()); index += main.Length; }
+            else swapped.Add(output[index++]);
+        }
+        return GitResult.FromBytes(0, [.. swapped]);
+    };
 
     private static async Task Reject(Func<Task> action, string code, string? message = null)
     {

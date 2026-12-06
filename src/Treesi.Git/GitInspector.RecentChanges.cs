@@ -9,7 +9,8 @@ public sealed partial class GitInspector : IRecentChangesReader
     public async Task<RecentChangesCatalog> CatalogAsync(string repository, CancellationToken cancellationToken = default)
     {
         var worktrees = await ReadWorktreesAsync(repository, cancellationToken);
-        var branchesRead = RunHistoricalAsync(worktrees.Root, ["for-each-ref", "--count=501", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(committerdate:iso-strict)%00", "refs/heads/"], cancellationToken);
+        // Branch names read as bytes: Git accepts a name that is not UTF-8, which must still read as the worktree's branch.
+        var branchesRead = _git.RunBytesAsync(worktrees.Root, ["--no-replace-objects", "for-each-ref", "--count=501", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(committerdate:iso-strict)%00", "refs/heads/"], cancellationToken);
         var trees = worktrees.Items.Where(tree => !tree.IsBare).OrderBy(tree => tree.Root == worktrees.Root ? 0 : 1).ToArray();
         var metadata = new (string? GitDirectory, string? CommonDirectory, bool Unavailable)[trees.Length];
         var worktreesRead = Parallel.ForEachAsync(Enumerable.Range(0, trees.Length), new ParallelOptions
@@ -35,15 +36,18 @@ public sealed partial class GitInspector : IRecentChangesReader
             metadata[index] = (null, null, unavailable);
         });
         await Task.WhenAll(branchesRead, worktreesRead);
-        var output = await branchesRead;
+        var (exitCode, output) = await branchesRead;
+        if (exitCode != 0) throw HistoricalReadFailed();
         var branches = new Dictionary<string, (string Id, DateTimeOffset? Time)>(StringComparer.Ordinal);
-        var fields = output.Output.Split('\0');
-        if (fields.Length % 3 != 1) throw InvalidRecentOutput();
-        for (var i = 0; i + 2 < fields.Length; i += 3)
+        var fields = SplitBytes(output, 0);
+        if (fields.Count % 3 != 1) throw InvalidRecentOutput();
+        for (var i = 0; i + 2 < fields.Count; i += 3)
         {
-            var name = fields[i].TrimStart('\n');
-            if (!name.StartsWith("refs/heads/", StringComparison.Ordinal) || name.Any(char.IsControl) || !RevisionEndpoints.IsCommitId(fields[i + 1])) throw InvalidRecentOutput();
-            branches.Add(name, (fields[i + 1], DateTimeOffset.TryParse(fields[i + 2], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : null));
+            var name = GitRefName.Read(fields[i].AsSpan().TrimStart((byte)'\n'));
+            var id = GitProcess.Decode(fields[i + 1]);
+            var date = GitProcess.Decode(fields[i + 2]);
+            if (!name.StartsWith("refs/heads/", StringComparison.Ordinal) || name.Any(char.IsControl) || !RevisionEndpoints.IsCommitId(id)) throw InvalidRecentOutput();
+            branches.Add(name, (id, DateTimeOffset.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? time : null));
         }
         var targets = new List<RecentChangeTarget>();
         for (var index = 0; index < trees.Length; index++)

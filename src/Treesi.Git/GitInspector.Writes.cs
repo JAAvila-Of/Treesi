@@ -109,7 +109,7 @@ public sealed partial class GitInspector : IRepositoryWriter
             // same order and raise the same first error.
             var gitDirectoryRead = RunAsync(root, ["rev-parse", "--absolute-git-dir"], token);
             var hooksRead = RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"], token);
-            var branchRead = _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
+            var branchRead = _git.RunBytesAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
             var revisionRead = _git.RunAsync(root, ["rev-parse", "--verify", "HEAD"], token);
             await Settled(gitDirectoryRead, hooksRead, branchRead, revisionRead).ConfigureAwait(false);
             var gitDirectory = (await gitDirectoryRead).Output.TrimEnd('\r', '\n');
@@ -134,7 +134,7 @@ public sealed partial class GitInspector : IRepositoryWriter
 
     private async Task VerifyWriteHeadAsync(string root, RepositoryWriteTarget target, CancellationToken token)
     {
-        var branch = _git.RunAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
+        var branch = _git.RunBytesAsync(root, ["symbolic-ref", "--quiet", "HEAD"], token);
         var revision = _git.RunAsync(root, ["rev-parse", "--verify", "HEAD"], token);
         await Settled(branch, revision).ConfigureAwait(false);
         VerifyWriteHead(await branch, await revision, target);
@@ -147,20 +147,21 @@ public sealed partial class GitInspector : IRepositoryWriter
         var directory = Path.GetFullPath(target.Root);
         if (!Directory.Exists(directory)) throw new InspectionException("path_not_found", "The selected path does not exist.");
         // The final `--` keeps a working file called HEAD from making the revision ambiguous; Git echoes it back.
-        var read = await _git.RunAsync(directory, ["rev-parse", "--show-toplevel", "--absolute-git-dir", "HEAD", "--symbolic-full-name", "HEAD", "--"],
-            token).ConfigureAwait(false);
-        var lines = read.Output.TrimEnd('\r', '\n').Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
-        if (read.ExitCode != 0 || lines.Length != 5 || lines[0].Length == 0 || lines[4] != "--")
+        // The branch's name stays as Git's bytes, which need not be UTF-8; the rest must be.
+        var (exitCode, output) = await _git.RunBytesAsync(directory,
+            ["rev-parse", "--show-toplevel", "--absolute-git-dir", "HEAD", "--symbolic-full-name", "HEAD", "--"], token).ConfigureAwait(false);
+        var lines = SplitBytes(output.AsSpan().TrimEnd("\r\n"u8).ToArray(), (byte)'\n').Select(line => line.AsSpan().TrimEnd((byte)'\r').ToArray()).ToArray();
+        if (exitCode != 0 || lines.Length != 5 || lines[0].Length == 0 || !lines[4].AsSpan().SequenceEqual("--"u8))
         {
             // The full open names what is wrong with the folder; a folder that opens has an unborn or unreadable HEAD.
             await OpenForHistoryAsync(target.Root, token).ConfigureAwait(false);
             throw HeadChanged();
         }
-        var root = VerifyWriteRoot(lines[0], target);
+        var root = VerifyWriteRoot(GitProcess.Decode(lines[0]), target);
         await CheckConfigurationAsync(root, token).ConfigureAwait(false);
         // A detached HEAD has no symbolic name and reads back as HEAD itself.
-        VerifyWriteHead(lines[3] == "HEAD" ? null : lines[3], lines[2], target);
-        return (root, lines[1]);
+        VerifyWriteHead(lines[3].AsSpan().SequenceEqual("HEAD"u8) ? null : lines[3], GitProcess.Decode(lines[2]), target);
+        return (root, GitProcess.Decode(lines[1]));
     }
 
     private static string VerifyWriteRoot(string discovered, RepositoryWriteTarget target)
@@ -172,13 +173,16 @@ public sealed partial class GitInspector : IRepositoryWriter
         return root;
     }
 
-    private static void VerifyWriteHead(GitResult branch, GitResult revision, RepositoryWriteTarget target) =>
-        VerifyWriteHead(branch.ExitCode == 0 ? branch.Output.TrimEnd('\r', '\n') : null,
+    private static void VerifyWriteHead((int ExitCode, byte[] Output) branch, GitResult revision, RepositoryWriteTarget target) =>
+        VerifyWriteHead(branch.ExitCode == 0 ? branch.Output.AsSpan().TrimEnd("\r\n"u8).ToArray() : null,
             revision.ExitCode == 0 ? revision.Output.TrimEnd('\r', '\n') : null, target);
 
-    private static void VerifyWriteHead(string? branch, string? revision, RepositoryWriteTarget target)
+    // The branch is compared as the bytes Git printed, so two names that differ only in bytes that are not UTF-8 stay two
+    // branches.
+    private static void VerifyWriteHead(byte[]? branch, string? revision, RepositoryWriteTarget target)
     {
-        if (branch != target.Branch || revision != target.Revision) throw HeadChanged();
+        var sameBranch = branch is null ? target.Branch is null : target.Branch is not null && GitRefName.Names(branch, target.Branch);
+        if (!sameBranch || revision != target.Revision) throw HeadChanged();
     }
 
     private static InspectionException HeadChanged() =>

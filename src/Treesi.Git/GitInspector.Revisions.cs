@@ -151,9 +151,12 @@ public sealed partial class GitInspector
     private async Task<GitResult> RunHistoricalAsync(string root, IEnumerable<string> args, CancellationToken token)
     {
         var result = await _git.RunAsync(root, ["--no-replace-objects", .. args], token);
-        if (result.ExitCode != 0) throw new InspectionException("revision_unavailable", "Git could not read the compared objects. They may be missing or no longer available locally; no fetch was attempted.");
+        if (result.ExitCode != 0) throw HistoricalReadFailed();
         return result;
     }
+
+    private static InspectionException HistoricalReadFailed() => new("revision_unavailable",
+        "Git could not read the compared objects. They may be missing or no longer available locally; no fetch was attempted.");
 
     private static string ParseCommitId(string output)
     {
