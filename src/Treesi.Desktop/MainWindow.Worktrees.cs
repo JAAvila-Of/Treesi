@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Automation;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Treesi.Application;
@@ -31,6 +32,10 @@ public sealed partial class MainWindow
         var list = Required<ListBox>("RelatedWorktrees");
         list.SelectionChanged += (_, _) => { CancelWorktreeRemoval(); UpdateWorktreeSelection(); };
         list.KeyDown += (_, args) => { if (args.Key == Key.Enter) { args.Handled = true; PendingInspection = OpenSelectedWorktreeAsync(); } };
+        list.ContainerPrepared += (_, args) =>
+        {
+            if (list.ItemsView[args.Index] is WorktreeChoice choice) AutomationProperties.SetName(args.Container, choice.AccessibleName);
+        };
         list.DoubleTapped += (_, _) => PendingInspection = OpenSelectedWorktreeAsync();
 
         Required<Button>("NewWorktreeButton").Click += (_, _) => ShowNewWorktreeForm();

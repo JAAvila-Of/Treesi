@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -9,6 +10,7 @@ using JAAvila.FluentOperations;
 using NUnit.Framework;
 using Treesi.Application;
 using Treesi.Desktop.Appearance;
+using Treesi.Desktop.Workspaces;
 using Treesi.Domain;
 
 namespace Treesi.Desktop.Tests;
@@ -23,6 +25,25 @@ public sealed class WorktreeWorkspaceTests
         new ThemeController(Avalonia.Application.Current!, new Preferences(theme)), worktrees: worktrees)
     { Width = 900, Height = 560 };
     private static void Discover(Window window) { Click(window, "WorkspacePickerButton"); Click(window, "DiscoverWorktreesButton"); }
+
+    [AvaloniaTest]
+    public async Task WorktreeRowsAreAnnouncedByNameAndFolderNotByTheirRecordDump()
+    {
+        var window = Create(new(), new Worktrees());
+        try
+        {
+            window.Show(); await window.OpenRepositoryAsync(Root);
+            Discover(window); await window.PendingInspection;
+            using var frame = window.CaptureRenderedFrame();
+            var list = Get<ListBox>(window, "RelatedWorktrees");
+            var choice = list.Items.OfType<WorktreeChoice>().First();
+            var name = AutomationProperties.GetName(list.ContainerFromIndex(0)!) ?? "";
+            name.Test().Be($"{choice.Name} worktree, {choice.Location}");
+            name.Contains(nameof(WorktreeChoice), StringComparison.Ordinal).Test().BeFalse();
+            name.Contains("{", StringComparison.Ordinal).Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
 
     [AvaloniaTest]
     [TestCase("dark")]
