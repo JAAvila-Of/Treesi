@@ -89,19 +89,30 @@ public sealed class SplitAlignmentTests
             Near(Top(window, before, DeletedLeft), Top(window, after, DeletedInsertionRight), 1).Test().BeTrue();
             foreach (var (path, times) in new[] { (left, leftTimes), (right, rightTimes) })
             {
-                // Each side travels forward in several steps, never snapping back or leaping most of the way at once.
+                // Each side travels forward, never snapping back.
                 Steady(path).Test().BeTrue();
                 var distance = path[^1] - path[0];
                 (distance > 0).Test().BeTrue();
-                (path.Count(offset => offset > path[0] + 1 && offset < path[^1] - 1) >= 3).Test().BeTrue();
-                // The motion follows the wall clock, so a frame the host drops (a slow runner) lands as one big step.
-                // Only a step that took at least 40 ms to arrive may be large; a leap between normal frames is a real defect.
-                path.Zip(path.Skip(1)).Select((step, index) => (Jump: step.Second - step.First, Gap: times[index + 1] - times[index]))
-                    .All(step => step.Jump <= distance * .6 || step.Gap >= Stopwatch.Frequency / 25).Test().BeTrue();
+                // An eased scroll lands no sooner than its shortest duration after the press; an instant jump lands within it.
+                (times[^1] - times[0] >= ShortestTravel).Test().BeTrue();
+                // The motion follows the wall clock, so how many frames show it depends on the host. A host that kept every
+                // frame shows several on the way; one that dropped frames (a slow runner) still shows the scroll mid-way.
+                var steps = path.Zip(path.Skip(1)).Select((step, index) => (Jump: step.Second - step.First, Gap: times[index + 1] - times[index])).ToArray();
+                var midway = path.Count(offset => offset > path[0] + 1 && offset < path[^1] - 1);
+                (midway >= (steps.Any(step => step.Gap >= DroppedFrame) ? 1 : 3)).Test().BeTrue();
+                // Only a step that arrived after a dropped frame may be large; a leap between normal frames is a real defect.
+                steps.All(step => step.Jump <= distance * .6 || step.Gap >= DroppedFrame).Test().BeTrue();
             }
         }
         finally { window.Close(); }
     }
+
+    // A sample that took this long to arrive missed at least one frame at 25 per second, the slowest rate motion still reads
+    // as smooth. In Stopwatch ticks, as Track records them.
+    private static readonly long DroppedFrame = Stopwatch.Frequency / 25;
+
+    // The shortest eased scroll less one dropped frame, for the render clock's granularity.
+    private static readonly long ShortestTravel = (long)(DiffMotion.ShortestScroll.TotalSeconds * Stopwatch.Frequency) - DroppedFrame;
 
     private static bool Near(double actual, double expected, double tolerance) => Math.Abs(actual - expected) <= tolerance;
 
