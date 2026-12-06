@@ -676,6 +676,9 @@ public sealed partial class MergeEditorView
     /// <summary>Test seam: how long a check may run before the wand says it is checking.</summary>
     internal static TimeSpan CheckingDelay { get; set; } = TimeSpan.FromMilliseconds(300);
 
+    /// <summary>Whether the wait before the wand says it is checking is running, for inspection.</summary>
+    internal bool CheckingDelayRunning => _checkingTimer?.IsEnabled == true;
+
     /// <summary>The simple-conflict check running in the background, for inspection; completed when idle.</summary>
     internal Task PendingSimpleCheck { get; private set; } = Task.CompletedTask;
 

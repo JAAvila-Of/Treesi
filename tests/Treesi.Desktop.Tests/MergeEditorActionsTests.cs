@@ -401,7 +401,8 @@ public sealed class MergeEditorActionsTests
     {
         using var repo = Playground();
         var window = CreateWindow("light", 1400, 800);
-        MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(50);
+        // The delay never passes during the test, so only the wand's own handling of a landed check is seen.
+        MergeEditorView.CheckingDelay = TimeSpan.FromHours(1);
         try
         {
             await OpenConflict(window, repo);
@@ -411,11 +412,12 @@ public sealed class MergeEditorActionsTests
             var tips = TipsOf(wand);
             MergeEditorView.SimpleWorkGate = () => Task.CompletedTask;
             view.Show(view.Model!, MergeSession.Start(view.Model!.Model));
+            view.CheckingDelayRunning.Test().BeTrue();
             wand.IsEnabled.Test().BeTrue();
             await view.PendingSimpleCheck;
-            // A check that is over before the delay never shows; the timer must not fire for it later either.
-            await Task.Delay(150);
             Dispatcher.UIThread.RunJobs();
+            // A check that is over before the delay never shows; its wait stops, so it cannot show later either.
+            view.CheckingDelayRunning.Test().BeFalse();
             tips.Contains(Checking).Test().BeFalse();
             wand.IsEnabled.Test().BeTrue();
             ToolTip.GetTip(wand).Test().Be("Resolve simple conflicts");
@@ -454,7 +456,8 @@ public sealed class MergeEditorActionsTests
     {
         using var repo = Playground();
         var window = CreateWindow("light", 1400, 800);
-        MergeEditorView.CheckingDelay = TimeSpan.FromMilliseconds(50);
+        // The delay never passes during the test, so only the wand's own handling of each landed check is seen.
+        MergeEditorView.CheckingDelay = TimeSpan.FromHours(1);
         try
         {
             await OpenConflict(window, repo);
@@ -470,9 +473,9 @@ public sealed class MergeEditorActionsTests
             {
                 Type(window, view, at + edit, "x");
                 await view.PendingSimpleCheck;
+                Dispatcher.UIThread.RunJobs();
+                view.CheckingDelayRunning.Test().BeFalse();
             }
-            await Task.Delay(150);
-            Dispatcher.UIThread.RunJobs();
             tips.Contains(Checking).Test().BeFalse();
             enabled.Contains(false).Test().BeFalse();
         }
