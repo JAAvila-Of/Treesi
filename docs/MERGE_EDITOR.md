@@ -61,7 +61,7 @@ On macOS, Cmd replaces Ctrl for undo, redo and find.
 
 ## Find
 
-While the merge editor is open, Ctrl+F focuses the search field, whose placeholder reads `Find in merge…`. F3 and Shift+F3 go to the next and previous match. The search covers **Current**, **Result** and **Incoming**, and wraps around at either end. It starts in the pane you used last, the Result by default, and moves on to the other panes after the last match in that one. A match inside a folded side unfolds it. The status line reads `Match selected in merge` or `Text not found in the merge`. A match that Find selects in the Result does not hold back live refresh. A selection you make with the mouse or keyboard still does.
+While the merge editor is open, Ctrl+F focuses the search field, and F3 and Shift+F3 work from any pane, including the Result and the read-only sides. The field's placeholder reads `Find in merge…`; F3 and Shift+F3 go to the next and previous match. The search covers **Current**, **Result** and **Incoming**, and wraps around at either end. It starts in the pane you used last, the Result by default, and moves on to the other panes after the last match in that one. A match inside a folded side unfolds it. The status line reads `Match selected in merge` or `Text not found in the merge`. A match that Find selects in the Result does not hold back live refresh. A selection you make with the mouse or keyboard still does.
 
 ## The wand
 
@@ -72,6 +72,15 @@ A conflict is simple when a word-level three-way merge of the region has no over
 An empty pending conflict stays pending until you take or discard its sides, or type into it. Joining the lines around it, with Backspace or Delete or any edit that spans several regions, does not resolve it.
 
 Pressing Enter just before a decided conflict behaves as in any editor: a new line appears, the conflict stays pending, and the result is always what the editor shows. Delete or Backspace on that line break joins the lines like a normal edit.
+
+Typing into an empty conflict puts the text on its own line. If the next conflict is still pending, Treesi adds a line break so that conflict stays on a line of its own and stays pending. The wand, and toggling a conflict back to pending, start that conflict on its own line in the same way when the line before it has no line break at the end.
+
+A known limit: when a pending conflict is the last thing in the file and that line has no line break, typing on the new line after it resolves that conflict. Undo restores it.
+
+## Editing in the Result
+
+- Tab, Shift+Tab and any other edit that touches several lines at once, such as pasting or replacing a selection, are one undo step.
+- Auto-indent never removes text. Pressing Enter inside an indented line indents the new line like the one above, and pressing Enter at the start of an indented line keeps that line's indent.
 
 ## Checks on the result
 
