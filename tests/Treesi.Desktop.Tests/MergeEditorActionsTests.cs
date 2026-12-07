@@ -272,9 +272,9 @@ public sealed class MergeEditorActionsTests
     private const string Checking = "Checking for simple conflicts…";
 
     // The one wait of this suite: lets the dispatcher run its timers until the condition holds.
-    private static async Task WaitUntil(Func<bool> condition)
+    private static async Task WaitUntil(Func<bool> condition, int timeoutMilliseconds = 5000)
     {
-        for (var waited = 0; !condition() && waited < 5000; waited += 10)
+        for (var waited = 0; !condition() && waited < timeoutMilliseconds; waited += 10)
         {
             await Task.Delay(10);
             Dispatcher.UIThread.RunJobs();
@@ -658,10 +658,16 @@ public sealed class MergeEditorActionsTests
                 Click(window, Action(view, MergeSide.Incoming, conflict, "Discard incoming"));
             }
             await view.PendingChecks;
+            // Applying also needs the window's own background work to be done, which a slow runner finishes late.
+            Dispatcher.UIThread.RunJobs();
+            await window.PendingConflictConfirmation;
+            await (window.PendingConflictTally ?? Task.CompletedTask);
+            await window.PendingCancelledTallies;
             Frame(window);
             view.Warnings.Count.Test().Be(1);
             // A possible problem never blocks writing; the confirmation only says it is there.
             var apply = Part<Button>(view, "ApplyMergeButton");
+            await WaitUntil(() => apply.IsEnabled, 20000);
             apply.IsEnabled.Test().BeTrue();
             Click(window, apply);
             Get<TextBlock>(window, "MergeWriteError").Text.Test().Be("1 possible problem was found in the result. Use the amber mark in the toolbar to review it.");

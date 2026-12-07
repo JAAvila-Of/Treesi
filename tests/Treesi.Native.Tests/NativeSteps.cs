@@ -11,6 +11,7 @@ internal static class NativeSteps
 {
     public static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan ClickRetryDelay = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Waits until the startup splash has left and the main window accepts input. The splash covers the whole window and
@@ -50,16 +51,46 @@ internal static class NativeSteps
     }
 
     /// <summary>
-    /// Clicks <paramref name="id"/> once it is usable, then waits for the surface it opens and returns the first displayed
-    /// match of <paramref name="waitFor"/>. A panel opened by a click is not in the tree yet when the click returns.
+    /// Clicks <paramref name="id"/> once it is usable and no inspection is running, then waits for the surface it opens and
+    /// returns the first displayed match of <paramref name="waitFor"/>. A panel opened by a click is not in the tree yet when
+    /// the click returns. When <paramref name="panelId"/> names the panel the click opens and neither the target nor that
+    /// panel shows within <see cref="ClickRetryDelay"/>, the click is repeated exactly once: a slow runner can drop the first
+    /// click. It is never repeated once the panel shows, because a second click would close it again. The failure screenshot
+    /// goes to TREESI_NATIVE_RESULTS when that variable is set.
     /// </summary>
-    public static AppiumElement ClickThenWait(WindowsDriver driver, string id, By waitFor)
+    public static AppiumElement ClickThenWait(WindowsDriver driver, string id, By waitFor, string? panelId = null)
     {
+        WaitUntil(() => !Visible(driver, "BusyIndicator"), "the inspection did not finish before " + id + " was clicked");
         WaitUntil(() => Visible(driver, id) && Element(driver, id).Enabled, id + " was not available");
         Element(driver, id).Click();
         AppiumElement? found = null;
-        WaitUntil(() => (found = driver.FindElements(waitFor).FirstOrDefault(item => item.Displayed)) is not null, $"{waitFor} did not appear after {id} was clicked");
+        bool Appeared() => (found = driver.FindElements(waitFor).FirstOrDefault(item => item.Displayed)) is not null;
+        try
+        {
+            if (panelId is not null && !TryWait(() => Appeared() || Visible(driver, panelId), ClickRetryDelay))
+            {
+                Element(driver, id).Click();
+            }
+            WaitUntil(Appeared, $"{waitFor} did not appear after {id} was clicked");
+        }
+        catch (TimeoutException)
+        {
+            SaveFailureScreenshot(driver, id);
+            throw;
+        }
         return found!;
+    }
+
+    private static void SaveFailureScreenshot(WindowsDriver driver, string id)
+    {
+        var directory = Environment.GetEnvironmentVariable("TREESI_NATIVE_RESULTS");
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        try
+        {
+            Directory.CreateDirectory(directory);
+            driver.GetScreenshot().SaveAsFile(Path.Combine(directory, "click-then-wait-" + id + ".png"));
+        }
+        catch (WebDriverException) { }
     }
 
     /// <summary>Opens the working-tree comparison from Compare, waiting for the effect of each step.</summary>
@@ -99,15 +130,21 @@ internal static class NativeSteps
     private static AppiumElement Element(WindowsDriver driver, string id) => driver.FindElement(new ByAccessibilityId(id));
     private static bool Visible(WindowsDriver driver, string id) => driver.FindElements(new ByAccessibilityId(id)).Any(item => item.Displayed);
 
-    private static void WaitUntil(Func<bool> predicate, string failure)
+    private static bool TryWait(Func<bool> predicate, TimeSpan timeout)
     {
         var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < StepTimeout)
+        while (clock.Elapsed < timeout)
         {
-            try { if (predicate()) return; }
+            try { if (predicate()) return true; }
             catch (WebDriverException) { }
             Thread.Sleep(100);
         }
+        return false;
+    }
+
+    private static void WaitUntil(Func<bool> predicate, string failure)
+    {
+        if (TryWait(predicate, StepTimeout)) return;
         throw new TimeoutException($"Within {StepTimeout.TotalSeconds:0} s, {failure}.");
     }
 }

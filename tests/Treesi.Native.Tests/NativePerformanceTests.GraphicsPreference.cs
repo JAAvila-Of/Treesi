@@ -43,7 +43,7 @@ public sealed partial class NativePerformanceTests
                     NativeSteps.WaitForStartup(owner, NativeSteps.StartupTimeout);
                     // Launching with a file opens that file's comparison directly.
                     WaitUntil(() => Element(owner, "FileTitle").Text == "sample.txt" && Element(owner, "SettingsButton").Displayed);
-                    NativeSteps.ClickThenWait(owner, "SettingsButton", By.Name("General")).Click();
+                    NativeSteps.ClickThenWait(owner, "SettingsButton", By.Name("General"), "SettingsPanel").Click();
                     Element(owner, "ThemeSelector").Click();
                     WaitUntil(() => owner.FindElements(By.Name(theme)).Any(item => item.Displayed));
                     owner.FindElements(By.Name(theme)).First(item => item.Displayed).Click();
