@@ -967,23 +967,26 @@ public sealed class MergeEditorActionsTests
     }
 
     [Test]
-    public void HandEditsMapToTheRegionsTheyTouch()
+    public void ResultChangeGroupTracksChangesInTheSnapshotsOffsets()
     {
-        // Regions: "a\n" (0-2), "" (2), "bb\n" (2-5), "c" (5-6).
-        (int, int)[] spans = [(0, 2), (2, 0), (2, 3), (5, 1)];
-        MergeEditorView.Touched(spans, 0, 0).Test().Be((0, 0));
-        // Typing at the start of a line belongs to that line's region, not to an empty region before it.
-        MergeEditorView.Touched(spans, 2, 0).Test().Be((2, 2));
-        MergeEditorView.Touched(spans, 1, 2).Test().Be((0, 2));
-        MergeEditorView.Touched(spans, 4, 2).Test().Be((2, 3));
-        // Appending at the very end belongs to the last region.
-        MergeEditorView.Touched(spans, 6, 0).Test().Be((3, 3));
-        // An empty region that takes text typed at its place, such as an unresolved conflict without rows, gets it.
-        MergeEditorView.Touched(spans, 2, 0, index => index == 1).Test().Be((1, 1));
-        MergeEditorView.Touched(spans, 2, 1, index => index == 1).Test().Be((2, 2));
-        (int, int)[] trailing = [(0, 2), (2, 0)];
-        MergeEditorView.Touched(trailing, 2, 0, index => index == 1).Test().Be((1, 1));
-        MergeEditorView.Touched(trailing, 2, 0).Test().Be((0, 0));
+        const string before = "a\nx\ntail\n";
+        var snapshot = MergeSession.Start(new MergeModel([new MergeRegion(MergeRegionKind.Unchanged, before, before, before)], MergeSourceMode.Exact));
+        IReadOnlyList<MergeTextChange> Changes(string after, params (int Offset, int Removed, int Inserted)[] recorded)
+        {
+            var group = new ResultChangeGroup(snapshot);
+            foreach (var (offset, removed, inserted) in recorded) group.Record(offset, removed, inserted);
+            return group.Changes(new AvaloniaEdit.Document.StringTextSource(after));
+        }
+
+        // The editor reports the second change against the text the first one left; both come back in the snapshot's offsets.
+        Changes("aZ\nx\nTtail\n", (4, 0, 1), (1, 0, 1)).Test().BeSequenceEqualTo([new MergeTextChange(1, 0, "Z"), new MergeTextChange(4, 0, "T")]);
+        Changes("aZ\nx\nTtail\n", (1, 0, 1), (5, 0, 1)).Test().BeSequenceEqualTo([new MergeTextChange(1, 0, "Z"), new MergeTextChange(4, 0, "T")]);
+        // Changes that touch are one: a break and the indent after it, or a key and a deletion right before it.
+        Changes("a\n  \nx\ntail\n", (1, 0, 1), (2, 0, 2)).Test().BeSequenceEqualTo([new MergeTextChange(1, 0, "\n  ")]);
+        Changes("Z\nx\ntail\n", (1, 0, 1), (0, 1, 0)).Test().BeSequenceEqualTo([new MergeTextChange(0, 1, "Z")]);
+        // A replacement with the same text changes nothing, and a break typed after a line stays at the end of that line.
+        Changes(before, (0, 1, 1)).Test().BeEmpty();
+        Changes("a\n\nx\ntail\n", (1, 1, 2)).Test().BeSequenceEqualTo([new MergeTextChange(1, 0, "\n")]);
     }
 
     [AvaloniaTest]
@@ -1257,10 +1260,11 @@ public sealed class MergeEditorActionsTests
         finally { window.Close(); }
     }
 
-    // Every region with text starts a line, and the rows the layout counts are the lines of the result.
+    // Every region with text starts a line, a break the session added belonging to the line it ends, and the rows the
+    // layout counts are the lines of the result.
     private static void RegionsAreWholeLines(MergeEditorView view)
     {
-        foreach (var (start, length) in view.Session.Spans)
+        foreach (var (start, length) in view.Session.LineSpans)
             if (length > 0) (start == 0 || view.Result.Text[start - 1] == '\n').Test().BeTrue();
         view.Layout.Result.Sum(run => run.Count).Test().Be(MergeLayout.Lines(view.Result.Text));
     }
@@ -1630,15 +1634,182 @@ public sealed class MergeEditorActionsTests
         finally { window.Close(); }
     }
 
-    // A merge editor in a window of its own, showing a model built in memory.
-    private static (Window Window, MergeEditorView View) Standalone(MergeModel model)
+    // A conflict without rows, a pending conflict with a line, and the lines around them.
+    private static MergeModel EmptyConflictBeforeAnother() => new([
+        new MergeRegion(MergeRegionKind.Unchanged, "first\n", "first\n", "first\n"),
+        new MergeRegion(MergeRegionKind.Conflict, "", "current\n", "incoming\n"),
+        new MergeRegion(MergeRegionKind.Conflict, "old\n", "mine\n", "theirs\n"),
+        new MergeRegion(MergeRegionKind.Unchanged, "end\n", "end\n", "end\n")], MergeSourceMode.Exact);
+
+    [AvaloniaTest]
+    public void TypingIntoAnEmptyConflictBeforeAPendingConflictKeepsItPending()
+    {
+        var clock = new ManualClock();
+        var (window, view) = Standalone(EmptyConflictBeforeAnother(), clock);
+        try
+        {
+            view.Result.TextArea.Focus();
+            view.Navigate(1);
+            view.Result.CaretOffset.Test().Be(6);
+            window.KeyTextInput("c");
+            Frame(window);
+            // The typed line ends with a break the session adds, so the next conflict keeps its own line and stays
+            // pending; the caret stays on the typed line.
+            AgreesWithTheDocument(view, "first\nc\nold\nend\n");
+            view.Result.CaretOffset.Test().Be(7);
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            view.Session.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
+            view.Session.Regions[2].Taken.Count.Test().Be(0);
+            window.KeyTextInput("hosen");
+            Frame(window);
+            AgreesWithTheDocument(view, "first\nchosen\nold\nend\n");
+            view.Session.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
+
+            // After a pause, Enter is a step of its own.
+            clock.Advance(TimeSpan.FromSeconds(2));
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            AgreesWithTheDocument(view, "first\nchosen\n\nold\nend\n");
+            view.Session.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
+            view.Session.UnresolvedConflicts.Test().Be(1);
+
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            AgreesWithTheDocument(view, "first\nchosen\nold\nend\n");
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            AgreesWithTheDocument(view, "first\nold\nend\n");
+            view.Session.UnresolvedConflicts.Test().Be(2);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void TabOverLinesAroundAnEmptyConflictLeavesItPending()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\n", "a\n", "a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "b\n", "b\n", "b\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            // Both lines are selected; the empty conflict sits at the start of the second one, where Tab also indents.
+            Focus(window, view, 0);
+            view.Result.Select(0, 4);
+            Chord(window, Key.Tab, RawInputModifiers.None);
+            var indent = view.Result.Options.IndentationString;
+            AgreesWithTheDocument(view, indent + "a\n" + indent + "b\n");
+            view.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Pending);
+            view.Session.Regions[1].Text.Test().Be("");
+            view.Session.UnresolvedConflicts.Test().Be(1);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void TabOverSeveralRegionsIsOneUndoStep()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a\n", "a\n", "a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "x\n", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "b\n", "b\n", "b\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            Focus(window, view, 0);
+            view.Result.Select(0, 6);
+            Chord(window, Key.Tab, RawInputModifiers.None);
+            var indent = view.Result.Options.IndentationString;
+            AgreesWithTheDocument(view, indent + "a\n" + indent + "x\n" + indent + "b\n");
+            // One key, one step: a single undo brings every line back.
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            AgreesWithTheDocument(view, "a\nx\nb\n");
+            view.Session.Regions.Count.Test().Be(3);
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            view.History.CanUndo.Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void SeveralChangesInOneUpdateAroundAnEmptyConflictKeepTheResultInStep()
+    {
+        // The next key in the conflict typed into and a key in the last line, in one operation.
+        var (window, view) = Standalone(EmptyConflictBeforeAnother());
+        try
+        {
+            view.Result.TextArea.Focus();
+            view.Navigate(1);
+            window.KeyTextInput("c");
+            Frame(window);
+            AgreesWithTheDocument(view, "first\nc\nold\nend\n");
+            using (view.Result.Document.RunUpdate())
+            {
+                view.Result.Document.Insert(7, "h");
+                view.Result.Document.Insert(14, "X");
+            }
+            Frame(window);
+            AgreesWithTheDocument(view, "first\nch\nold\neXnd\n");
+            view.Session.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
+            view.Session.Regions[2].Taken.Count.Test().Be(0);
+            view.Session.UnresolvedConflicts.Test().Be(1);
+        }
+        finally { window.Close(); }
+
+        // From the file as Git left it, a key at the conflict's place and one in the last line: the changes map against
+        // the text they started from, and the session follows the document.
+        (window, view) = Standalone(EmptyConflictBeforeAnother());
+        try
+        {
+            using (view.Result.Document.RunUpdate())
+            {
+                view.Result.Document.Insert(6, "c");
+                view.Result.Document.Insert(12, "X");
+            }
+            Frame(window);
+            string.Equals(view.Result.Text, "first\ncold\neXnd\n", StringComparison.Ordinal).Test().BeTrue();
+            string.Equals(view.Session.Result, view.Result.Text, StringComparison.Ordinal).Test().BeTrue();
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void DeletingALineBeforeAPendingConflictAfterAnOpenLineShowsTheBreakTheSessionAdds()
+    {
+        // "az\nold\n": a line without a break, a change that ends it, then a pending conflict.
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "a", "a", "a"),
+            new MergeRegion(MergeRegionKind.Current, "", "z\n", ""),
+            new MergeRegion(MergeRegionKind.Conflict, "old\n", "mine\n", "theirs\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            Focus(window, view, 1);
+            view.Result.Select(1, 2);
+            Chord(window, Key.Delete, RawInputModifiers.None);
+            // The change is left without text, so the conflict follows an open line and the session ends that line.
+            AgreesWithTheDocument(view, "a\nold\n");
+            view.Result.CaretOffset.Test().Be(1);
+            view.Session.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
+            view.Session.Regions[2].Lead.Test().Be(1);
+            // Showing that break is part of the deletion, not a step of its own: one undo gives the text as it was.
+            Chord(window, Key.Z, RawInputModifiers.Control);
+            string.Equals(view.Result.Text, "az\nold\n", StringComparison.Ordinal).Test().BeTrue();
+            string.Equals(view.Session.Result, view.Result.Text, StringComparison.Ordinal).Test().BeTrue();
+            view.History.CanUndo.Test().BeFalse();
+        }
+        finally { window.Close(); }
+    }
+
+    // A merge editor in a window of its own, showing a model built in memory; typing bursts follow the clock given.
+    private static (Window Window, MergeEditorView View) Standalone(MergeModel model, TimeProvider? clock = null)
     {
         var view = new MergeEditorView();
         var window = new Window { Width = 1400, Height = 800, Content = view };
         window.Show();
         var side = new MergeSideInfo("main", "refs/heads/main", "1111111aaaaaaa", "Subject", "Author", "2026-01-01");
+        var history = new MergeHistory(clock);
+        history.Reset(MergeSession.Start(model));
         view.Show(new ConflictModel("src/File.cs", RepositoryOperationKind.Merge, model, side, side with { Label = "topic", CommitId = "2222222bbbbbbb" },
-            new ConflictFingerprint("head", "index", "working")), MergeSession.Start(model));
+            new ConflictFingerprint("head", "index", "working")), history);
         Frame(window);
         return (window, view);
     }

@@ -27,6 +27,8 @@ public sealed partial class MergeEditorView
     // Typing waits for a pause before the result is checked again, so each keystroke does not start a check.
     private readonly DispatcherTimer _checkDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private bool _fitScheduled;
+    // The changes of the operation under way in the result, from its first change to its end.
+    private ResultChangeGroup? _group;
 
     /// <summary>
     /// The change or conflict navigation landed on, or the caret's last one: what Alt+Left/Right take. It is framed in
@@ -119,14 +121,17 @@ public sealed partial class MergeEditorView
 
     private void InitializeActions()
     {
-        ResultEditor.Document.UndoStack.SizeLimit = 0;
-        ResultEditor.Document.Changed += OnResultChanged;
+        Watch(ResultEditor.Document);
         ResultEditor.DocumentChanged += (_, args) =>
         {
-            if (args.OldDocument is { } old) old.Changed -= OnResultChanged;
-            if (args.NewDocument is not { } document) return;
-            document.UndoStack.SizeLimit = 0;
-            document.Changed += OnResultChanged;
+            if (args.OldDocument is { } old)
+            {
+                old.UpdateStarted -= OnResultUpdateStarted;
+                old.Changed -= OnResultChanged;
+                old.UpdateFinished -= OnResultUpdateFinished;
+            }
+            _group = null;
+            if (args.NewDocument is { } document) Watch(document);
         };
         ResultEditor.TextArea.Caret.PositionChanged += (_, _) => FollowCaret();
         CurrentGutter.ActionInvoked += (region, action) => Act(region, action, MergeSide.Current);
@@ -156,6 +161,14 @@ public sealed partial class MergeEditorView
         MergeToolbar.AddHandler(KeyDownEvent, OnHistoryKey, RoutingStrategies.Tunnel);
         MergeToolbar.SizeChanged += (_, _) => FitToolbar();
         UpdateToolbar();
+
+        void Watch(TextDocument document)
+        {
+            document.UndoStack.SizeLimit = 0;
+            document.UpdateStarted += OnResultUpdateStarted;
+            document.Changed += OnResultChanged;
+            document.UpdateFinished += OnResultUpdateFinished;
+        }
     }
 
     /// <summary>
@@ -222,7 +235,7 @@ public sealed partial class MergeEditorView
         try
         {
             ResultEditor.TextArea.ClearSelection();
-            ResultEditor.CaretOffset = _session.Spans[target].Start;
+            ResultEditor.CaretOffset = _session.LineSpans[target].Start;
         }
         finally { _navigating = false; }
         Reveal(_layout.Result[target].Start);
@@ -274,13 +287,15 @@ public sealed partial class MergeEditorView
 
     /// <summary>
     /// Shows <paramref name="next"/>. After an action only the stretch of the result that changed is replaced, so the
-    /// scroll position stays; after typing the result already holds the text. Returns where the text first differs.
+    /// scroll position stays; after typing the result already holds the text, and only the line breaks the session
+    /// added go in, leaving the caret on the typed line. Returns where the text first differs, or the caret after typing.
     /// </summary>
     private int Present(MergeSession next, bool typed = false)
     {
         var regionsChanged = !SameRegions(_session, next);
         _session = next;
         _layout = MergeLayout.Create(next);
+        if (typed && next.Result.Length != ResultEditor.Document.TextLength) ReplaceResult(next.Result, keepCaret: true);
         var changedAt = typed ? ResultEditor.CaretOffset : ReplaceResult(next.Result);
         ShowSession();
         StartSimpleCheck();
@@ -301,8 +316,9 @@ public sealed partial class MergeEditorView
     internal static bool SameRegions(MergeSession from, MergeSession to) =>
         from.Regions.Count == to.Regions.Count && from.Regions.Zip(to.Regions).All(pair => pair.First.Region.Equals(pair.Second.Region));
 
-    // Replaces the part of the result between the common start and end, so the editor keeps its place and its caret.
-    private int ReplaceResult(string text)
+    // Replaces the part of the result between the common start and end, so the editor keeps its place and its caret. With
+    // keepCaret, a caret where text goes in stays before it, on the line it was on.
+    private int ReplaceResult(string text, bool keepCaret = false)
     {
         var document = ResultEditor.Document;
         var old = document.Text;
@@ -313,123 +329,40 @@ public sealed partial class MergeEditorView
         while (suffix < shortest - prefix && old[old.Length - 1 - suffix] == text[text.Length - 1 - suffix]) suffix++;
         if (prefix == old.Length && prefix == text.Length) return prefix;
         _settingResult = true;
-        try { document.Replace(prefix, old.Length - prefix - suffix, text.Substring(prefix, text.Length - prefix - suffix)); }
+        try
+        {
+            document.Replace(prefix, old.Length - prefix - suffix, text.Substring(prefix, text.Length - prefix - suffix),
+                keepCaret ? OffsetChangeMappingType.KeepAnchorBeforeInsertion : OffsetChangeMappingType.Normal);
+        }
         finally { _settingResult = false; }
         RecolourResult();
         return prefix;
     }
 
-    // Whether the region starts with a line break the session added to end the unterminated line before it. Text added
-    // to that line stays on it; the region is not part of it.
-    private bool StartsAfterAddedBreak(int index) => _session.Regions[index].Lead > 0;
-
-    private static int PreviousWithText(IReadOnlyList<(int Start, int Length)> spans, int index)
+    // A person's edit opens a group on the session shown: every change of the operation is gathered against it.
+    private void OnResultUpdateStarted(object? sender, EventArgs args)
     {
-        var before = index - 1;
-        while (before >= 0 && spans[before].Length == 0) before--;
-        return before;
+        if (_settingResult || Model is null) return;
+        _group = new ResultChangeGroup(_session);
     }
 
-    private static int NextWithText(IReadOnlyList<(int Start, int Length)> spans, int index)
-    {
-        var after = index + 1;
-        while (after < spans.Count && spans[after].Length == 0) after++;
-        return after < spans.Count ? after : -1;
-    }
-
-    // A hand edit replaces the regions it touched with one edited region holding their new text.
     private void OnResultChanged(object? sender, DocumentChangeEventArgs args)
     {
         ForgetFindSelection();
-        if (_settingResult || Model is null || _session.Regions.Count == 0) return;
-        var spans = _session.Spans;
-        // A conflict without rows takes text typed at its place only at a line start; elsewhere the text belongs to the
-        // line it was typed on, so the conflict keeps starting a line.
-        var atLineStart = AtLineStart(ResultEditor.Document, args.Offset, args.InsertionLength);
-        var (first, last) = Touched(spans, args.Offset, args.RemovalLength,
-            index => atLineStart && _session.Regions[index].Status == MergeRegionStatus.Pending);
-        // The break the session added to end an unterminated line belongs to that line. Text added at the end of the
-        // line stays on it, and any other change to the conflict that starts with that break joins the line before it:
-        // the edit then covers whole lines and the conflict does not start in the middle of one.
-        if (StartsAfterAddedBreak(first) && PreviousWithText(spans, first) is var before and >= 0)
-        {
-            var appended = !atLineStart && args.RemovalLength == 0 && first == last && spans[first].Start == args.Offset;
-            first = before;
-            if (appended) last = before;
-        }
-        var (start, end) = Whole(ResultEditor.Document, spans, ref first, ref last, args.InsertionLength - args.RemovalLength, StartsAfterAddedBreak);
-        // What the edit ends is the unterminated line before such a conflict, possibly with empty regions between them:
-        // its break moves into the edited text, so the line, what was typed on it or after it, and its break stay
-        // together and the conflict starts a line again.
-        var following = NextWithText(spans, last);
-        if (following >= 0 && StartsAfterAddedBreak(following))
-            end += _session.Regions[following].Text.StartsWith("\r\n", StringComparison.Ordinal) ? 2 : 1;
-        var next = _session.Edit(first, last, ResultEditor.Document.GetText(start, end - start));
-        _history.Type(next, first);
-        Present(next, typed: true);
+        _group?.Record(args.Offset, args.RemovalLength, args.InsertionLength);
     }
 
-    /// <summary>
-    /// Widens an edit of regions <paramref name="first"/> to <paramref name="last"/> until it covers whole lines of the
-    /// edited document, and returns its start and end there. Regions are whole lines, so when the edit no longer ends
-    /// with a line break, such as after the break at its end was deleted, the regions after it join the edit; an edit
-    /// at the very end of the text has no line to join. A break split between two regions, a carriage return before and
-    /// a line feed after, joins them too.
-    /// </summary>
-    internal static (int Start, int End) Whole(TextDocument document, IReadOnlyList<(int Start, int Length)> spans, ref int first, ref int last, int delta, Func<int, bool>? startsOwnLine = null)
+    // Once the operation is over, its changes map onto the session it started from in one go: one session, one step.
+    private void OnResultUpdateFinished(object? sender, EventArgs args)
     {
-        var start = spans[first].Start;
-        while (first > 0 && start > 0 && start < document.TextLength && document.GetCharAt(start - 1) == CarriageReturn && document.GetCharAt(start) == LineFeed)
-            start = spans[--first].Start;
-        var end = spans[last].Start + spans[last].Length + delta;
-        while (last < spans.Count - 1 && end > start && end < document.TextLength && EndsInsideLine(document, end) && startsOwnLine?.Invoke(last + 1) != true)
-            end += spans[++last].Length;
-        return (start, end);
-
-        static bool EndsInsideLine(TextDocument document, int end) => document.GetCharAt(end - 1) switch
-        {
-            LineFeed => false,
-            CarriageReturn => end < document.TextLength && document.GetCharAt(end) == LineFeed,
-            _ => true
-        };
-    }
-
-    private const char LineFeed = '\n', CarriageReturn = '\r';
-
-    /// <summary>
-    /// Whether text inserted at <paramref name="offset"/> of the edited document went in at the start of a line: at the
-    /// very start, after a line feed, or after a lone carriage return, not between the two halves of a CR LF.
-    /// </summary>
-    internal static bool AtLineStart(TextDocument document, int offset, int inserted)
-    {
-        if (offset == 0) return true;
-        var before = document.GetCharAt(offset - 1);
-        if (before == LineFeed) return true;
-        var after = offset + inserted;
-        return before == CarriageReturn && (after >= document.TextLength || document.GetCharAt(after) != LineFeed);
-    }
-
-    /// <summary>
-    /// The first and last regions a change of the result touches, from the character spans of the regions. Text typed
-    /// at the start of a line belongs to that line's region rather than to an empty region before it, unless
-    /// <paramref name="claimsInsertion"/> says that empty region takes text typed at its place, as an unresolved
-    /// conflict without rows does. Text added at the very end belongs to the last region with text.
-    /// </summary>
-    internal static (int First, int Last) Touched(IReadOnlyList<(int Start, int Length)> spans, int offset, int removed, Func<int, bool>? claimsInsertion = null)
-    {
-        var first = Containing(spans, offset);
-        if (removed == 0 && claimsInsertion is not null)
-        {
-            // Empty regions at the offset sit just before the region that starts there, or at the very end of the text.
-            var (start, length) = spans[first];
-            var inside = offset >= start && offset < start + length;
-            var claimed = -1;
-            for (var index = inside ? first - 1 : spans.Count - 1; (!inside || offset == start) && index >= 0 && spans[index].Length == 0 && spans[index].Start == offset; index--)
-                if (claimsInsertion(index)) claimed = index;
-            if (claimed >= 0) return (claimed, claimed);
-        }
-        var last = removed > 0 ? Containing(spans, offset + removed - 1) : first;
-        return (first, Math.Max(first, last));
+        if (_group is not { } group) return;
+        _group = null;
+        var changes = group.Changes(ResultEditor.Document);
+        if (changes.Count == 0) return;
+        var typed = group.Snapshot.Type(changes);
+        if (typed.Region < 0) return;
+        _history.Type(typed.Session, typed.Region);
+        Present(typed.Session, typed: true);
     }
 
     private static int Containing(IReadOnlyList<(int Start, int Length)> spans, int offset)
@@ -453,8 +386,9 @@ public sealed partial class MergeEditorView
     // The caret's region is where Alt+Up/Down start from; a change or conflict there becomes the one Alt+Left/Right take.
     private void FollowCaret()
     {
-        if (_navigating || _settingResult || Model is null || _session.Regions.Count == 0) return;
-        var region = Containing(_session.Spans, ResultEditor.CaretOffset);
+        // While an operation's changes are gathered the session is the one it started from; Present follows the caret.
+        if (_navigating || _settingResult || _group is not null || Model is null || _session.Regions.Count == 0) return;
+        var region = Containing(_session.LineSpans, ResultEditor.CaretOffset);
         _anchorRegion = region;
         if (IsStop(_session.Regions[region])) TargetRegion = region;
     }
@@ -496,7 +430,7 @@ public sealed partial class MergeEditorView
         while (index < shared && Same(from.Regions[index], to.Regions[index])) index++;
         if (index >= to.Regions.Count) return changedAt;
         var typed = to.Regions[index].Status == MergeRegionStatus.Edited || index < from.Regions.Count && from.Regions[index].Status == MergeRegionStatus.Edited;
-        return typed ? changedAt : to.Spans[index].Start;
+        return typed ? changedAt : to.LineSpans[index].Start;
     }
 
     // Two states of a region show the same decision and text.

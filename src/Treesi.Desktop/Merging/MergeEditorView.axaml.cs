@@ -157,6 +157,7 @@ public sealed partial class MergeEditorView : UserControl
         if (Model?.Path != model.Path) ResetFind();
         Model = model;
         _session = session;
+        _group = null;
         _layout = MergeLayout.Create(session);
         _language = FragmentLexer.Detect(model.Path);
         ShowHeaders(model);
@@ -190,6 +191,7 @@ public sealed partial class MergeEditorView : UserControl
         if (Model is null) return;
         Model = null;
         _session = Empty; _layout = MergeLayout.Create(Empty);
+        _group = null;
         _recolour.Stop();
         _currentColors.SetText(""); _incomingColors.SetText("");
         _settingResult = true;

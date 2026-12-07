@@ -759,6 +759,49 @@ public sealed class MergeSessionTests
     }
 
     [Test]
+    public void TypedTextBelongsToTheLineItIsTypedOn()
+    {
+        // "a\n", a change that removed a line, "bb\n", then "c" without a break.
+        var start = MergeSession.Start(new MergeModel([
+            Unchanged("a\n"),
+            new MergeRegion(MergeRegionKind.Current, "gone\n", "", "gone\n"),
+            Unchanged("bb\n"),
+            Unchanged("c")], MergeSourceMode.Exact));
+        start.Spans.Test().BeSequenceEqualTo([(0, 2), (2, 0), (2, 3), (5, 1)]);
+
+        start.Type([new(0, 0, "Z")]).Region.Test().Be(0);
+        // Text typed at the start of a line belongs to that line, not to an empty region before it.
+        var lineStart = start.Type([new(2, 0, "Z")]);
+        lineStart.Region.Test().Be(2);
+        Visible(lineStart.Session.Regions[2].Text).Test().Be(Visible("Zbb\n"));
+        lineStart.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Applied);
+        // A change across regions edits all of them, and one at the very end belongs to the last region with text.
+        Statuses(start.Type([new(1, 2, "")]).Session).Test().Be("Edited,Unchanged");
+        Statuses(start.Type([new(4, 2, "")]).Session).Test().Be("Unchanged,Applied,Edited");
+        var end = start.Type([new(6, 0, "Z")]);
+        end.Region.Test().Be(3);
+        Visible(end.Session.Result).Test().Be(Visible("a\nbb\ncZ"));
+
+        // An insertion alone at the place of a conflict without rows types into it; a removal there belongs to the line.
+        var empty = MergeSession.Start(new MergeModel([
+            Unchanged("a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            Unchanged("bb\n")], MergeSourceMode.Exact));
+        Statuses(empty.Type([new(2, 0, "Z\n")]).Session).Test().Be("Unchanged,Edited,Unchanged");
+        empty.Type([new(2, 0, "Z\n")]).Region.Test().Be(1);
+        Statuses(empty.Type([new(2, 1, "")]).Session).Test().Be("Unchanged,Pending,Edited");
+        // At the very end, the same: alone it types into the conflict, among other changes it belongs to the last line.
+        var trailing = MergeSession.Start(new MergeModel([
+            Unchanged("a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n")], MergeSourceMode.Exact));
+        trailing.Type([new(2, 0, "Z\n")]).Region.Test().Be(1);
+        var among = trailing.Type([new(0, 0, "Y"), new(2, 0, "Z")]);
+        among.Region.Test().Be(0);
+        Statuses(among.Session).Test().Be("Edited,Pending");
+        Visible(among.Session.Result).Test().Be(Visible("Ya\nZ"));
+    }
+
+    [Test]
     public void EditingInsideAConflictAfterAnOpenLineLeavesTheLineAlone()
     {
         var typed = TakenAfterAnOpenLine().Type([new(3, 0, "y")]);
