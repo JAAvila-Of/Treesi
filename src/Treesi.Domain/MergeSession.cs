@@ -26,6 +26,18 @@ public sealed record MergeRegionState(MergeRegion Region, MergeRegionStatus Stat
     IReadOnlyList<MergeSide> Discarded, string Text, int Lead = 0);
 
 /// <summary>
+/// One change to a session's <see cref="MergeSession.Result"/>: the <see cref="Length"/> characters at
+/// <see cref="Offset"/> replaced by <see cref="Text"/>. An insertion has no length and a removal no text.
+/// </summary>
+public sealed record MergeTextChange(int Offset, int Length, string Text);
+
+/// <summary>
+/// What <see cref="MergeSession.Type"/> made of the changes of one editor operation: the session after them, and the
+/// region holding the last of them, where the caret is; -1 when there was nothing to map.
+/// </summary>
+public sealed record MergeTyping(MergeSession Session, int Region);
+
+/// <summary>
 /// The decisions taken on a merge, region by region, and the result text they produce. Immutable: every operation
 /// returns a new session, so earlier sessions can serve as undo snapshots. Operations that do not apply to a region
 /// return a session with the same result and states.
@@ -202,7 +214,176 @@ public sealed class MergeSession
         ArgumentOutOfRangeException.ThrowIfNegative(firstRegion);
         ArgumentOutOfRangeException.ThrowIfLessThan(lastRegion, firstRegion);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(lastRegion, Regions.Count);
-        var covered = Regions.Skip(firstRegion).Take(lastRegion - firstRegion + 1).ToArray();
+        var regions = Regions.ToList();
+        EditCore(regions, firstRegion, lastRegion, text, 0);
+        return Normalized(regions.ToArray());
+    }
+
+    /// <summary>
+    /// Maps every change of one editor operation onto the session at once and returns the session after them, with
+    /// the region holding the last change. The changes are in <see cref="Result"/> offsets, sorted and disjoint, so
+    /// each one is placed against this session rather than against what an earlier change made of it.
+    /// <list type="bullet">
+    /// <item>A change belongs to the lines it touches, by <see cref="LineSpans"/>: text typed at a line start belongs to
+    /// that line, and text added at the very end to the last region with text. Only an operation of a single insertion
+    /// at a line start types into a conflict without rows there, the first one, which resolves it; an operation of
+    /// several changes, such as indenting lines, never does.</item>
+    /// <item>Changes in the same region become one edit of whole lines: an edit that no longer ends its line takes the
+    /// next region with text. An edit left without text, such as a deleted line, leaves no line open and takes
+    /// nothing. A conflict that is not edited by hand is taken only when the edit had text, which means a
+    /// change removed the line break before it; otherwise it stays as it is and the session ends the typed line with a
+    /// break of its own. Typing into a conflict without rows therefore never resolves the conflict after it.</item>
+    /// <item>Regions between disjoint edits are left alone, and empty pending conflicts inside an edit that joins lines
+    /// stay pending, as with <see cref="Edit"/>. An edited region keeps the line break the session added before it, so
+    /// typing inside such a conflict leaves the line before it alone.</item>
+    /// </list>
+    /// The result only ever gains line breaks the session adds; otherwise it is <see cref="Result"/> with the changes.
+    /// </summary>
+    public MergeTyping Type(IReadOnlyList<MergeTextChange> changes)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var end = 0;
+        foreach (var change in changes)
+        {
+            ArgumentNullException.ThrowIfNull(change, nameof(changes));
+            ArgumentNullException.ThrowIfNull(change.Text, nameof(changes));
+            if (change.Offset < end || change.Length < 0 || change.Offset + change.Length > Result.Length)
+                throw new ArgumentOutOfRangeException(nameof(changes), "Changes must be sorted, disjoint and inside the result.");
+            end = change.Offset + change.Length;
+        }
+        if (changes.Count == 0 || Regions.Count == 0) return new MergeTyping(this, -1);
+
+        var edits = new List<TypedEdit>();
+        for (var index = 0; index < changes.Count; index++)
+        {
+            var (first, last) = Touched(changes[index], claims: changes.Count == 1);
+            // Changes that share a region are one edit.
+            if (edits.Count > 0 && first <= edits[^1].Last)
+                edits[^1] = edits[^1] with { Last = Math.Max(edits[^1].Last, last), Changes = index + 1 - edits[^1].From };
+            else edits.Add(new TypedEdit(first, last, index, 1));
+        }
+        var texts = new List<string>(edits.Count);
+        for (var index = 0; index < edits.Count; index++)
+        {
+            var edit = edits[index];
+            var hadText = LineSpans[edit.Last].Start + LineSpans[edit.Last].Length > LineSpans[edit.First].Start;
+            string text;
+            while (true)
+            {
+                text = TypedText(edit, changes);
+                if (text.Length == 0 || text[^1] == '\n' || NextWithText(edit.Last) is not (>= 0 and var next)) break;
+                if (IsProtected(Regions[next]) && !hadText) break;
+                edit = edit with { Last = next };
+                // An edit that reaches the next one joins it.
+                while (index + 1 < edits.Count && edits[index + 1].First <= edit.Last)
+                {
+                    edit = edit with { Last = Math.Max(edit.Last, edits[index + 1].Last), Changes = edit.Changes + edits[index + 1].Changes };
+                    edits.RemoveAt(index + 1);
+                }
+            }
+            edits[index] = edit;
+            texts.Add(text);
+        }
+
+        // Right to left, so the regions of the edits still to apply keep their indexes.
+        var regions = Regions.ToList();
+        var region = -1;
+        for (var index = edits.Count - 1; index >= 0; index--)
+        {
+            var (first, last, _, _) = edits[index];
+            var start = Spans[first].Start;
+            var lineStart = LineSpans[first].Start;
+            // A line span ends after the break the next region with text leads with: the edit's text holds it now.
+            var carried = LineSpans[last].Start + LineSpans[last].Length - (Spans[last].Start + Spans[last].Length);
+            if (carried > 0)
+            {
+                var next = last + 1;
+                while (regions[next].Text.Length == 0) next++;
+                regions[next] = regions[next] with { Text = regions[next].Text[carried..], Lead = 0 };
+            }
+            var added = EditCore(regions, first, last, Result[start..lineStart] + texts[index], lineStart - start);
+            region = region < 0 ? first : region + added;
+        }
+        return new MergeTyping(Normalized(regions.ToArray()), region);
+    }
+
+    // The regions a change touches. Text typed at a line start belongs to that line, unless the operation is that one
+    // insertion and a conflict without rows waits at that line start: typing there is typing into the conflict.
+    private (int First, int Last) Touched(MergeTextChange change, bool claims)
+    {
+        if (claims && change.Length == 0 && AtLineStart(change.Offset))
+            for (var index = 0; index < Regions.Count; index++)
+                if (IsEmptyPending(Regions[index]) && LineSpans[index].Start == change.Offset) return (index, index);
+        var first = LineContaining(change.Offset);
+        return (first, change.Length == 0 ? first : Math.Max(first, LineContaining(change.Offset + change.Length - 1)));
+    }
+
+    // At the very start, after a line feed, or after a lone carriage return, not between the halves of a CR LF.
+    private bool AtLineStart(int offset) =>
+        offset == 0 || Result[offset - 1] == '\n' || Result[offset - 1] == '\r' && (offset == Result.Length || Result[offset] != '\n');
+
+    // The region with text whose line span holds the offset; past the end of the text, the last region with text.
+    private int LineContaining(int offset)
+    {
+        int low = 0, high = LineSpans.Count - 1;
+        while (low <= high)
+        {
+            var middle = (low + high) / 2;
+            var (start, length) = LineSpans[middle];
+            if (offset < start) high = middle - 1;
+            else if (offset >= start + length) low = middle + 1;
+            else return middle;
+        }
+        for (var index = Regions.Count - 1; index >= 0; index--)
+            if (Regions[index].Text.Length > 0) return index;
+        return Regions.Count - 1;
+    }
+
+    private int NextWithText(int index)
+    {
+        for (var next = index + 1; next < Regions.Count; next++)
+            if (Regions[next].Text.Length > 0) return next;
+        return -1;
+    }
+
+    // The lines of an edit, from the line span of its first region to that of its last, with its changes applied.
+    private string TypedText(TypedEdit edit, IReadOnlyList<MergeTextChange> changes)
+    {
+        var position = LineSpans[edit.First].Start;
+        var text = new StringBuilder();
+        for (var index = edit.From; index < edit.From + edit.Changes; index++)
+        {
+            var change = changes[index];
+            text.Append(Result, position, change.Offset - position).Append(change.Text);
+            position = change.Offset + change.Length;
+        }
+        var end = LineSpans[edit.Last].Start + LineSpans[edit.Last].Length;
+        return text.Append(Result, position, end - position).ToString();
+    }
+
+    // A conflict nobody edited by hand, with text: decided or not, only a change that reaches into it may edit it.
+    private static bool IsProtected(MergeRegionState state) =>
+        state.Region.Kind == MergeRegionKind.Conflict && state.Status != MergeRegionStatus.Edited && state.Text.Length > 0;
+
+    // Regions first to last of one edit, and the changes in it: Changes of them from index From.
+    private sealed record TypedEdit(int First, int Last, int From, int Changes);
+
+    /// <summary>Drops every decision: the session <see cref="Start"/> gives for the same model.</summary>
+    public MergeSession Restore() => Start(_model);
+
+    private MergeRegionState At(int region)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(region);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(region, Regions.Count);
+        return Regions[region];
+    }
+
+    // Edit without normalizing: replaces regions first to last of the list with one edited region showing the text, the
+    // first lead characters of it being a break the session added, and keeps the empty pending conflicts after the first
+    // region. Returns how many regions the list gained, negative when it lost some.
+    private static int EditCore(List<MergeRegionState> regions, int first, int last, string text, int lead)
+    {
+        var covered = regions.GetRange(first, last - first + 1);
         // A range of only empty conflicts has no text to join, so it collapses like any other.
         var keeps = !covered.All(IsEmptyPending);
         var kept = keeps ? covered.Skip(1).Where(IsEmptyPending).ToArray() : [];
@@ -215,22 +396,10 @@ public sealed class MergeSession
             string.Concat(collapsed.Select(part => part.Current)),
             string.Concat(collapsed.Select(part => part.Incoming)));
 
-        var regions = new List<MergeRegionState>(Regions.Count - collapsed.Length + 1 + kept.Length);
-        regions.AddRange(Regions.Take(firstRegion));
-        regions.Add(new MergeRegionState(region, MergeRegionStatus.Edited, [], [], text));
-        regions.AddRange(kept);
-        regions.AddRange(Regions.Skip(lastRegion + 1));
-        return Normalized(regions.ToArray());
-    }
-
-    /// <summary>Drops every decision: the session <see cref="Start"/> gives for the same model.</summary>
-    public MergeSession Restore() => Start(_model);
-
-    private MergeRegionState At(int region)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegative(region);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(region, Regions.Count);
-        return Regions[region];
+        regions.RemoveRange(first, covered.Count);
+        regions.Insert(first, new MergeRegionState(region, MergeRegionStatus.Edited, [], [], text, lead));
+        regions.InsertRange(first + 1, kept);
+        return 1 + kept.Length - covered.Count;
     }
 
     private MergeSession Replace(int region, MergeRegionState state)

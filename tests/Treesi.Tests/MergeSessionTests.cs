@@ -575,4 +575,138 @@ public sealed class MergeSessionTests
         reverted.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
         reverted.Regions[2].Lead.Test().Be(1);
     }
+
+    // A line, a conflict without rows, a conflict with a line, then a last line.
+    private static MergeModel EmptyConflictBeforeAnother() => new([
+        Unchanged("first\n"),
+        new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+        new MergeRegion(MergeRegionKind.Conflict, "old\n", "mine\n", "theirs\n"),
+        Unchanged("end\n")], MergeSourceMode.Exact);
+
+    // A line without a break, a conflict with its current side taken (so it leads with a break), then a last line.
+    private static MergeSession TakenAfterAnOpenLine(string tail = "")
+    {
+        MergeRegion[] regions = tail.Length == 0
+            ? [Unchanged("a"), new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n")]
+            : [Unchanged("a"), new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n"), Unchanged(tail)];
+        return MergeSession.Start(new MergeModel(regions, MergeSourceMode.Exact)).Take(1, MergeSide.Current);
+    }
+
+    private static bool LinesStartLines(MergeSession session) =>
+        session.LineSpans.All(span => span.Start == 0 || session.Result[span.Start - 1] == '\n');
+
+    [Test]
+    public void TypingIntoAnEmptyConflictKeepsTheNextPendingConflict()
+    {
+        var start = MergeSession.Start(EmptyConflictBeforeAnother());
+
+        var typed = start.Type([new(6, 0, "c")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("first\nc\nold\nend\n"));
+        Statuses(typed.Session).Test().Be("Unchanged,Edited,Pending,Unchanged");
+        typed.Session.UnresolvedConflicts.Test().Be(1);
+        typed.Session.Regions[2].Lead.Test().Be(1);
+        typed.Session.Regions[2].Taken.Count.Test().Be(0);
+        typed.Region.Test().Be(1);
+        // Nothing to map changes nothing.
+        start.Type([]).Session.Test().BeSameAs(start);
+        start.Type([]).Region.Test().Be(-1);
+    }
+
+    [Test]
+    public void TypingIntoAnEmptyConflictAfterAnOpenLineTypesAfterTheAddedBreak()
+    {
+        var model = new MergeModel([
+            Unchanged("a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "old\n", "mine\n", "theirs\n")], MergeSourceMode.Exact);
+        // "a\nold\n": the break after "a" is the one the session added before the pending conflict.
+        var open = MergeSession.Start(model).Edit(0, 0, "a");
+
+        var typed = open.Type([new(2, 0, "c")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("a\nc\nold\n"));
+        Statuses(typed.Session).Test().Be("Edited,Edited,Pending");
+        typed.Session.Regions[1].Lead.Test().Be(1);
+        typed.Session.Regions[2].Lead.Test().Be(1);
+        LinesStartLines(typed.Session).Test().BeTrue();
+        typed.Region.Test().Be(1);
+    }
+
+    [Test]
+    public void TheNextKeyMovesTheAddedBreakIntoTheTypedLine()
+    {
+        var once = MergeSession.Start(EmptyConflictBeforeAnother()).Type([new(6, 0, "c")]).Session;
+
+        var typed = once.Type([new(7, 0, "h")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("first\nch\nold\nend\n"));
+        Statuses(typed.Session).Test().Be("Unchanged,Edited,Pending,Unchanged");
+        typed.Session.Regions[2].Lead.Test().Be(0);
+        Visible(typed.Session.Regions[2].Text).Test().Be(Visible("old\n"));
+        LinesStartLines(typed.Session).Test().BeTrue();
+        typed.Region.Test().Be(1);
+    }
+
+    [Test]
+    public void RemovingTheBreakBeforeAPendingConflictJoinsIt()
+    {
+        var model = new MergeModel([
+            Unchanged("two\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "base\n", "current\n", "incoming\n"),
+            Unchanged("end\n")], MergeSourceMode.Exact);
+
+        // Regions are whole lines, so the line that loses its break takes the conflict's line with it.
+        var typed = MergeSession.Start(model).Type([new(3, 1, "")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("twobase\nend\n"));
+        typed.Session.Regions.Count.Test().Be(2);
+        typed.Session.Regions[0].Status.Test().Be(MergeRegionStatus.Edited);
+        typed.Session.UnresolvedConflicts.Test().Be(0);
+    }
+
+    [Test]
+    public void SeveralChangesMapAgainstTheSessionTheyStartedFrom()
+    {
+        // "a\nx\ntail\n": a key at the end of the open line and one at the start of the last line leave the conflict alone.
+        var taken = TakenAfterAnOpenLine("tail\n");
+        var around = taken.Type([new(1, 0, "Z"), new(4, 0, "T")]);
+        Visible(around.Session.Result).Test().Be(Visible("aZ\nx\nTtail\n"));
+        Statuses(around.Session).Test().Be("Edited,Pending,Edited");
+        Visible(around.Session.Regions[1].Text).Test().Be(Visible("x\n"));
+        around.Region.Test().Be(2);
+
+        // "first\nc\nold\nend\n": the next key in the conflict typed into and a key in the last line, in one operation.
+        var once = MergeSession.Start(EmptyConflictBeforeAnother()).Type([new(6, 0, "c")]).Session;
+        var both = once.Type([new(7, 0, "h"), new(13, 0, "X")]);
+        Visible(both.Session.Result).Test().Be(Visible("first\nch\nold\neXnd\n"));
+        Statuses(both.Session).Test().Be("Unchanged,Edited,Pending,Edited");
+        both.Session.Regions[2].Taken.Count.Test().Be(0);
+        both.Session.UnresolvedConflicts.Test().Be(1);
+        both.Region.Test().Be(3);
+    }
+
+    [Test]
+    public void IndentingLinesAroundAnEmptyConflictLeavesItPending()
+    {
+        // Tab over both lines inserts at both line starts, one of them the empty conflict's place.
+        var typed = MergeSession.Start(EmptyConflict()).Type([new(0, 0, "  "), new(2, 0, "  ")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("  a\n  b\n"));
+        Statuses(typed.Session).Test().Be("Edited,Pending,Edited");
+        typed.Session.Regions[1].Text.Test().Be("");
+        typed.Session.UnresolvedConflicts.Test().Be(1);
+    }
+
+    [Test]
+    public void EditingInsideAConflictAfterAnOpenLineLeavesTheLineAlone()
+    {
+        var typed = TakenAfterAnOpenLine().Type([new(3, 0, "y")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("a\nxy\n"));
+        typed.Session.Regions[0].Status.Test().Be(MergeRegionStatus.Unchanged);
+        typed.Session.Regions[1].Status.Test().Be(MergeRegionStatus.Edited);
+        typed.Session.Regions[1].Lead.Test().Be(1);
+        typed.Region.Test().Be(1);
+    }
 }
