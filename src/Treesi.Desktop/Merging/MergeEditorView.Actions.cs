@@ -358,9 +358,10 @@ public sealed partial class MergeEditorView
         if (_group is not { } group) return;
         _group = null;
         var changes = group.Changes(ResultEditor.Document);
-        if (changes.Count == 0) return;
+        // With nothing to map the session stays, but the caret may have moved to another region while the group was open.
+        if (changes.Count == 0) { FollowCaret(); return; }
         var typed = group.Snapshot.Type(changes);
-        if (typed.Region < 0) return;
+        if (typed.Region < 0) { FollowCaret(); return; }
         _history.Type(typed.Session, typed.Region);
         Present(typed.Session, typed: true);
     }

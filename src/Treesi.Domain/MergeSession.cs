@@ -81,10 +81,10 @@ public sealed class MergeSession
     /// <summary>
     /// The span of each region in <see cref="Result"/> by the lines it holds: a region's <see cref="MergeRegionState.Lead"/>
     /// belongs to the end of the previous region with text, and the empty regions between them sit after it, at a line
-    /// start. The session adds a lead only before a conflict, so line spans cover whole lines (all but the file's last
-    /// one ending with a line break) only while every line left open before another region with text is ended by such a
-    /// lead. A hand edit can leave a line open before a region that is not a conflict; the next line span then starts in
-    /// the middle of that line. With no leads they equal <see cref="Spans"/>.
+    /// start. The session adds a lead before a conflict, and keeps one a decision would take away by moving it to the next
+    /// region with text, so line spans cover whole lines (all but the file's last one ending with a line break) only
+    /// while every line left open before another region with text is ended by such a lead. A hand edit can leave a line
+    /// open before a region that is not a conflict; the next line span then starts in the middle of that line. With no leads they equal <see cref="Spans"/>.
     /// </summary>
     public IReadOnlyList<(int Start, int Length)> LineSpans { get; }
 
@@ -172,7 +172,7 @@ public sealed class MergeSession
     public MergeSession Reapply(MergeSide? side)
     {
         if (!CanReapply(side)) return this;
-        return Normalized(Regions.Select(state => IsReapplicable(state, side) ? Applied(state.Region) : state).ToArray());
+        return Normalized(Regions.Select(state => IsReapplicable(state, side) ? Applied(state.Region) : state).ToArray(), Regions);
     }
 
     /// <summary>
@@ -189,7 +189,7 @@ public sealed class MergeSession
             changed = true;
             return new MergeRegionState(state.Region, MergeRegionStatus.AutoResolved, [], [], merged);
         }).ToArray();
-        return changed ? Normalized(regions) : this;
+        return changed ? Normalized(regions, Regions) : this;
     }
 
     /// <summary>
@@ -406,28 +406,34 @@ public sealed class MergeSession
     {
         var regions = Regions.ToArray();
         regions[region] = state;
-        return Normalized(regions);
+        return Normalized(regions, Regions);
     }
 
     // The one rule for the line break the session adds: a conflict that is not edited by hand and has text starts a
     // line, so after an unterminated line it leads with a break that ends that line. The line before it is the last one
-    // with text: empty regions between them add nothing to it. A region whose line is no longer open drops the
+    // with text: empty regions between them add nothing to it. The break belongs to the line it ends, so a decision
+    // that replaces a region leading with one (replaced holds the regions before the decision, index for index) does
+    // not take it away: while that line is still open, the region keeps the break if it still has text, and otherwise
+    // the next region with text leads with it, whatever its kind. A region whose line is no longer open drops the
     // break it no longer needs, whatever its status, so no blank line stays. Regions that keep their text keep their
     // instance, which tells unchanged regions apart cheaply.
-    private MergeSession Normalized(MergeRegionState[] regions)
+    private MergeSession Normalized(MergeRegionState[] regions, IReadOnlyList<MergeRegionState>? replaced = null)
     {
         var open = false;
+        var owed = false;
         for (var index = 0; index < regions.Length; index++)
         {
             var state = regions[index];
+            owed |= replaced is not null && replaced[index].Lead > 0 && state.Lead == 0;
             if (state.Text.Length == 0) continue;
             if (state.Lead > 0 && !open)
                 state = regions[index] = state with { Text = state.Text[state.Lead..], Lead = 0 };
-            else if (state.Lead == 0 && open && state.Region.Kind == MergeRegionKind.Conflict && state.Status != MergeRegionStatus.Edited)
+            else if (state.Lead == 0 && open && (owed || state.Region.Kind == MergeRegionKind.Conflict && state.Status != MergeRegionStatus.Edited))
             {
                 var lineBreak = LineBreak(state.Region);
                 state = regions[index] = state with { Text = lineBreak + state.Text, Lead = lineBreak.Length };
             }
+            owed = false;
             if (state.Text.Length > 0) open = state.Text[^1] != '\n';
         }
         return new MergeSession(_model, regions);

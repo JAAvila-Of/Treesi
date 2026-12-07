@@ -1687,6 +1687,56 @@ public sealed class MergeEditorActionsTests
         finally { window.Close(); }
     }
 
+    [AvaloniaTest]
+    public void TakingAnEmptySideOfTheConflictAfterATypedLineKeepsThatLineWhole()
+    {
+        // The incoming side deleted the second conflict's line.
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "first\n", "first\n", "first\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "current\n", "incoming\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "old\n", "mine\n", ""),
+            new MergeRegion(MergeRegionKind.Unchanged, "end\n", "end\n", "end\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            Type(window, view, 6, "c");
+            AgreesWithTheDocument(view, "first\nc\nold\nend\n");
+
+            Click(window, Action(view, MergeSide.Incoming, 2, "Take incoming"));
+            Frame(window);
+
+            AgreesWithTheDocument(view, "first\nc\nend\n");
+            view.Result.Document.GetText(view.Result.Document.GetLineByNumber(2)).Test().Be("c");
+            view.Session.Regions[2].Taken.Test().BeSequenceEqualTo([MergeSide.Incoming]);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void AnOperationThatChangesNothingStillFollowsTheCaret()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Conflict, "one\n", "1\n", "uno\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "two\n", "2\n", "dos\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            Focus(window, view, 2);
+            view.Target.Test().Be(0);
+            // The selection runs back from "tw" in the second conflict to "e" in the first, with the caret at its start;
+            // typing the same text over it moves the caret into the second conflict and changes nothing.
+            view.Result.TextArea.Selection = AvaloniaEdit.Editing.Selection.Create(view.Result.TextArea, 6, 2);
+            window.KeyTextInput("e\ntw");
+            Frame(window);
+
+            (view.Result.Text == "one\ntwo\n").Test().BeTrue();
+            view.History.CanUndo.Test().BeFalse();
+            view.Result.CaretOffset.Test().Be(6);
+            view.Target.Test().Be(1);
+        }
+        finally { window.Close(); }
+    }
+
     private static MergeModel PlainText(string text) => new(
         [new MergeRegion(MergeRegionKind.Unchanged, text, text, text)], MergeSourceMode.Exact);
 

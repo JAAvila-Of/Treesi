@@ -812,4 +812,89 @@ public sealed class MergeSessionTests
         typed.Session.Regions[1].Lead.Test().Be(1);
         typed.Region.Test().Be(1);
     }
+
+    // A line, a conflict without rows, a conflict with a line, then a last line; the line typed into the conflict
+    // without rows ends with the break the session added before the next conflict.
+    private static MergeSession TypedBefore(MergeRegion next, string lineBreak, MergeRegion? last = null, Func<MergeSession, MergeSession>? before = null)
+    {
+        var model = new MergeModel([
+            Unchanged("first" + lineBreak),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c" + lineBreak, "i" + lineBreak),
+            next,
+            last ?? Unchanged("end" + lineBreak)], MergeSourceMode.Exact);
+        var start = (before ?? (session => session))(MergeSession.Start(model));
+        var typed = start.Type([new(("first" + lineBreak).Length, 0, "c")]).Session;
+        string.Equals(typed.Result, "first" + lineBreak + "c" + lineBreak + typed.Regions[2].Text[lineBreak.Length..] + typed.Regions[3].Text, StringComparison.Ordinal).Test().BeTrue();
+        typed.Regions[2].Lead.Test().Be(lineBreak.Length);
+        return typed;
+    }
+
+    [TestCase("\n")]
+    [TestCase("\r\n")]
+    public void TakingAnEmptySideOfTheConflictAfterATypedLineKeepsThatLineWhole(string lineBreak)
+    {
+        // The incoming side deleted the conflict's line.
+        var typed = TypedBefore(new MergeRegion(MergeRegionKind.Conflict, "old" + lineBreak, "mine" + lineBreak, ""), lineBreak);
+
+        var taken = typed.Take(2, MergeSide.Incoming);
+
+        string.Equals(taken.Result, "first" + lineBreak + "c" + lineBreak + "end" + lineBreak, StringComparison.Ordinal).Test().BeTrue();
+        Statuses(taken).Test().Be("Unchanged,Edited,Pending,Unchanged");
+        LinesStartLines(taken).Test().BeTrue();
+        // The conflict gets text again: it leads with the break again, and the line after it drops it.
+        var retaken = taken.Take(2, MergeSide.Current);
+        string.Equals(retaken.Result, "first" + lineBreak + "c" + lineBreak + "mine" + lineBreak + "end" + lineBreak, StringComparison.Ordinal).Test().BeTrue();
+        retaken.Regions[2].Lead.Test().Be(lineBreak.Length);
+        retaken.Regions[3].Lead.Test().Be(0);
+        LinesStartLines(retaken).Test().BeTrue();
+    }
+
+    [TestCase("\n")]
+    [TestCase("\r\n")]
+    public void DiscardingTheOnlySideTakenOfTheConflictAfterATypedLineKeepsThatLineWhole(string lineBreak)
+    {
+        // Both sides added a line, so the base is empty: the current side is taken before typing.
+        var typed = TypedBefore(new MergeRegion(MergeRegionKind.Conflict, "", "mine" + lineBreak, "theirs" + lineBreak), lineBreak,
+            before: session => session.Take(2, MergeSide.Current));
+
+        var discarded = typed.Discard(2, MergeSide.Current);
+
+        string.Equals(discarded.Result, "first" + lineBreak + "c" + lineBreak + "end" + lineBreak, StringComparison.Ordinal).Test().BeTrue();
+        Statuses(discarded).Test().Be("Unchanged,Edited,Pending,Unchanged");
+        LinesStartLines(discarded).Test().BeTrue();
+    }
+
+    [TestCase("\n")]
+    [TestCase("\r\n")]
+    public void TogglingTheConflictAfterATypedLineBackToAnEmptyBaseKeepsThatLineWhole(string lineBreak)
+    {
+        // Only the incoming side added a line, so the word merge resolves the conflict.
+        var typed = TypedBefore(new MergeRegion(MergeRegionKind.Conflict, "", "", "theirs" + lineBreak), lineBreak,
+            before: session => session.ResolveSimple());
+        typed.Regions[2].Status.Test().Be(MergeRegionStatus.AutoResolved);
+
+        var toggled = typed.Toggle(2);
+
+        string.Equals(toggled.Result, "first" + lineBreak + "c" + lineBreak + "end" + lineBreak, StringComparison.Ordinal).Test().BeTrue();
+        Statuses(toggled).Test().Be("Unchanged,Edited,Pending,Unchanged");
+        LinesStartLines(toggled).Test().BeTrue();
+    }
+
+    [TestCase("\n")]
+    [TestCase("\r\n")]
+    public void TheBreakEndingATypedLineStaysWhenTheChangeHoldingItIsToggled(string lineBreak)
+    {
+        var typed = TypedBefore(new MergeRegion(MergeRegionKind.Conflict, "old" + lineBreak, "mine" + lineBreak, ""), lineBreak,
+            new MergeRegion(MergeRegionKind.Current, "end" + lineBreak, "END" + lineBreak, "end" + lineBreak));
+        var taken = typed.Take(2, MergeSide.Incoming);
+
+        var reverted = taken.Toggle(3);
+
+        string.Equals(reverted.Result, "first" + lineBreak + "c" + lineBreak + "end" + lineBreak, StringComparison.Ordinal).Test().BeTrue();
+        reverted.Regions[3].Status.Test().Be(MergeRegionStatus.Reverted);
+        LinesStartLines(reverted).Test().BeTrue();
+        var reapplied = reverted.Reapply(MergeSide.Current);
+        string.Equals(reapplied.Result, "first" + lineBreak + "c" + lineBreak + "END" + lineBreak, StringComparison.Ordinal).Test().BeTrue();
+        LinesStartLines(reapplied).Test().BeTrue();
+    }
 }
