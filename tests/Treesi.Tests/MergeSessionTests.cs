@@ -457,12 +457,80 @@ public sealed class MergeSessionTests
             new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n")], MergeSourceMode.Exact);
         var resolved = MergeSession.Start(model).ResolveSimple();
         resolved.Regions[1].Status.Test().Be(MergeRegionStatus.AutoResolved);
-        // The line before the first conflict loses its break, then the second conflict is taken after the first one's text.
+        // The line before the first conflict loses its break, so the word merge starts its own line, and the second
+        // conflict is taken after the first one's text.
         var taken = resolved.Edit(0, 0, "a").Take(2, MergeSide.Current);
-        string.Equals(taken.Result, "az\nx\n", StringComparison.Ordinal).Test().BeTrue();
+        string.Equals(taken.Result, "a\nz\nx\n", StringComparison.Ordinal).Test().BeTrue();
         // Back to pending, the first conflict shows its empty base, so the second one must start its own line again.
         var session = taken.Toggle(1);
         Statuses(session).Test().Be("Edited,Pending,Pending");
         string.Equals(session.Result, "a\nx\n", StringComparison.Ordinal).Test().BeTrue();
+    }
+
+    private static MergeModel WordMergeable() => new([
+        Unchanged("a\n"),
+        new MergeRegion(MergeRegionKind.Conflict, "one two\n", "ONE two\n", "one TWO\n")], MergeSourceMode.Exact);
+
+    [Test]
+    public void ResolveSimpleStartsAConflictAfterAnOpenLineOnItsOwnLine()
+    {
+        var session = MergeSession.Start(WordMergeable()).Edit(0, 0, "a").ResolveSimple();
+
+        session.Regions[1].Status.Test().Be(MergeRegionStatus.AutoResolved);
+        Visible(session.Result).Test().Be(Visible("a\nONE TWO\n"));
+        session.Regions[1].Lead.Test().Be(1);
+    }
+
+    [Test]
+    public void ToggleBackToPendingAfterAnOpenLineKeepsItsOwnLine()
+    {
+        var session = MergeSession.Start(WordMergeable()).ResolveSimple().Edit(0, 0, "a").Toggle(1);
+
+        Visible(session.Result).Test().Be(Visible("a\none two\n"));
+        session.Regions[1].Status.Test().Be(MergeRegionStatus.Pending);
+        session.Regions[1].Lead.Test().Be(1);
+    }
+
+    [Test]
+    public void AnUndecidedConflictAfterAnOpenLineStartsItsOwnLine()
+    {
+        var model = new MergeModel([
+            Unchanged("first\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "old\n", "mine\n", "theirs\n"),
+            Unchanged("end\n")], MergeSourceMode.Exact);
+
+        // A key typed into the empty conflict leaves its line open; the next conflict moves to its own line, undecided.
+        var session = MergeSession.Start(model).Edit(1, 1, "c");
+
+        Visible(session.Result).Test().Be(Visible("first\nc\nold\nend\n"));
+        Statuses(session).Test().Be("Unchanged,Edited,Pending,Unchanged");
+        session.Regions[2].Taken.Count.Test().Be(0);
+        session.Regions[2].Discarded.Count.Test().Be(0);
+        session.UnresolvedConflicts.Test().Be(1);
+    }
+
+    [Test]
+    public void LineSpansGiveTheAddedBreakToTheLineItEnds()
+    {
+        var model = new MergeModel([
+            Unchanged("a"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "x\n", "i\n")], MergeSourceMode.Exact);
+
+        var session = MergeSession.Start(model).Take(1, MergeSide.Current);
+
+        string.Join(",", session.LineSpans).Test().Be("(0, 2),(2, 2)");
+        session.Spans[1].ToString().Test().Be("(1, 3)");
+
+        // Empty regions between the open line and the conflict that ends it sit after the break, at a line start.
+        var between = new MergeModel([
+            Unchanged("a\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\n", "i\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "d\n", "j\n")], MergeSourceMode.Exact);
+        var taken = MergeSession.Start(between).Edit(0, 0, "a").Take(2, MergeSide.Current);
+        string.Join(",", taken.Spans).Test().Be("(0, 1),(1, 0),(1, 3)");
+        string.Join(",", taken.LineSpans).Test().Be("(0, 2),(2, 0),(2, 2)");
+        // Without an added break the line spans are the spans.
+        string.Join(",", MergeSession.Start(between).LineSpans).Test().Be(string.Join(",", MergeSession.Start(between).Spans));
     }
 }

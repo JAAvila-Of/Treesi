@@ -319,18 +319,9 @@ public sealed partial class MergeEditorView
         return prefix;
     }
 
-    // Whether the region starts a decided conflict whose first line break is only the one the session added to end the
-    // unterminated line before it. Text added to that line stays on it; the conflict is not part of it.
-    private bool StartsAfterAddedBreak(int index)
-    {
-        var regions = _session.Regions;
-        if (index <= 0 || index >= regions.Count || regions[index] is not { Region.Kind: MergeRegionKind.Conflict } state ||
-            state.Status is not (MergeRegionStatus.Pending or MergeRegionStatus.Resolved) || state.Taken.Count + state.Discarded.Count == 0 ||
-            state.Text.Length == 0 || state.Text[0] is not (LineFeed or CarriageReturn)) return false;
-        var before = index - 1;
-        while (before >= 0 && regions[before].Text.Length == 0) before--;
-        return before >= 0 && regions[before].Text[^1] != LineFeed;
-    }
+    // Whether the region starts with a line break the session added to end the unterminated line before it. Text added
+    // to that line stays on it; the region is not part of it.
+    private bool StartsAfterAddedBreak(int index) => _session.Regions[index].Lead > 0;
 
     private static int PreviousWithText(IReadOnlyList<(int Start, int Length)> spans, int index)
     {
