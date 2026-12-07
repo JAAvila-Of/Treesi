@@ -49,6 +49,7 @@ public sealed partial class MergeEditorView : UserControl
             editor.Options.EnableHyperlinks = false; editor.Options.EnableEmailHyperlinks = false;
             editor.Options.AllowScrollBelowDocument = false;
         }
+        ResultEditor.TextArea.IndentationStrategy = new ResultIndentation();
         _currentDecoration = new MergeDecoration(CurrentEditor, MergePane.Current);
         _resultDecoration = new MergeDecoration(ResultEditor, MergePane.Result);
         _incomingDecoration = new MergeDecoration(IncomingEditor, MergePane.Incoming);

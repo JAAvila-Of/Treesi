@@ -1681,6 +1681,58 @@ public sealed class MergeEditorActionsTests
         finally { window.Close(); }
     }
 
+    private static MergeModel PlainText(string text) => new(
+        [new MergeRegion(MergeRegionKind.Unchanged, text, text, text)], MergeSourceMode.Exact);
+
+    [AvaloniaTest]
+    public void EnterAtTheStartOfAnIndentedLineKeepsItsIndent()
+    {
+        var (window, view) = Standalone(PlainText("    foo\n"));
+        try
+        {
+            Focus(window, view, 0);
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            AgreesWithTheDocument(view, "\n    foo\n");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void EnterInsideAnIndentedLineIndentsTheNewLine()
+    {
+        var (window, view) = Standalone(PlainText("    foobar\n"));
+        try
+        {
+            Focus(window, view, 7);
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            AgreesWithTheDocument(view, "    foo\n    bar\n");
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public void EnterInAnEmptyConflictBeforeAnIndentedPendingConflictKeepsItPending()
+    {
+        var model = new MergeModel([
+            new MergeRegion(MergeRegionKind.Unchanged, "first\n", "first\n", "first\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "current\n", "incoming\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "    old\n", "    mine\n", "    theirs\n"),
+            new MergeRegion(MergeRegionKind.Unchanged, "end\n", "end\n", "end\n")], MergeSourceMode.Exact);
+        var (window, view) = Standalone(model);
+        try
+        {
+            view.Result.TextArea.Focus();
+            view.Navigate(1);
+            Chord(window, Key.Enter, RawInputModifiers.None);
+            AgreesWithTheDocument(view, "first\n\n    old\nend\n");
+            view.Session.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
+            string.Equals(view.Session.Regions[2].Text, "    old\n", StringComparison.Ordinal).Test().BeTrue();
+            view.Session.UnresolvedConflicts.Test().Be(1);
+            view.Result.CaretOffset.Test().Be(7);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTest]
     public void TabOverLinesAroundAnEmptyConflictLeavesItPending()
     {
