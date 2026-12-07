@@ -75,7 +75,7 @@ Pressing Enter just before a decided conflict behaves as in any editor: a new li
 
 Typing into an empty conflict puts the text on its own line. If the next conflict is still pending, Treesi adds a line break so that conflict stays on a line of its own and stays pending. The wand, and toggling a conflict back to pending, start that conflict on its own line in the same way when the line before it has no line break at the end.
 
-A known limit: when a pending conflict is the last thing in the file and that line has no line break, typing on the new line after it resolves that conflict. Undo restores it.
+A known limit: when a pending conflict is the last thing in the file and its text ends with a line break, typing on the empty line after it resolves that conflict. Undo restores it.
 
 ## Editing in the Result
 
