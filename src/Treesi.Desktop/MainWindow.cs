@@ -160,9 +160,7 @@ public sealed partial class MainWindow : Window
                     if (Required<Control>("HomeSurface").IsVisible) break;
                     args.Handled = true;
                     if ((args.KeyModifiers & KeyModifiers.Shift) != 0) SetFocusMode(!_focusMode);
-                    else if (RepositoryFilesVisible) _repositoryFiles!.FocusSearch();
-                    else if (_graphVisible) Required<TextBox>("GraphFindInput").Focus();
-                    else _search.Focus();
+                    else FocusFind();
                     break;
             }
         };
@@ -544,6 +542,13 @@ public sealed partial class MainWindow : Window
         _decoration.Clear(); _added.Text = "+0"; _removed.Text = "−0";
         _motion.Stop();
         ClearDiffWorkspace();
+    }
+
+    private void FocusFind()
+    {
+        if (RepositoryFilesVisible) _repositoryFiles!.FocusSearch();
+        else if (_graphVisible) Required<TextBox>("GraphFindInput").Focus();
+        else _search.Focus();
     }
 
     private void FindNext(bool backwards = false)

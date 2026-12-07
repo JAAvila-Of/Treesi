@@ -48,6 +48,9 @@ public sealed partial class MergeEditorView : UserControl
         {
             editor.Options.EnableHyperlinks = false; editor.Options.EnableEmailHyperlinks = false;
             editor.Options.AllowScrollBelowDocument = false;
+            // The window's Find field serves every pane, so AvaloniaEdit's own unthemed search panel must never open.
+            editor.TemplateApplied += (_, _) => editor.SearchPanel?.Uninstall();
+            editor.SearchPanel?.Uninstall();
         }
         ResultEditor.TextArea.IndentationStrategy = new ResultIndentation();
         _currentDecoration = new MergeDecoration(CurrentEditor, MergePane.Current);

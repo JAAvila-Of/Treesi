@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Treesi.Application;
 using Treesi.Desktop.Merging;
 using Treesi.Domain;
@@ -48,6 +49,25 @@ public sealed partial class MainWindow
         _mergeEditor.ReloadRequested += (_, _) => ReloadMergeDraft();
         _mergeEditor.SessionChanged += (_, session) => FollowShownConflict(session);
         Closed += (_, _) => CancelConflictTally();
+        // A tunnel handler on the view runs before the panes' TextAreas, which would swallow these keys.
+        _mergeEditor.AddHandler(KeyDownEvent, OnMergeFindKey, RoutingStrategies.Tunnel);
+    }
+
+    // F3 and Shift+F3 find in the merge and Ctrl+F or Cmd+F focuses the field; focus stays in the pane for F3. Only
+    // those exact gestures are consumed, so typing, AltGr and Ctrl+Shift+F (focus mode) pass through.
+    private void OnMergeFindKey(object? sender, KeyEventArgs args)
+    {
+        var modifiers = args.KeyModifiers;
+        if (args.Key == Key.F3 && (modifiers & ~KeyModifiers.Shift) == 0)
+        {
+            if (_search.IsEffectivelyEnabled) FindNext((modifiers & KeyModifiers.Shift) != 0);
+            args.Handled = true;
+        }
+        else if (args.Key == Key.F && (modifiers == KeyModifiers.Control || modifiers == KeyModifiers.Meta))
+        {
+            FocusFind();
+            args.Handled = true;
+        }
     }
 
     /// <summary>True while the merge editor shows a conflicted file.</summary>

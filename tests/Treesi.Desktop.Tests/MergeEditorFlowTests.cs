@@ -371,6 +371,96 @@ public sealed class MergeEditorFlowTests
     }
 
     [AvaloniaTest]
+    public async Task F3InTheResultEditorRunsTheWindowsFind()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            var status = Get<TextBlock>(window, "OperationStatus");
+            Get<TextBox>(window, "DiffSearch").Text = "Total(";
+            view.Result.TextArea.Focus();
+            Frame(window);
+
+            await Press(window, Key.F3);
+            status.Text.Test().Be("Match selected in merge");
+            view.Result.SelectedText.Test().Be("Total(");
+            await Press(window, Key.F3);
+            view.IncomingSide.SelectedText.Test().Be("Total(");
+            await Press(window, Key.F3, RawInputModifiers.Shift);
+            view.Result.SelectedText.Test().Be("Total(");
+            view.Result.TextArea.IsKeyboardFocusWithin.Test().BeTrue();
+            view.HasUserSelection.Test().BeFalse();
+            view.Result.TextArea.ClearSelection();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task CtrlFInTheResultEditorFocusesTheWindowsSearch()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Result.TextArea.Focus();
+            Frame(window);
+
+            await Press(window, Key.F, RawInputModifiers.Control);
+            Get<TextBox>(window, "DiffSearch").IsKeyboardFocusWithin.Test().BeTrue();
+            (view.Result.SearchPanel is null || !view.Result.SearchPanel.IsOpened).Test().BeTrue();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task CtrlShiftFInTheResultEditorStillTogglesFocusMode()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            view.Result.TextArea.Focus();
+            Frame(window);
+            var before = view.Result.Text;
+
+            await Press(window, Key.F, RawInputModifiers.Control | RawInputModifiers.Shift);
+            Get<TextBox>(window, "DiffSearch").IsKeyboardFocusWithin.Test().BeFalse();
+            (view.Result.SearchPanel is null || !view.Result.SearchPanel.IsOpened).Test().BeTrue();
+            (view.Result.Text == before).Test().BeTrue();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
+    public async Task F3InASidePaneKeepsTheFocusThere()
+    {
+        using var repo = Playground();
+        var window = CreateWindow("dark", 1400, 800);
+        try
+        {
+            await OpenConflict(window, repo);
+            var view = Get<MergeEditorView>(window, "MergeEditor");
+            Get<TextBox>(window, "DiffSearch").Text = "Total(";
+            view.CurrentSide.TextArea.Focus();
+            Frame(window);
+
+            await Press(window, Key.F3);
+            Get<TextBlock>(window, "OperationStatus").Text.Test().Be("Match selected in merge");
+            (view.CurrentSide.TextArea.IsKeyboardFocusWithin || view.Result.TextArea.IsKeyboardFocusWithin || view.IncomingSide.TextArea.IsKeyboardFocusWithin).Test().BeTrue();
+            Get<TextBox>(window, "DiffSearch").IsKeyboardFocusWithin.Test().BeFalse();
+            view.Result.TextArea.ClearSelection();
+        }
+        finally { await Settled(window); window.Close(); }
+    }
+
+    [AvaloniaTest]
     public async Task DraftSurvivesSwitchingRepositoryTabs()
     {
         using var repo = Playground();
