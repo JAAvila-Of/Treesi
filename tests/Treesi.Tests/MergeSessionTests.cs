@@ -533,4 +533,46 @@ public sealed class MergeSessionTests
         // Without an added break the line spans are the spans.
         string.Join(",", MergeSession.Start(between).LineSpans).Test().Be(string.Join(",", MergeSession.Start(between).Spans));
     }
+
+    // A line, an added line from the current side, then a conflict: whether the change is applied decides whether the
+    // line before the conflict is open.
+    private static MergeModel ChangeBeforeConflict(string conflictBase) => new([
+        Unchanged("a\n"),
+        new MergeRegion(MergeRegionKind.Current, "", "z\n", ""),
+        new MergeRegion(MergeRegionKind.Conflict, conflictBase, "x\n", "y\n")], MergeSourceMode.Exact);
+
+    [Test]
+    public void ReapplyingAChangeBeforeATakenConflictDropsTheBreakItNoLongerNeeds()
+    {
+        // With the change reverted and the line before it open, the taken conflict starts its own line.
+        var taken = MergeSession.Start(ChangeBeforeConflict("")).Toggle(1).Edit(0, 0, "a").Take(2, MergeSide.Current);
+        Visible(taken.Result).Test().Be(Visible("a\nx\n"));
+        taken.Regions[2].Lead.Test().Be(1);
+
+        // The change ends that line again, so the break goes rather than leaving a blank line.
+        var reapplied = taken.Reapply(null);
+        Visible(reapplied.Result).Test().Be(Visible("az\nx\n"));
+        reapplied.Regions[2].Lead.Test().Be(0);
+    }
+
+    [Test]
+    public void TogglingAChangeBackOnBeforeATakenConflictDropsTheBreakItNoLongerNeeds()
+    {
+        var taken = MergeSession.Start(ChangeBeforeConflict("")).Toggle(1).Edit(0, 0, "a").Take(2, MergeSide.Current);
+
+        // The change ends the open line again, so the taken conflict's break goes rather than leaving a blank line.
+        var applied = taken.Toggle(1);
+        Visible(applied.Result).Test().Be(Visible("az\nx\n"));
+        applied.Regions[2].Lead.Test().Be(0);
+    }
+
+    [Test]
+    public void TogglingAChangeOffAfterAnOpenLineKeepsTheConflictAfterItOnItsOwnLine()
+    {
+        // Reverting the change leaves the line before the undecided conflict open, so the conflict starts its own line.
+        var reverted = MergeSession.Start(ChangeBeforeConflict("old\n")).Edit(0, 0, "a").Toggle(1);
+        Visible(reverted.Result).Test().Be(Visible("a\nold\n"));
+        reverted.Regions[2].Status.Test().Be(MergeRegionStatus.Pending);
+        reverted.Regions[2].Lead.Test().Be(1);
+    }
 }

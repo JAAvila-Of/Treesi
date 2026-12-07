@@ -69,7 +69,10 @@ public sealed class MergeSession
     /// <summary>
     /// The span of each region in <see cref="Result"/> by the lines it holds: a region's <see cref="MergeRegionState.Lead"/>
     /// belongs to the end of the previous region with text, and the empty regions between them sit after it, at a line
-    /// start. Every line span covers whole lines except the file's last line. With no leads they equal <see cref="Spans"/>.
+    /// start. The session adds a lead only before a conflict, so line spans cover whole lines (all but the file's last
+    /// one ending with a line break) only while every line left open before another region with text is ended by such a
+    /// lead. A hand edit can leave a line open before a region that is not a conflict; the next line span then starts in
+    /// the middle of that line. With no leads they equal <see cref="Spans"/>.
     /// </summary>
     public IReadOnlyList<(int Start, int Length)> LineSpans { get; }
 
@@ -189,8 +192,9 @@ public sealed class MergeSession
     /// joining the lines around a conflict says nothing about it. A range that starts at an empty conflict is typing into
     /// it, which resolves it, even when the text typed so far joins the line after it: a join always starts on a line
     /// with text.
-    /// <paramref name="text"/> is the edited region's text as it shows in the result, with no added break. A conflict
-    /// after the edit gets or drops its leading line break as the edited text ends its line or not.
+    /// The edited region gets no added break: its text is kept as given, even when it starts with a line break after an
+    /// unterminated line. A conflict after the edit gets or drops its leading line break as the edited text ends its line
+    /// or not.
     /// </summary>
     public MergeSession Edit(int firstRegion, int lastRegion, string text)
     {
@@ -236,9 +240,9 @@ public sealed class MergeSession
         return Normalized(regions);
     }
 
-    // The one rule for the line break the session adds (d450, d451): a conflict that is not edited by hand and has text
-    // starts a line, so after an unterminated line it leads with a break that ends that line. The line before it is the
-    // last one with text: empty regions between them add nothing to it. A region whose line is no longer open drops the
+    // The one rule for the line break the session adds: a conflict that is not edited by hand and has text starts a
+    // line, so after an unterminated line it leads with a break that ends that line. The line before it is the last one
+    // with text: empty regions between them add nothing to it. A region whose line is no longer open drops the
     // break it no longer needs, whatever its status, so no blank line stays. Regions that keep their text keep their
     // instance, which tells unchanged regions apart cheaply.
     private MergeSession Normalized(MergeRegionState[] regions)
