@@ -687,6 +687,66 @@ public sealed class MergeSessionTests
     }
 
     [Test]
+    public void DeletingTheLineBeforeAPendingConflictLeavesItPending()
+    {
+        var model = new MergeModel([
+            Unchanged("a\n"),
+            Unchanged("b\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "old\n", "mine\n", "theirs\n")], MergeSourceMode.Exact);
+
+        // The edit is left without text, so no line is open and the conflict after it is not taken in.
+        var typed = MergeSession.Start(model).Type([new(2, 2, "")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("a\nold\n"));
+        Statuses(typed.Session).Test().Be("Unchanged,Edited,Pending");
+        typed.Session.Regions[1].Text.Test().Be("");
+        typed.Session.UnresolvedConflicts.Test().Be(1);
+    }
+
+    [Test]
+    public void TypingIntoAnEmptyConflictAfterAnOpenCrLfLineTypesAfterTheWholeBreak()
+    {
+        var model = new MergeModel([
+            Unchanged("a\r\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\r\n", "i\r\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "old\r\n", "mine\r\n", "theirs\r\n")], MergeSourceMode.Exact);
+        // "a\r\nold\r\n": the CR LF after "a" is the break the session added before the pending conflict.
+        var open = MergeSession.Start(model).Edit(0, 0, "a");
+        open.Regions[2].Lead.Test().Be(2);
+
+        var typed = open.Type([new(3, 0, "c")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("a\r\nc\r\nold\r\n"));
+        Statuses(typed.Session).Test().Be("Edited,Edited,Pending");
+        Visible(typed.Session.Regions[1].Text).Test().Be(Visible("\r\nc"));
+        typed.Session.Regions[1].Lead.Test().Be(2);
+        typed.Session.Regions[2].Lead.Test().Be(2);
+        LinesStartLines(typed.Session).Test().BeTrue();
+    }
+
+    [Test]
+    public void TheNextKeyMovesAWholeCrLfBreakIntoTheTypedLine()
+    {
+        var model = new MergeModel([
+            Unchanged("first\r\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "", "c\r\n", "i\r\n"),
+            new MergeRegion(MergeRegionKind.Conflict, "old\r\n", "mine\r\n", "theirs\r\n"),
+            Unchanged("end\r\n")], MergeSourceMode.Exact);
+        var once = MergeSession.Start(model).Type([new(7, 0, "c")]).Session;
+        Visible(once.Result).Test().Be(Visible("first\r\nc\r\nold\r\nend\r\n"));
+        once.Regions[2].Lead.Test().Be(2);
+
+        var typed = once.Type([new(8, 0, "h")]);
+
+        Visible(typed.Session.Result).Test().Be(Visible("first\r\nch\r\nold\r\nend\r\n"));
+        Statuses(typed.Session).Test().Be("Unchanged,Edited,Pending,Unchanged");
+        Visible(typed.Session.Regions[1].Text).Test().Be(Visible("ch\r\n"));
+        Visible(typed.Session.Regions[2].Text).Test().Be(Visible("old\r\n"));
+        typed.Session.Regions[2].Lead.Test().Be(0);
+        LinesStartLines(typed.Session).Test().BeTrue();
+    }
+
+    [Test]
     public void IndentingLinesAroundAnEmptyConflictLeavesItPending()
     {
         // Tab over both lines inserts at both line starts, one of them the empty conflict's place.
